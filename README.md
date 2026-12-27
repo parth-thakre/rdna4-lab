@@ -31,17 +31,20 @@ x86-64 Linux with Docker or Podman
 ## Models
 
 Desktop and Full GPU show **context / slots**.<br>
-Speeds are **tok/s** on an RX 9070 XT, measured separately for single-stream code generation and long-prompt prefill.
+[Short tests on 27 December 2026](notes/quick-speed.md) used the **Full GPU** presets on an RX 9070 XT running Linux.
+Speeds are **tok/s**. **Low** and **Direct** show the median for three Python prompts at low effort and with reasoning minimized.
+Low counts reasoning tokens, even when a reply never reached visible text. See [response counts and controls](notes/quick-speed.md#direct-answers).
+Prefill uses two fresh excerpts of code and documentation (6,960–10,604 tokens). Context labels show capacity.
 
-| Model | KLD ↓ | Decode | Prefill | System RAM | Desktop | Full GPU |
-|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| [Muse-Glimmer 1.5 30B](docs/glimmer.md) | 0.0331 | 154 | 1,157 | 16 GB | 128k / 2 | 256k / 2 |
-| [Muse-Glimmer 1.5 30B · higher precision](docs/glimmer.md#30-vs-35-bpw) | 0.0187 | 152 | 1,514 | 16 GB | 64k / 2 | 128k / 2 |
-| [Qwen3.8 27B](docs/models.md#qwen38-27b) | 0.026 | 155 | 903 | 16 GB | 96k / 3 | 128k / 3 |
-| [Inkling 2 Mini](docs/models.md#inkling-2-mini) | 0.0085 | 153 | 2,230 | 16 GB | 128k / 1 | 128k / 3 |
-| [Qwen4 35B-A3B](docs/qwen4.md) | 0.0630 | 158 | 2,644 | 32 GB + SSD | 256k / 4 | 256k / 4 |
-| [Qwen4 35B-A3B · 1M](docs/qwen4.md#native-1m-scaling) | 0.0630 | 98 | 1,880 | 32 GB + SSD | — | 1M / 1 |
-| [NemoChonk Nano 95B-A7B](docs/nemochonk.md) | 0.0376 | 115 | 4,182 | 32 GB | 256k / 2 | 256k / 2 |
+| Model | KLD ↓ | Low | Direct | Prefill | System RAM | Desktop | Full GPU |
+|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| [Muse-Glimmer 1.5 30B](docs/glimmer.md) | 0.0331 | 95.6 | 112.5 | 1,321 | 16 GB | 128k / 2 | 256k / 2 |
+| [Muse-Glimmer 1.5 30B · higher precision](docs/glimmer.md#30-vs-35-bpw) | 0.0187 | 101.0 | 128.0 | 1,314 | 16 GB | 64k / 2 | 128k / 2 |
+| [Qwen3.8 27B](docs/models.md#qwen38-27b) | 0.026 | 117.2 | 140.1 | 1,413 | 16 GB | 96k / 3 | 128k / 3 |
+| [Inkling 2 Mini](docs/models.md#inkling-2-mini) | 0.0085 | 170.8 | 214.2 | 3,313 | 16 GB | 128k / 1 | 128k / 3 |
+| [Qwen4 35B-A3B](docs/qwen4.md) | 0.0630 | 115.2 | 160.5 | 3,198 | 32 GB + SSD | 256k / 4 | 256k / 4 |
+| [Qwen4 35B-A3B · 1M](docs/qwen4.md#native-1m-scaling) | 0.0630 | 67.6 | 97.6 | 2,318 | 32 GB + SSD | — | 1M / 1 |
+| [NemoChonk Nano 95B-A7B](docs/nemochonk.md) | 0.0376 | 120.6 | 126.4 | 2,955 | 32 GB | 256k / 2 | 256k / 2 |
 
 For the same model and evaluation, lower KLD means the token probabilities are closer to the original model’s.
 
@@ -54,7 +57,16 @@ Choose **Full GPU** in **Models → Library** with 32 GB of RAM, a local SSD and
 and Breadchonk v3 with one 256k text slot. The optional [Wave 3 build](docs/radiance.md#wave-3-local-build)
 adds 512k and vision for Glimmer and Breadchonk using the same downloads.
 
-On [the same 250k code and documentation prompts](notes/measurements.md#matched-95b-prefill-2026-12-26),
+| Radiance recipe | Low | Direct | Prefill | Full GPU |
+|---|---:|---:|---:|---:|
+| Qwen4 IQ4R | 200.4 | 224.6 | 3,012 | 256k / 1 |
+| Qwen4 IQ3R | 214.2 | 250.8 | 3,169 | 256k / 1 |
+| Glimmer Coder393 | 136.9 | 202.8 | 2,687 | 256k / 1 |
+| Breadchonk v3 | 105.8 | 122.3 | 2,658 | 256k / 1 |
+| Glimmer Coder393 · Wave 3 | 162.4 | 256.5 | 2,280 | 512k / 2 |
+| Breadchonk v3 · Wave 3 | 111.0 | 116.9 | 1,735 | 512k / 1 |
+
+In the separate [250k code and documentation tests on 26 December](notes/measurements.md#matched-95b-prefill-2026-12-26),
 EXL3 NemoChonk averaged 4,084 tok/s, stock Breadchonk 2,717 and Wave 3 Breadchonk 1,725.
 
 ## Performance and docs

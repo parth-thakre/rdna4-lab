@@ -45,6 +45,8 @@ Open **Apps → Client setup** for configuration files that follow the running m
 
 ## Compare models
 
+Open **Models → Leaderboard** to compare overall scores out of 10, low-effort and direct-answer decode speeds, and prefill. The score comes from one private evaluation at low effort per quant. Speeds come from separate Full GPU tests on the RX 9070 XT. Select a model to see its presets and the speeds for each mode.
+
 The [model table](../README.md#models) shows the shared context and number of concurrent slots in each mode. Switching modes changes how each profile uses VRAM.
 
 - **[Muse-Glimmer](glimmer.md) and [Qwen3.8](models.md#qwen38-27b)** reduce the KV cache in Desktop headroom. Both keep DFlash2 and the same number of slots.
@@ -52,15 +54,21 @@ The [model table](../README.md#models) shows the shared context and number of co
 - **[Qwen4 35B-A3B](qwen4.md#sharing-the-gpu)** offloads 160 of 256 experts per layer to the CPU in Desktop headroom and 128 in Full GPU. The separate [1M preset](qwen4.md#native-1m-scaling) offloads 240, disables vision, and uses one slot.
 - **[NemoChonk Nano 95B-A7B](nemochonk.md)** uses adaptive MTP in both modes. Desktop headroom offloads 400 of 512 experts per layer, up from 368 in Full GPU. Check [available RAM](../container/README.md#host-requirements) on 32 GB machines before loading it.
 
-In **Benchmarks**, sort the measured results by decode, prefill or KLD. Select a model name to inspect its Library presets. The view menu includes the Radiance comparison, context scaling, and the cost of leaving VRAM for your desktop.
+In **Benchmarks**, sort the measured results by low-effort decode, direct-answer decode, prefill or KLD. Select a model name to inspect its Library presets. The view menu includes the Radiance comparison, context scaling, and the cost of leaving VRAM for your desktop.
 
 ![Model comparison on the RX 9070 XT with decode and prefill in tokens per second.](images/companion-benchmarks.png)
 
 ## Benchmark notes
 
-The [README](../README.md#models) rounds throughput to whole tokens per second. Decode is a single coding request at a time. Prefill uses a fresh long prompt. These are recorded RX 9070 XT results across different engine builds, prompt lengths, and sampling settings. They are not separate speed estimates for each GPU mode.
+The [README](../README.md#models) and Model comparison show Full GPU speeds on native Linux from 27 December 2026. The Library shows each mode’s coding medians at low effort and with reasoning minimized. [All presets and timings](../notes/quick-speed.md) include the separate command-line defaults for NemoChonk and Inkling 64k.
+
+We sent the same three Python tasks to each warmed server, one at a time, with a 512-token output cap. Low counts all generated tokens at low reasoning effort. Direct uses the [controls each backend supports](../notes/quick-speed.md#direct-answers). A visible response can be partial. Prefill is total input tokens divided by combined time to first streamed text across two fresh code and documentation excerpts. The context column gives capacity. Use the earlier long prompts below to judge performance near that limit.
 
 KLD comes from the weight publisher’s evaluation against the original weights. Honkware used WikiText-2 for both Glimmer builds. Other model cards use different traces and references. Qwen4 uses the same weights at 256k and 1M.
+
+### Earlier measurements
+
+These runs used different engine builds, prompts and sampling settings. The screenshot above also predates the refresh.
 
 | Model and KLD source | Decode measurement | Prefill measurement |
 |:---|:---|:---|

@@ -44,7 +44,7 @@ function action(s, m, selected, first = false) {
 }
 const fitLabels = {good:'Good fit', tight:'Tight fit', none:'Blocked'};
 const slotCount = n => n ? n + (n === 1 ? ' slot' : ' slots') : '';
-const measured = m => m.speed_tps ? number(m.speed_tps, 0) + ' tok/s' : 'Unmeasured';
+const measured = tps => tps ? number(tps, 1) + ' tok/s' : 'Unmeasured';
 
 function ablationControl(m, running, active) {
   const enabled = active?.ablation;
@@ -84,7 +84,9 @@ function recipeDetails(m, selected, running, active) {
     ['Free RAM needed', r => r.free_ram_gib == null ? null : r.free_ram_gib + ' GiB'],
     ['VRAM for other apps', r => r.max_held_mib == null ? null : number(r.max_held_mib,0) + ' MiB'],
     ['Drafting', r => ({mtp:'MTP',dflash2:'DFlash2'})[r.draft] || r.draft],
-    ['Decode', measured]
+    ['Code, low effort', r => measured(r.speed_tps)],
+    ['Code, direct answer', r => measured(r.direct_tps)],
+    ['Short prefill', r => measured(r.prefill_tps)]
   ];
   if (columns.some(([key]) => m.modes[key].env?.SPLIT)) specs.splice(4, 0, ['Experts in RAM per layer', r => r.env?.SPLIT]);
   const features = [m.min_ram_gb && gb(m.min_ram_gb) + ' system RAM', m.vision && 'Vision',
@@ -114,7 +116,8 @@ function row(s, m, featured) {
     : m.id.startsWith('inkling') ? 'inkling' : m.id.startsWith('nemochonk') || m.id.startsWith('breadchonk') ? 'nemo' : 'models';
   const subtitle = (running
     ? [context(s.active), slotCount(s.active.slots), modes[s.active.mode] || 'Preset unknown', s.active.ablation && 'Ablation on', s.active.control_vector && 'Vector loaded']
-    : [context(m), slotCount(m.slots), m.fit !== 'none' && measured(m)]).filter(Boolean).join(' · ');
+    : [context(m), slotCount(m.slots), m.fit !== 'none' && m.speed_tps && measured(m.speed_tps) + ' decode',
+       m.fit !== 'none' && m.prefill_tps && measured(m.prefill_tps) + ' prefill']).filter(Boolean);
   const status = running ? '' : [selected && 'Recommended', canUseFullGpu(m) ? 'Full GPU only' : m.fit !== 'good' && fitLabels[m.fit]].filter(Boolean).join(' · ');
   return `<div class="model${running ? ' running' : ''}">
     <details id="recipe-${esc(m.id)}">
@@ -124,7 +127,7 @@ function row(s, m, featured) {
           <span class="identity"><strong>${esc(modelName(m))}</strong>
             ${status ? `<span class="fit ${canUseFullGpu(m) ? 'tight' : esc(m.fit)}">${esc(status)}</span>` : ''}${icon('chevron')}
           </span>
-          <span class="spec">${esc(subtitle)}</span>
+          <span class="spec">${subtitle.map(part => `<span>${esc(part)}</span>`).join(' · ')}</span>
         </span>
       </summary>
       ${recipeDetails(m, s.mode, running, running ? s.active : null)}

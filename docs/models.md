@@ -1,15 +1,15 @@
 # Models for 16 GB of system RAM
 
-If your desktop shares the GPU, start with **Qwen3.8 at 96k**. On a dedicated card, **Inkling 2 Mini**
-can read a long prompt roughly twice as fast. Both run the language model on the 16 GB GPU, keep the vision
-tower in system RAM and support tool calls.
+If your desktop shares the GPU, start with **Qwen3.8 at 96k**. Both models run the language model on the 16 GB GPU, keep the vision tower in system RAM and support tool calls.
 
-| Profile | Disk | Shared cache | Solo (tok/s) | Total (tok/s) | Prefill (tok/s) |
-|---|---:|---:|---:|---:|---:|
-| Qwen3.8-27B | 14.3 GB | 96k or 128k | ~160 | ~195–200 | 1,100–1,350 |
-| Inkling 2 Mini | 13.3 GB | 128k | 152.5 | 217.1 | 2,230–2,499 |
+| Profile | Disk | Shared cache | Low (tok/s) | Direct (tok/s) | Three slots (tok/s) | Short prefill (tok/s) |
+|---|---:|---:|---:|---:|---:|---:|
+| Qwen3.8-27B · Desktop | 14.3 GB | 96k | 104.5 | 140.2 | 166.1 | 1,413 |
+| Qwen3.8-27B · Full GPU | 14.3 GB | 128k | 117.2 | 140.1 | 174.9 | 1,413 |
+| Inkling 2 Mini · Desktop | 13.3 GB | 128k | 126.6 | 161.5 | — | 3,338 |
+| Inkling 2 Mini · Full GPU | 13.3 GB | 128k | 170.8 | 214.2 | 199.0 | 3,313 |
 
-The two decode columns show how fast the model generated code with greedy decoding, first on one request and then across three concurrent requests.
+The [27 December tests](../notes/quick-speed.md) count generated tokens including reasoning. Low and Direct show medians for three coding requests at low effort and with reasoning minimized. Three slots shows combined throughput with all three requests running together. Inkling Desktop has one slot. The 16 GB figure is the minimum RAM requirement. The test PC had 32 GB.
 
 **Muse-Glimmer-1.5-30B** also fits in 16 GB of system RAM (all weights + Q4 KV sit in VRAM, with only the vision encoder in host RAM) and gives you a dense 30B coding/vision model with 256k context at 3.0 bpw or 128k at 3.5 bpw on a dedicated GPU — see [docs/glimmer.md](glimmer.md). On 32 GB+ RAM Linux machines, see [docs/qwen4.md](qwen4.md) (daily speed / native 1M) and [docs/nemochonk.md](nemochonk.md) (flagship 95B quality).
 
@@ -35,7 +35,7 @@ Stop the host server with `serve/stop_tabby.sh` before switching models.
 
 ## Qwen3.8-27B
 
-The default 96k profile decodes prose at about 65 tok/s and fits alongside a desktop using 1.9 GB of VRAM.
+The default 96k profile fits alongside a desktop using 1.9 GB of VRAM.
 For 128k, keep desktop usage near 1 GB or dedicate the card to inference.
 
 ```bash

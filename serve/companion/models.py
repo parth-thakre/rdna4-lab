@@ -383,6 +383,7 @@ class Models:
                 modes[mode] = {
                     "supported": recipe["fit"] != "none", "fit": fit["fit"], "fit_reason": fit["reason"],
                     **{k: recipe[k] for k in ("context", "slots", "speed_tps", "env", "note")},
+                    "direct_tps": recipe.get("direct_tps"), "prefill_tps": recipe.get("prefill_tps"),
                     "vision": p.expected(mode, p.settings(mode))["vision"],
                     "free_ram_gib": p.free_ram_gib(mode), "max_held_mib": recipe.get("max_held_mib"),
                     "draft": p.settings(mode).get("DRAFT", "mtp" if p["container_model"] in ("nemochonk", "radiance-breadchonk", "radiance-breadchonk-wave3") else "dflash2"),

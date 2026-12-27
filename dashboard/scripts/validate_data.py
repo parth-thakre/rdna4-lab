@@ -74,6 +74,11 @@ def parse_versions_sh() -> dict[str, str]:
     return out
 
 
+def check_visible(row: dict, field: str, path: str) -> None:
+    if type(row.get(field)) is not int or not 0 <= row[field] <= 3:
+        fail(f"{path}.{field} must count visible responses out of three")
+
+
 def main() -> None:
     if not DATA_PATH.exists():
         fail(f"missing dataset: {DATA_PATH}")
@@ -81,7 +86,7 @@ def main() -> None:
     data = json.loads(DATA_PATH.read_text())
 
     # 1. Top-level keys
-    for key in ("meta", "hardware", "profiles", "benchmarks", "comparison", "troubleshooting"):
+    for key in ("meta", "hardware", "profiles", "benchmarks", "comparison", "leaderboard", "troubleshooting"):
         if key not in data:
             fail(f"missing top-level key: {key}")
 
@@ -115,7 +120,20 @@ def main() -> None:
 
     # Every model link in the comparison should open a real library entry.
     catalog = json.loads((ROOT / "serve/companion/profiles.json").read_text())["profiles"]
-    ids = {p["id"] for p in catalog}
+    library = {p["id"]: p for p in catalog}
+    # Only aggregate scores belong here. Never package evaluation records.
+    scores = data["leaderboard"]
+    if not isinstance(scores, dict) or not scores:
+        fail("expected overall scores keyed by Library ID")
+    weights = set()
+    for pid, score in scores.items():
+        if pid not in library or not is_num(score) or not 0 <= score <= 10:
+            fail(f"expected one numeric score from 0 to 10 for a known model in leaderboard.{pid}")
+        weight = library[pid]["files"][0]["dir"]
+        if weight in weights:
+            fail(f"multiple leaderboard presets for {weight}")
+        weights.add(weight)
+    ids = {pid for pid, p in library.items() if p.get("backend") != "radiance"}
     comparison = data["comparison"]
     if not isinstance(comparison, list) or not comparison:
         fail("expected a nonempty model comparison")
@@ -123,13 +141,25 @@ def main() -> None:
         if not isinstance(row, dict) or row.get("id") not in ids:
             fail(f"comparison[{i}] has no matching model")
         ids.remove(row["id"])
+        check_visible(row, "visible", f"comparison[{i}]")
         for field in ("model", "variant"):
             if not isinstance(row.get(field), str) or not row[field].strip():
                 fail(f"comparison[{i}] missing {field}")
-        for metric in ("kld", "decode", "prefill"):
+        for metric in ("kld", "decode", "direct", "prefill"):
             check_num(row, metric, f"comparison[{i}]")
             if row[metric] < 0:
                 fail(f"comparison[{i}].{metric} must be nonnegative")
+
+        # Qwen3.8 has a separate Full GPU value. Radiance rows come from the picker below.
+        preset = library[row["id"]]
+        if row["decode"] != preset["modes"]["full_gpu"].get("speed_tps", preset["speed_tps"]):
+            fail(f"comparison[{i}] disagrees with the Library's Full GPU coding median")
+        if row["prefill"] != preset["modes"]["full_gpu"].get("prefill_tps"):
+            fail(f"comparison[{i}] disagrees with the Library's prefill speed")
+        if row["direct"] != preset["modes"]["full_gpu"].get("direct_tps"):
+            fail(f"comparison[{i}] disagrees with the Library's direct-answer median")
+    if ids:
+        fail(f"missing model comparisons: {sorted(ids)}")
 
     # 5. Validate profiles + strict numeric field types
     profiles = data["profiles"]
@@ -173,8 +203,12 @@ def main() -> None:
             check_num(p, nf, ppath)
         for nf in ("vram_after_load_mib", "vram_peak_mib"):
             check_num(p, nf, ppath, nullable=rad)
-        check_num(p["metrics"], "code_1x_tps", f"{ppath}.metrics", nullable=True)
-        check_num(p["metrics"], "code_max_batch_tps", f"{ppath}.metrics", nullable=True)
+        for field in ("code_1x_tps", "direct_tps", "prefill_tps", "prose_tps"):
+            check_num(p["metrics"], field, f"{ppath}.metrics")
+            if p["metrics"][field] <= 0:
+                fail(f"{ppath}.metrics.{field} must be positive")
+        check_visible(p["metrics"], "visible_requests", f"{ppath}.metrics")
+        check_num(p["metrics"], "code_max_batch_tps", f"{ppath}.metrics", nullable=p["max_batch_size"] == 1)
         commands = ("install", "container", "host")
         if rad:
             commands = ("container",) if family.get("local_build") else ("install", "container")
@@ -191,6 +225,10 @@ def main() -> None:
                 fail(f"{ppath} disagrees with the Radiance companion catalog")
             if p["metrics"]["code_1x_tps"] != recipe["speed_tps"]:
                 fail(f"{ppath} coding median disagrees with the Radiance companion catalog")
+            if p["metrics"]["prefill_tps"] != recipe["modes"]["full_gpu"].get("prefill_tps"):
+                fail(f"{ppath} prefill speed disagrees with the Radiance companion catalog")
+            if p["metrics"]["direct_tps"] != recipe["modes"]["full_gpu"].get("direct_tps"):
+                fail(f"{ppath} direct-answer median disagrees with the Radiance companion catalog")
             metrics = p["metrics"]
             for key in ("code_1x_tps", "cold_prompt_tokens", "cold_prefill_tps"):
                 check_num(metrics, key, f"{ppath}.metrics")

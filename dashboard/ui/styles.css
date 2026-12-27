@@ -185,6 +185,7 @@ main:has(#tools[hidden]) #subnav {max-width:840px}
 .model .identity svg {width:12px;height:12px;color:var(--muted)}
 .spec,.size,.recipe,.mode-change {color:var(--muted);font-size:13px}
 .spec {display:block;margin-top:3px}
+.model .spec > span {display:inline-block}
 #canvas:has(#inspector:not([hidden])) .inline-stop {display:none}
 .model .actions {min-height:66px;gap:14px;justify-content:end}
 .model .actions button:not(.primary,.quiet) {font-size:13px;min-width:106px;color:var(--ink);background:var(--rail);border-color:var(--line)}

@@ -14,13 +14,13 @@ const s = {
 const views = {models, apps, settings};
 const toolbars = {models:modelTools, apps:() => button('refresh','Refresh'), settings:healthTools};
 const sections = {
-  models: [['models','Library'], ['picker','Recipes']],
+  models: [...(standalone ? [] : [['models','Library']]), ['leaderboard','Leaderboard'], ['picker','Recipes']],
   activity: [['activity','Activity']],
   benchmarks: [['benchmarks','Benchmarks']],
   apps: [['apps','Integrations'], ['setup','Client setup']],
   settings: [['settings','Diagnostics'], ['troubleshoot','Troubleshooting']]
 };
-const panels = {activity:'live', benchmarks:'benchmarks', picker:'picker', setup:'setup', troubleshoot:'troubleshoot'};
+const panels = {activity:'live', benchmarks:'benchmarks', leaderboard:'leaderboard', picker:'picker', setup:'setup', troubleshoot:'troubleshoot'};
 const aliases = {live:'activity', recipes:'picker', health:'settings', fixes:'troubleshoot'};
 function route() {
   const hash = location.hash.slice(1);
@@ -144,7 +144,7 @@ function render(focus = false) {
   if (focus && !dock.matches) showMonitor(false);
   const [section, pages] = Object.entries(sections).find(([,items]) => items.some(([hash]) => hash === view));
   for (const a of document.querySelectorAll('nav a')) {
-    if (a.hash === '#' + (standalone ? view : section)) a.setAttribute('aria-current', 'page');
+    if (a.hash === '#' + (standalone ? pages.at(-1)[0] : section)) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   }
   const main = $('#content');
@@ -153,7 +153,7 @@ function render(focus = false) {
   const expanded = new Set(focus ? [] : [...main.querySelectorAll('details[open]')].map(d => d.id || d.className));
   updateTitle();
   $('#toolbar').innerHTML = toolbars[view]?.(s) || '';
-  $('#subnav').innerHTML = standalone || pages.length < 2 ? '' : pages.map(([hash,label]) =>
+  $('#subnav').innerHTML = pages.length < 2 || (standalone && section !== 'models') ? '' : pages.map(([hash,label]) =>
     `<a href="#${hash}" ${hash === view ? 'aria-current="page"' : ''}>${label}</a>`).join('');
   const panel = panels[view];
   $('#tools').hidden = !panel;

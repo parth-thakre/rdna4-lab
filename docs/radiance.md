@@ -12,7 +12,7 @@ Each file contains its own drafter. Choose **Full GPU** in RDNA4 Lab or use the 
 | `radiance-iq4r` | 43.5 GB | Qwen4 35B, higher precision. The [publisher](https://huggingface.co/StillDeadcode/qwen4-35b-a3b-iqr-v4/blob/55a158458c48806f745b01dc5112ec418991bf88/README.md) reports lower mean KL against BF16. |
 | `radiance-iq3r` | 40.7 GB | Smaller Qwen4 download and faster prefill in our [256k retrieval check](../notes/measurements.md#radiance-2130-on-qwen4-2026-12-26). |
 
-For a direct speed comparison, use the [matched 95B prefill results](../notes/measurements.md#matched-95b-prefill-2026-12-26).
+See [short coding and prefill tests for all six recipes](../notes/quick-speed.md) and the [matched 95B long-prompt results](../notes/measurements.md#matched-95b-prefill-2026-12-26).
 They use the same six code and documentation prompts across EXL3 and Radiance.
 The longer archive-reference runs below use different input and timing.
 

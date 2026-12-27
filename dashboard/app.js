@@ -5,7 +5,7 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
   const managed = !standalone;
   const DATA_URL = './data/recipes.json';
   const embedded = document.getElementById('recipe-data');
-  const panels = ['picker','benchmarks','setup','troubleshoot','live'];
+  const panels = ['picker','leaderboard','benchmarks','setup','troubleshoot','live'];
   root.innerHTML = `
     <div id="load-state" role="status">Loading…</div>
     ${panels.map(id => `<section id="view-${id}" hidden></section>`).join('')}
@@ -88,23 +88,6 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
   function splitName(name) {
     const i = String(name).indexOf(' · ');
     return i < 0 ? [String(name), ''] : [name.slice(0, i), name.slice(i + 3)];
-  }
-
-  /**
-   * Split a measured string field into its leading figure and the verbatim remainder,
-   * so provenance (commits, depth, harness) moves into a caption instead of the big number.
-   * "2,953–2,968 @ 64k–128k (40631551)" → { big: "2,953–2,968", rest: "@ 64k–128k (40631551)" }
-   */
-  function splitMetric(v) {
-    if (typeof v === 'number') return { big: fmt(v), rest: '' };
-    const s = String(v ?? '').trim();
-    const m = s.match(/^(\d[\d,.]*(?:\s*[–-]\s*\d[\d,.]*)?)(?:\s+(.*))?$/);
-    if (!m) return { big: null, rest: s };
-    let rest = (m[2] || '').trim();
-    if (/^\([^()]*\)$/.test(rest)) rest = rest.slice(1, -1);
-    else if (rest && !rest.startsWith('@')) rest = s; // compound value ("a (x) / b (y)"): keep the field verbatim
-    if (/^[0-9a-f]{7,8}$/.test(rest)) rest = `on ${rest}`;
-    return { big: m[1].replace(/\s*[–-]\s*/, '–'), rest };
   }
 
   function storageGet(key, fallback) {
@@ -551,8 +534,7 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
   /** The figure that ranks profiles for the chosen workload. */
   function rankMetric(p, workload) {
     const m = p.metrics;
-    const first = (v) => { const x = parseFloat(String(v == null ? '' : v).replace(/,/g, '')); return Number.isFinite(x) ? x : null; };
-    if (workload === 'prose') return { v: first(m.prose_tps), txt: splitMetric(m.prose_tps).big, label: 'prose speed', short: 'prose' };
+    if (workload === 'prose') return { v: m.prose_tps, txt: fv(m, 'prose_tps'), label: 'prose speed', short: 'prose' };
     if (workload === 'agents') {
       const key = p.max_batch_size === 1 ? 'code_1x_tps' : 'code_max_batch_tps';
       return { v: m[key], txt: fv(m, key), label: 'total speed across sessions', short: 'all sessions' };
@@ -656,22 +638,21 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
   function perfTable(p) {
     const m = p.metrics;
     const n = p.max_batch_size;
-    const prose = splitMetric(m.prose_tps);
-    const pre = splitMetric(m.prefill_tps);
     const wl = state.filters.workload;
     const rows = [
-      { key: 'coding', label: 'Coding, one stream', v: fv(m, 'code_1x_tps') },
-      m.cold_prefill_tps != null ? { key: 'cold', label: `Cold prefill, ${fmt(m.cold_prompt_tokens)} tokens`, v: fv(m, 'cold_prefill_tps') } : null,
+      { key: 'coding', label: 'Coding, low effort', v: fv(m, 'code_1x_tps') },
+      { key: 'answer', label: 'Coding, direct answer', v: fv(m, 'direct_tps') },
       n > 1 && m.code_max_batch_tps != null ? { key: 'agents', label: `Coding, ${n} sessions together`, v: fv(m, 'code_max_batch_tps') } : null,
-      prose.big ? { key: 'prose', label: 'Prose, sampled', v: prose.big } : null,
-      pre.big ? { key: 'prefill', label: `Prompt processing${pre.rest ? ` ${pre.rest.replace(/^@\s*/, 'at ').replace(/\s*\([^)]*\)\s*$/, '')}` : ''}`, v: pre.big } : null,
-      m.prefill_252k_tps != null ? { key: 'prefill252', label: 'Prompt processing at 252k', v: fv(m, 'prefill_252k_tps') } : null,
+      { key: 'prose', label: 'Prose, greedy', v: fv(m, 'prose_tps') },
+      { key: 'prefill', label: 'Short prefill', v: fv(m, 'prefill_tps') },
+      m.cold_prefill_tps != null ? { key: 'cold', label: `Earlier prefill, ${fmt(m.cold_prompt_tokens)} tokens`, v: fv(m, 'cold_prefill_tps') } : null,
+      m.prefill_252k_tps != null ? { key: 'prefill252', label: 'Earlier prefill at 252k', v: fv(m, 'prefill_252k_tps') } : null,
     ].filter(Boolean);
     const hot = wl === 'prose' ? 'prose' : wl === 'agents' && n > 1 ? 'agents' : 'coding';
     return `<section aria-labelledby="perf-t-${esc(p.id)}">
       <h3 class="sub" id="perf-t-${esc(p.id)}">Measured speed <span class="sub__u">tok/s</span></h3>
       <table class="kv-table kv-table--perf"><tbody>${rows.map((r) => `<tr class="${r.key === hot ? 'is-key' : ''}"><th scope="row">${esc(r.label)}</th><td>${esc(r.v == null ? '—' : r.v)}</td></tr>`).join('')}</tbody></table>
-      ${isRadiance(p) ? `<p class="note-line">Median of three short Python prompts.${m.cold_prefill_tps ? ' One cold prefill run.' : ''}</p>` : ''}
+      <p class="note-line">27 Dec 2026 · Direct minimizes reasoning with model-specific controls. Low effort includes reasoning. ${m.visible_requests}/3 coding prompts produced visible text within 512 tokens at low effort. Short prefill combines two fresh inputs. Parallel speed includes time to first token.</p>
     </section>`;
   }
 
@@ -696,6 +677,7 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
       || (candidates.length === 1 ? candidates[0] : null);
     const m = p.metrics;
     const [model, variant] = splitName(p.name);
+    const overall = Object.entries(state.data.leaderboard).find(([id]) => rankedRecipe(id) === p.id)?.[1];
     const modes = Object.keys(p.commands);
     const mode = modes.includes(state.filters.mode) ? state.filters.mode : modes[0];
     const cmd = p.commands[mode];
@@ -730,9 +712,6 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
     }
     const notes = [
       m.code_1x_range ? `Coding, one stream: ${m.code_1x_range}.` : null,
-      m.code_max_batch_range && n > 1 ? `Coding, ${n} sessions: ${m.code_max_batch_range}.` : null,
-      m.prose_tps ? `Prose: ${m.prose_tps}.` : null,
-      m.prefill_tps ? `Prompt processing: ${m.prefill_tps}.` : null,
       ...(p.caveats || []),
       !isRadiance(p) && 'The VRAM peak is the card-wide figure from the source run, so it already includes the desktop that was on the card then.',
     ].filter(Boolean);
@@ -746,6 +725,7 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
       <header class="insp__head">
         <h2 class="insp__name" id="insp-name" tabindex="-1">${esc(model)} <span>${esc(variant)}</span></h2>
         <p class="insp__facts">${esc(facts)}</p>
+        ${overall == null ? '' : `<a class="link-btn" href="#leaderboard">Overall score · ${fmtFixed(overall,2)}/10</a>`}
       </header>
       ${nearest ? '<p class="insp__pick">Choose one of the changes above to get its launch command.</p>' : `<section class="launch" aria-label="Launch">
         ${managed ? `<p class="launch__next">${library ? `<button type="button" class="btn btn--primary" data-library="${esc(library.id)}">View in Library</button>` : ''}
@@ -870,31 +850,87 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
   // ══════════════════════════════════════════════════════════════════════
   // Benchmarks: one question per view
   // ══════════════════════════════════════════════════════════════════════
-  function renderComparison() {
-    const rows = [...state.data.comparison, ...state.data.profiles.filter(isRadiance).map(p => ({
+  function comparisonRows() {
+    return [...state.data.comparison, ...state.data.profiles.filter(isRadiance).map(p => ({
       id:p.id, model:p.model, variant:splitName(p.name)[1] + ' · ' + p.context_label,
-      kld:null, decode:p.metrics.code_1x_tps, prefill:null
+      kld:null, decode:p.metrics.code_1x_tps, direct:p.metrics.direct_tps, prefill:p.metrics.prefill_tps, visible:p.metrics.visible_requests
     }))];
+  }
+
+  // The Library and the standalone recipe picker use different IDs for these presets.
+  const rankedRecipe = id => ({
+    'glimmer-128k':'glimmer35-128k', 'qwen4-256k':'qwen4-256k-default', 'qwen38-96k':'qwen38-128k'
+  })[id] || id;
+
+  function initLeaderboard() {
+    const board = $('#view-leaderboard');
+    const scores = state.data.leaderboard;
+    const rows = comparisonRows().filter(row => Object.hasOwn(scores, row.id))
+      .map(row => ({...row, overall:scores[row.id]})).sort((a,b) => b.overall - a.overall);
+    rows.forEach((row,i) => { row.rank = i + 1; });
+    const headings = {overall:'Score', decode:'Low', direct:'Direct', prefill:'Prefill'};
+    function draw(metric) {
+      const sorted = [...rows].sort((a,b) => b[metric] - a[metric]);
+      board.innerHTML = `<header class="sec-head"><h2>Model leaderboard</h2>
+        <p class="lede">RX 9070 XT · Full GPU · tok/s · 27 Dec 2026</p></header>
+        <div class="tbl-wrap"><table class="tbl comparison leaderboard" aria-label="Overall ranking and speeds in tokens per second">
+          <thead><tr><th scope="col">Model</th>${Object.entries(headings).map(([key,label]) =>
+            `<th class="num" scope="col" ${key === metric ? 'aria-sort="descending"' : ''}><button class="link-btn" data-order="${key}">${label}${key === metric ? ' ↓' : ''}</button></th>`).join('')}</tr></thead>
+          <tbody>${sorted.map(row => {
+            const recipe = rankedRecipe(row.id);
+            const variant = ({
+              'glimmer-radiance-wave3-512k':'Radiance Coder393 · Wave 3 · 512k',
+              'breadchonk-radiance-wave3-512k':'Radiance v3 · Wave 3 · 512k'
+            })[row.id] || row.variant;
+            const go = managed ? `data-library="${esc(row.id)}"` : `data-open-profile="${esc(recipe)}"`;
+            return `<tr><th scope="row"><div class="ranked-model"><span class="place">#${row.rank}</span>
+              <button type="button" class="link-btn" ${go}>${esc(row.model)}<small>${esc(variant)}</small></button></div></th>
+              <td class="num"><strong>${fmtFixed(row.overall,2)}</strong></td>
+              ${['decode','direct','prefill'].map(key => `<td class="num">${key === 'prefill' ? fmt(row[key]) : fmtFixed(row[key],1)}</td>`).join('')}</tr>`;
+          }).join('')}</tbody>
+        </table></div>
+        <p class="note-line">Scores are out of 10 from one private evaluation per quant at low effort. Small differences may vary between runs. Rank follows the overall score.</p>
+        <p class="note-line">Speeds in tok/s come from separate short tests. Low includes reasoning, Direct minimizes it, and Prefill measures prompt processing. Select a model to open its ${managed ? 'Library presets' : 'recipe'}.</p>`;
+      markScrollers();
+    }
+    board.addEventListener('click', e => {
+      const order = e.target.closest('[data-order]')?.dataset.order;
+      if (order) {
+        draw(order);
+        board.querySelector(`[data-order="${order}"]`).focus({preventScroll:true});
+      }
+      const open = e.target.closest('[data-open-profile]');
+      if (open) {
+        state.selectedId = open.dataset.openProfile;
+        renderPicker();
+        location.hash = 'picker';
+      }
+    });
+    draw('overall');
+  }
+
+  function renderComparison() {
+    const rows = comparisonRows();
     const metric = state.comparison || 'decode';
     rows.sort((a,b) => metric === 'kld' ? (a.kld ?? Infinity) - (b.kld ?? Infinity) : (b[metric] ?? -1) - (a[metric] ?? -1));
-    const headings = {kld:'KLD', decode:'Decode', prefill:'Prefill'};
+    const headings = {kld:'KLD', decode:'Low', direct:'Direct', prefill:'Prefill'};
     const buttons = Object.entries(headings).map(([key,label]) => {
       const direction = key === 'kld' ? 'ascending' : 'descending';
       return `<th class="num" scope="col" ${key === metric ? `aria-sort="${direction}"` : ''}>
         <button class="link-btn" data-sort="${key}">${label}${key === metric ? (key === 'kld' ? ' ↑' : ' ↓') : ''}</button></th>`;
     }).join('');
     return `<header class="sec-head"><h2 class="sr-only">Model comparison</h2>
-      <p class="lede">Single-stream code generation and long-prompt prefill on a 16 GB RX 9070 XT. Speeds in tok/s.</p></header>
+      <p class="lede">Full GPU on the RX 9070 XT · 27 Dec 2026. Single-stream code generation and short prefill in tok/s.</p></header>
       <div class="tbl-wrap"><table class="tbl comparison">
         <thead><tr><th scope="col">Model</th>${buttons}</tr></thead>
         <tbody>${rows.map(row => `<tr><th scope="row">${managed
           ? `<button type="button" class="link-btn" data-library="${esc(row.id)}" title="View in Library">${esc(row.model)}</button>`
-          : esc(row.model)}<small>${esc(row.variant)}</small></th>
+          : esc(row.model)}<small>${esc(row.variant)}${row.visible < 3 ? ` · ${row.visible}/3 visible` : ''}</small></th>
           <td class="num">${row.kld == null ? '—' : fv(row,'kld')}</td>
-          ${['decode','prefill'].map(key => row[key] == null ? '<td class="num">—</td>' : `<td class="num"><span class="rate">
+          ${['decode','direct','prefill'].map(key => row[key] == null ? '<td class="num">—</td>' : `<td class="num"><span class="rate">
             <span style="width:${100 * row[key] / Math.max(...rows.map(r => r[key] ?? 0))}%"></span>${fmt(row[key])}</span></td>`).join('')}</tr>`).join('')}</tbody>
       </table></div>
-      <p class="note-line">Compare KLD only within the same model and evaluation. Lower is closer to the original weights. A dash means no comparable measurement. Radiance decode uses three short Python prompts. Its single cold prefill runs use a different workload and appear only in recipe details.</p>
+      <p class="note-line">Low and Direct show medians for the same three Python prompts. Low counts reasoning at low effort. “Visible” counts low-effort replies that reached answer text within 512 tokens. Direct uses each model’s controls to minimize reasoning. Prefill combines fresh code and documentation excerpts. Context labels show capacity. Compare KLD only within the same model and evaluation. A dash means no comparable measurement.</p>
       <p class="source"><a href="${esc(state.data.meta.repo_url)}/blob/main/docs/companion.md#benchmark-notes" target="_blank" rel="noopener noreferrer">Measurements and model cards ↗</a></p>`;
   }
 
@@ -912,9 +948,10 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
 
   const RANK_BY = [
     { id: 'code', label: 'Coding, one stream', get: (p) => p.metrics.code_1x_tps, show: (p) => fv(p.metrics, 'code_1x_tps') },
+    { id: 'direct', label: 'Direct answers', get: (p) => p.metrics.direct_tps, show: (p) => fv(p.metrics, 'direct_tps') },
     { id: 'sessions', label: 'All sessions together', get: (p) => (p.max_batch_size > 1 ? p.metrics.code_max_batch_tps : p.metrics.code_1x_tps), show: (p) => (p.max_batch_size > 1 ? `${fv(p.metrics, 'code_max_batch_tps')} (${p.max_batch_size}×)` : `${fv(p.metrics, 'code_1x_tps')} (1×)`) },
-    { id: 'prose', label: 'Prose', get: (p) => parseFloat(String(p.metrics.prose_tps || '').replace(/,/g, '')) || null, show: (p) => splitMetric(p.metrics.prose_tps).big || '—' },
-    { id: 'prefill', label: 'Prompt processing', get: (p) => parseFloat(String(p.metrics.prefill_tps || '').replace(/,/g, '')) || null, show: (p) => splitMetric(p.metrics.prefill_tps).big || '—', sub: (p) => { const t = String(p.metrics.prefill_tps || ''); const m = t.match(/@\s*([\d.,]+k(?:–[\d.,]+k)?)/) || t.match(/\(([\d.]+k)\b/); return m ? `${m[1]} prompt` : ''; } },
+    { id: 'prose', label: 'Prose', get: (p) => p.metrics.prose_tps, show: (p) => fv(p.metrics, 'prose_tps') },
+    { id: 'prefill', label: 'Short prefill', get: (p) => p.metrics.prefill_tps, show: (p) => fv(p.metrics, 'prefill_tps') },
   ];
 
   function renderFastest() {
@@ -925,8 +962,8 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
     const max = Math.max(...P.map((x) => x.v || 0));
     const L = cardLimitMiB(state.data);
     return `<header class="sec-head sec-head--bench"><h2>Which profile is fastest?</h2>
-        <p class="lede">Measured on the same RX 9070 XT. A green dot marks profiles that fit your rig.</p>
-        ${P.some(({ p }) => isRadiance(p)) ? '<p class="note-line">Radiance figures come from separate tests with three short Python prompts. A dash means peak VRAM was not recorded.</p>' : ''}</header>
+        <p class="lede">Standalone presets on the RX 9070 XT. A green dot marks profiles that fit your rig.</p>
+        ${P.some(({ p }) => isRadiance(p)) ? '<p class="note-line">Short tests on 27 Dec 2026. A dash means peak VRAM was not recorded.</p>' : ''}</header>
       <div class="seg seg--btn seg--rank" role="group" aria-label="Rank by">${RANK_BY.map((x) => `<button type="button" data-rankby="${x.id}" aria-pressed="${x.id === by.id}">${esc(x.label)}</button>`).join('')}</div>
       <div class="tbl-wrap"><table class="tbl tbl--rank">
         <thead><tr><th scope="col">Profile</th><th scope="col" class="num">${esc(by.label)} <small>tok/s</small></th><th scope="col" class="num hide-md">Context</th><th scope="col" class="num hide-sm">Peak MiB</th><th scope="col" class="num hide-md">Free MiB</th></tr></thead>
@@ -3636,6 +3673,7 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
     state.data = parseWithPrecision(text);
     renderChrome(state.data);
     initPicker();
+    initLeaderboard();
     initBenchmarks();
     initFixes();
     initLive();

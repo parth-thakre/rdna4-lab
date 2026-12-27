@@ -15,9 +15,13 @@ n-gram table from disk during inference.
 | Shared Q4 KV cache | 256k | 1,048,576 tokens |
 | Slots / vision | 4 / on | 1 / off |
 | CPU experts per layer | 128 of 256 | 240 of 256 |
-| Greedy code, tok/s | 158–180 solo, 226–252 combined | 98.2 server, 100.8 client |
-| Sampled prose, tok/s | 59–84 | 36.0–37.9 |
-| Fresh prefill, tok/s | 2,632–2,808 at 16k–252k | 1,880 at 1,032k |
+| Code at low effort, tok/s | 115.2 solo, 173.6 combined | 67.6 solo |
+| Code with reasoning off, tok/s | 160.5 | 97.6 |
+| Greedy prose, tok/s | 56.8 | 46.0 |
+| Short prefill, tok/s | 3,198 | 2,318 |
+
+The [27 December container checks](../notes/quick-speed.md) count reasoning tokens.
+For performance at depth, see the [earlier 1M measurements](#native-1m-scaling).
 
 On the host, run `serve/stop_tabby.sh` before switching presets. The [container launcher](../container/README.md)
 replaces the running server for you. You can [test either setup](setup.md#calling-the-api) with the same request.

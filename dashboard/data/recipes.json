@@ -1,17 +1,29 @@
 {
+  "leaderboard": {
+    "nemochonk-256k": 8.97,
+    "glimmer-128k": 8.13,
+    "qwen4-256k": 8.12,
+    "breadchonk-radiance-wave3-512k": 8.05,
+    "qwen4-radiance-iq3r-256k": 8.01,
+    "glimmer-256k": 7.83,
+    "glimmer-radiance-wave3-512k": 7.74,
+    "qwen4-radiance-iq4r-256k": 7.63,
+    "inkling-128k": 7.61,
+    "qwen38-96k": 7.35
+  },
   "comparison": [
-    {"id":"glimmer-256k", "model":"Muse-Glimmer 1.5", "variant":"30B · 3.0 bpw", "kld":0.0331, "decode":154, "prefill":1157},
-    {"id":"glimmer-128k", "model":"Muse-Glimmer 1.5", "variant":"30B · 3.5 bpw", "kld":0.0187, "decode":152, "prefill":1514},
-    {"id":"qwen38-96k", "model":"Qwen3.8", "variant":"27B", "kld":0.026, "decode":155, "prefill":903},
-    {"id":"inkling-128k", "model":"Inkling 2 Mini", "variant":"3.6 bpw", "kld":0.0085, "decode":153, "prefill":2230},
-    {"id":"qwen4-256k", "model":"Qwen4", "variant":"35B-A3B · 256k", "kld":0.0630, "decode":158, "prefill":2644},
-    {"id":"qwen4-1m", "model":"Qwen4", "variant":"35B-A3B · 1M", "kld":0.0630, "decode":98, "prefill":1880},
-    {"id":"nemochonk-256k", "model":"NemoChonk Nano", "variant":"95B-A7B", "kld":0.0376, "decode":115, "prefill":4182}
+    {"id":"glimmer-256k", "model":"Muse-Glimmer 1.5", "variant":"30B · EXL3 3.0 bpw", "kld":0.0331, "decode":95.6, "prefill":1321, "direct":112.5, "visible":3},
+    {"id":"glimmer-128k", "model":"Muse-Glimmer 1.5", "variant":"30B · EXL3 3.5 bpw", "kld":0.0187, "decode":101.0, "prefill":1314, "direct":128.0, "visible":3},
+    {"id":"qwen38-96k", "model":"Qwen3.8", "variant":"27B · EXL3 3.0 bpw", "kld":0.026, "decode":117.2, "prefill":1413, "direct":140.1, "visible":2},
+    {"id":"inkling-128k", "model":"Inkling 2 Mini", "variant":"EXL3 3.6 bpw", "kld":0.0085, "decode":170.8, "prefill":3313, "direct":214.2, "visible":2},
+    {"id":"qwen4-256k", "model":"Qwen4", "variant":"35B-A3B · EXL3 3.65 bpw · 256k", "kld":0.0630, "decode":115.2, "prefill":3198, "direct":160.5, "visible":1},
+    {"id":"qwen4-1m", "model":"Qwen4", "variant":"35B-A3B · 1M", "kld":0.0630, "decode":67.6, "prefill":2318, "direct":97.6, "visible":0},
+    {"id":"nemochonk-256k", "model":"NemoChonk Nano", "variant":"95B-A7B · EXL3 2.60 bpw", "kld":0.0376, "decode":120.6, "prefill":2955, "direct":126.4, "visible":0}
   ],
   "meta": {
     "repo": "parth-thakre/rdna4-lab",
     "repo_url": "https://github.com/parth-thakre/rdna4-lab",
-    "updated_date": "2026-12-26",
+    "updated_date": "2026-12-27",
     "exllamav3_commit": "2ebd5193b936b4bee1851efd77520883f60919c2",
     "exllamav3_short": "2ebd5193",
     "exllamav3_version": "v1.7.6+11",
@@ -239,19 +251,20 @@
         "vision"
       ],
       "metrics": {
-        "code_1x_tps": 162.0,
-        "code_1x_range": "158–180 across builds (162.0 on 40631551); 102.6 in the v1.7.5 container check",
-        "code_max_batch_tps": 204.5,
-        "code_max_batch_range": "226–252 on e900f844, 204.5 on 40631551; 160.5 in the v1.7.5 container check (4x)",
-        "prose_tps": "66.8–81.5 (40631551)",
-        "prefill_tps": "2,953–2,968 @ 64k–128k (40631551)",
+        "direct_tps": 160.5,
+        "code_1x_tps": 115.2,
+        "code_1x_range": "101.4–130.8 tok/s",
+        "code_max_batch_tps": 173.6,
+        "prose_tps": 56.8,
+        "prefill_tps": 3198,
         "prefill_252k_tps": 2644,
-        "alloc_retries": "0 (v1.7.5 container, 240k-token needle)"
+        "alloc_retries": "0 (v1.7.5 container, 240k-token needle)",
+        "visible_requests": 1
       },
       "summary": "4 parallel slots, 256k shared context, vision, qwen3_coder tools and OpenAI effort names. The tested v1.7.5 container peaked at 15,175 MiB over a 240k-token needle with 0 retries, reading it at 2,884 tok/s.",
       "caveats": [
         "Needs 32 GB host RAM and an SSD (20.8 GB n-gram table streams from disk).",
-        "Headline speeds come from greedy coding prompts on 40631551; the v1.7.5 container check used a different prompt set and ran at 102.6 tok/s solo and 160.5 across 4 slots. Direct ExLlamaV3 on v1.7.5 measured 137.5 solo and 209.0 at batch 4.",
+        "On a busy desktop, use the Desktop preset for a separate SPLIT=160 speed measurement.",
         "On ~1.9 GB desktops, switch to SPLIT=144 or SPLIT=160."
       ],
       "commands": {
@@ -259,7 +272,7 @@
         "container": "container/run.sh",
         "host": "serve/run_tabby_qwen4.sh"
       },
-      "source": "README.md#models, container/README.md#tested-configurations, notes/measurements.md#nemochonk-nano-95b-a7b-2026-12-21 (secondary models) & #e900f844-2026-12-08-to-2026-12-09, logs/levelup_40631551/qwen4_clean_load_40631551.log"
+      "source": "notes/quick-speed.md, README.md#models, container/README.md#tested-configurations, notes/measurements.md#nemochonk-nano-95b-a7b-2026-12-21 (secondary models) & #e900f844-2026-12-08-to-2026-12-09, logs/levelup_40631551/qwen4_clean_load_40631551.log"
     },
     {
       "id": "qwen4-256k-desktop",
@@ -290,16 +303,17 @@
         "vision"
       ],
       "metrics": {
-        "code_1x_tps": 117.4,
-        "code_1x_range": "117.4 (s160) / 135.3 (s144) on ba40190",
-        "code_max_batch_tps": 178.8,
-        "code_max_batch_range": "178.8 (s160) / 187.2 (s144) on ba40190 (4x)",
-        "prose_tps": "59.5–61.8 (s144 on ee128030)",
-        "prefill_tps": "1,430 (33k s160 ba40190) / 1,568 (128k s144 ee128030)",
+        "direct_tps": 150.4,
+        "code_1x_tps": 82.0,
+        "code_1x_range": "81.9–116.6 tok/s",
+        "code_max_batch_tps": 144.8,
+        "prose_tps": 63.0,
+        "prefill_tps": 3015,
         "prefill_252k_tps": null,
-        "alloc_retries": "0"
+        "alloc_retries": "0",
+        "visible_requests": 0
       },
-      "summary": "Leaves 1,131 MiB VRAM headroom alongside a 1,900 MiB held desktop at SPLIT=160 (or use SPLIT=144 for 135.3 tok/s with 303 MiB spare at 33k).",
+      "summary": "Leaves 1,131 MiB VRAM headroom alongside a 1,900 MiB held desktop at SPLIT=160 (or use SPLIT=144 with 303 MiB spare in the earlier 33k test).",
       "caveats": [
         "The desktop matrix was measured on ba40190 (and SPLIT=144 on ee128030) at chunk_size 1024, not on v1.7.5.",
         "MemAvailable drops ~13.1 GB at SPLIT=160 (~12.0 GB at SPLIT=144) on 32 GB hosts."
@@ -309,7 +323,7 @@
         "container": "SPLIT=160 container/run.sh",
         "host": "SPLIT=160 serve/run_tabby_qwen4.sh"
       },
-      "source": "docs/qwen4.md#sharing-the-gpu, notes/measurements.md#split-next-to-a-desktop-pinned0"
+      "source": "notes/quick-speed.md, docs/qwen4.md#sharing-the-gpu, notes/measurements.md#split-next-to-a-desktop-pinned0"
     },
     {
       "id": "qwen4-1m-native",
@@ -339,14 +353,15 @@
         "prose"
       ],
       "metrics": {
-        "code_1x_tps": 98.2,
-        "code_1x_range": "98.2 (c1024 320-tok climb) / 63.5 (c2048 1,032k run)",
-        "code_max_batch_tps": 98.2,
-        "code_max_batch_range": "1 slot",
-        "prose_tps": "36.0–40.1 @ 1.017M (c1024)",
-        "prefill_tps": "1,880 @ 1,032k (c2048, ~9m 15s wall)",
+        "direct_tps": 97.6,
+        "code_1x_tps": 67.6,
+        "code_1x_range": "59.4–88.4 tok/s",
+        "code_max_batch_tps": null,
+        "prose_tps": 46.0,
+        "prefill_tps": 2318,
         "prefill_252k_tps": 1924,
-        "alloc_retries": "0"
+        "alloc_retries": "0",
+        "visible_requests": 0
       },
       "summary": "Full 1M-token Q4 KV cache on a single 16 GB RX 9070 XT. 1,032k fresh prefill finishes in ~9m 15s (1,880 tok/s, c2048) with 3/3 needles recalled verbatim and 0.38 s server cached-prefix TTFT (c1024 prose sweep).",
       "caveats": [
@@ -358,7 +373,7 @@
         "container": "CTX=1m container/run.sh",
         "host": "CTX=1m serve/run_tabby_qwen4.sh"
       },
-      "source": "docs/qwen4.md#native-1m-scaling, notes/measurements.md#e900f844-2026-12-08-to-2026-12-09 & logs/recipe_update_verify/results_part2.json"
+      "source": "notes/quick-speed.md, docs/qwen4.md#native-1m-scaling, notes/measurements.md#e900f844-2026-12-08-to-2026-12-09 & logs/recipe_update_verify/results_part2.json"
     },
     {
       "id": "nemochonk-256k",
@@ -389,16 +404,17 @@
         "vision"
       ],
       "metrics": {
-        "code_1x_tps": 115.1,
-        "code_1x_range": "115.1 client / 114.2 server (400-tok Python LRU cache run on 3cc0ca4e + TabbyAPI e0a192d8 at 256k; 7.3% below a7c9ade2/88e237f, unattributed); 94.9–117.8 T/s server across 8k–250k depth",
-        "code_max_batch_tps": 139.6,
-        "code_max_batch_range": "139.6 (2x, 256k, v1.7.5); 142–150 with CTX=128k SPLIT=352 (v1.7.5); 99.8 in the v1.7.5 container check",
-        "prose_tps": "122.2 (400-tok B-tree explanation run on 3cc0ca4e + TabbyAPI e0a192d8)",
-        "prefill_tps": "4,182–4,471 @ 8k–250k (3cc0ca4e, TabbyAPI e0a192d8, CHUNK=12288, SPLIT=380, EXL3_ROCM_GDN_PREFILL=0)",
+        "direct_tps": 123.4,
+        "code_1x_tps": 123.5,
+        "code_1x_range": "104.0–133.9 tok/s",
+        "code_max_batch_tps": 162.7,
+        "prose_tps": 111.0,
+        "prefill_tps": 4161,
         "prefill_252k_tps": null,
-        "alloc_retries": "0 on single-stream 8k–250k; 1 recovered during 2-slot 20k+30k (3cc0ca4e, TabbyAPI e0a192d8)"
+        "alloc_retries": "0 on single-stream 8k–250k; 1 recovered during 2-slot 20k+30k (3cc0ca4e, TabbyAPI e0a192d8)",
+        "visible_requests": 0
       },
-      "summary": "Scored highest of the 15 model and effort combinations in this repo's evaluation (8.87/10 at low effort). On the ExLlamaV3 2ebd5193 45-commit stack (benchmarked 3cc0ca4e) + pinned TabbyAPI e0a192d8 with moving expert cache and layer-streamed Pixtral vision (0 MiB idle RAM/VRAM), cold prefill reaches 4,182–4,471 tok/s across 8k–250k (4/4 needles) with 115.1 tok/s coding and 122.2 tok/s explanation solo decode.",
+      "summary": "This command uses SPLIT=380 and CHUNK=12288. The Library’s Full GPU preset uses SPLIT=368 and CHUNK=8192. NemoChonk scored 8.87/10 at low effort in the earlier quality evaluation.",
       "caveats": [
         "Keeps 380 of 512 experts per layer in host RAM with NOSWAP=1 on host (close browsers/IDEs on 32 GB machines; CHUNK=8192 SPLIT=368 saves ~660 MB; pair CTX=128k SPLIT=352 CHUNK=8192 at 128k — smoke-checked to 64k only on a7c9ade2).",
         "Needs a free card (14,095 MiB after load, 16,214 MiB 50 ms single-stream peak across 8k–250k, 16,237 MiB 50 ms peak during 2-slot 20k+30k with 1 recovered retry). Raise SPLIT to 384–400 with CHUNK=8192 or lower CTX next to a desktop.",
@@ -410,7 +426,7 @@
         "container": "MODEL=nemochonk container/run.sh",
         "host": "serve/run_tabby_nemochonk.sh"
       },
-      "source": "docs/nemochonk.md#benchmarks, notes/measurements.md#2ebd5193-since-2026-12-26, notes/measurements.md#nemochonk-nano-95b-a7b-v176-prefill--vision-2026-12-25, notes/measurements.md#nemochonk-nano-95b-a7b-2026-12-21, container/README.md#tested-configurations"
+      "source": "notes/quick-speed.md, docs/nemochonk.md#benchmarks, notes/measurements.md#2ebd5193-since-2026-12-26, notes/measurements.md#nemochonk-nano-95b-a7b-v176-prefill--vision-2026-12-25, notes/measurements.md#nemochonk-nano-95b-a7b-2026-12-21, container/README.md#tested-configurations"
     },
     {
       "id": "glimmer-256k",
@@ -441,26 +457,27 @@
         "vision"
       ],
       "metrics": {
-        "code_1x_tps": 128.2,
-        "code_1x_range": "120.1–143.3 (xhigh); 105.3 in the v1.7.5 container check",
-        "code_max_batch_tps": 207.5,
-        "code_max_batch_range": "207.5 (2x, xhigh); 183.8 in the v1.7.5 container check",
-        "prose_tps": "53.5–106.2 (essay T=0.7, story T=0.8)",
-        "prefill_tps": "1,223–2,133 @ 32k–248k",
+        "direct_tps": 112.5,
+        "code_1x_tps": 95.6,
+        "code_1x_range": "90.5–137.3 tok/s",
+        "code_max_batch_tps": 151.0,
+        "prose_tps": 60.9,
+        "prefill_tps": 1321,
         "prefill_252k_tps": 1222.8,
-        "alloc_retries": "0"
+        "alloc_retries": "0",
+        "visible_requests": 3
       },
       "summary": "Dense 30B coding and vision model with 256k context in 16 GB of system RAM. Recalled the needle at every depth up to 253,916 tokens.",
       "caveats": [
         "Needs a free card: a 248k prompt peaked 61 MiB below the card's limit, and it wasn't tested next to a desktop. Lower CTX first if the display shares the GPU.",
-        "Speeds and peak memory were measured on 40631551 at chunk_size 2,048 with the December 19 weights, which Honkware has since replaced; the v1.7.5 container check used a different prompt set."
+        "The earlier peak memory test used the December 19 weights and 2,048-token chunks. The speed check uses the December 24 weights and 1,024-token chunks."
       ],
       "commands": {
         "install": "curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | MODEL=glimmer bash",
         "container": "MODEL=glimmer container/run.sh",
         "host": "serve/run_tabby_glimmer.sh"
       },
-      "source": "docs/glimmer.md#benchmarks, notes/measurements.md#muse-glimmer-15-30b-2026-12-19, container/README.md#tested-configurations"
+      "source": "notes/quick-speed.md, docs/glimmer.md#benchmarks, notes/measurements.md#muse-glimmer-15-30b-2026-12-19, container/README.md#tested-configurations"
     },
     {
       "id": "glimmer35-128k",
@@ -491,26 +508,27 @@
         "vision"
       ],
       "metrics": {
-        "code_1x_tps": 126.8,
-        "code_1x_range": "111.8–137.2 (xhigh); 104.8 in the v1.7.5 container check",
-        "code_max_batch_tps": 197.9,
-        "code_max_batch_range": "197.9 (2x, xhigh); 172.3 in the v1.7.5 container check",
-        "prose_tps": "50.8–114.3 (essay T=0.7, story T=0.8)",
-        "prefill_tps": "1,465–1,874 @ 32k–124k",
+        "direct_tps": 128.0,
+        "code_1x_tps": 101.0,
+        "code_1x_range": "86.7–106.8 tok/s",
+        "code_max_batch_tps": 130.1,
+        "prose_tps": 59.3,
+        "prefill_tps": 1314,
         "prefill_252k_tps": null,
-        "alloc_retries": "0"
+        "alloc_retries": "0",
+        "visible_requests": 3
       },
       "summary": "The higher-precision Muse-Glimmer quant: lower KL divergence than 3.0 bpw (0.0187 against 0.0331) in exchange for 128k context.",
       "caveats": [
         "Needs a free card: 399 MiB was left at 124k, and it wasn't tested next to a desktop.",
-        "Speeds were measured on 40631551 with the December 19 weights, which Honkware has since replaced; the v1.7.5 container check used a different prompt set."
+        "The speed check uses the December 24 replacement weights."
       ],
       "commands": {
         "install": "curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | MODEL=glimmer35 bash",
         "container": "MODEL=glimmer35 container/run.sh",
         "host": "QUANT=3.5 EXL3_INT8_SLICE_N=2048 serve/run_tabby_glimmer.sh"
       },
-      "source": "docs/glimmer.md#benchmarks, notes/measurements.md#muse-glimmer-15-30b-2026-12-19, container/README.md#tested-configurations"
+      "source": "notes/quick-speed.md, docs/glimmer.md#benchmarks, notes/measurements.md#muse-glimmer-15-30b-2026-12-19, container/README.md#tested-configurations"
     },
     {
       "id": "qwen38-96k",
@@ -541,14 +559,15 @@
         "vision"
       ],
       "metrics": {
-        "code_1x_tps": 162.3,
-        "code_1x_range": "~160 (162.3 on b053208); 76.6 in the v1.7.5 container check",
-        "code_max_batch_tps": 199.0,
-        "code_max_batch_range": "194–199 (3x on 0662fac)",
-        "prose_tps": "64.5 (40631551 64k) / 66.7 (b053208 96k)",
-        "prefill_tps": "1,100–1,350 @ 8k–90k",
+        "direct_tps": 140.2,
+        "code_1x_tps": 104.5,
+        "code_1x_range": "94.7–144.6 tok/s",
+        "code_max_batch_tps": 166.1,
+        "prose_tps": 87.6,
+        "prefill_tps": 1413,
         "prefill_252k_tps": null,
-        "alloc_retries": "0"
+        "alloc_retries": "0",
+        "visible_requests": 1
       },
       "summary": "Dense 27B 100% in VRAM for 16 GB host RAM machines. Fits 96k next to a ~1.9 GB desktop. Verified 88.4% on full 198-question GPQA Diamond at xhigh.",
       "caveats": [
@@ -560,7 +579,7 @@
         "container": "MODEL=qwen38 container/run.sh",
         "host": "serve/run_tabby.sh"
       },
-      "source": "README.md#models, docs/models.md#qwen38-27b, container/README.md#tested-configurations, notes/measurements.md#accuracy-gpqa-diamond"
+      "source": "notes/quick-speed.md, README.md#models, docs/models.md#qwen38-27b, container/README.md#tested-configurations, notes/measurements.md#accuracy-gpqa-diamond"
     },
     {
       "id": "qwen38-128k",
@@ -591,14 +610,15 @@
         "vision"
       ],
       "metrics": {
-        "code_1x_tps": 155.0,
-        "code_1x_range": "155.0 (9cc3bd1); 106.6 @ 127.8k depth",
-        "code_max_batch_tps": 199.0,
-        "code_max_batch_range": "194–199 (3x on 0662fac)",
-        "prose_tps": "62.6 (9cc3bd1)",
-        "prefill_tps": "1,225–1,251 @ 8k–30k; 903 @ 127.8k (9cc3bd1)",
+        "direct_tps": 140.1,
+        "code_1x_tps": 117.2,
+        "code_1x_range": "105.3–146.1 tok/s",
+        "code_max_batch_tps": 174.9,
+        "prose_tps": 79.9,
+        "prefill_tps": 1413,
         "prefill_252k_tps": null,
-        "alloc_retries": "0"
+        "alloc_retries": "0",
+        "visible_requests": 2
       },
       "summary": "128k shared context for 16 GB RAM machines on a free GPU or light KDE desktop (~1.14 GB passed all 6 registry gates).",
       "caveats": [
@@ -609,7 +629,7 @@
         "container": "MODEL=qwen38 CTX=128k container/run.sh",
         "host": "CTX=128k serve/run_tabby.sh"
       },
-      "source": "notes/measurements.md#context-and-other-vram-use-the-default-is-96k & #b053208-2026-12-03-to-2026-12-04"
+      "source": "notes/quick-speed.md, notes/measurements.md#context-and-other-vram-use-the-default-is-96k & #b053208-2026-12-03-to-2026-12-04"
     },
     {
       "id": "inkling-128k",
@@ -640,14 +660,15 @@
         "vision"
       ],
       "metrics": {
-        "code_1x_tps": 152.5,
-        "code_1x_range": "128.5–187.9 (e900f844); 146.0 in the v1.7.5 container check",
-        "code_max_batch_tps": 217.1,
-        "code_max_batch_range": "217.1 on e900f844, 217.0 in the v1.7.5 container (3x)",
-        "prose_tps": "81.6–86.6 (e900f844)",
-        "prefill_tps": "2,230–2,499 @ 64k–124k (e900f844)",
+        "direct_tps": 214.2,
+        "code_1x_tps": 170.8,
+        "code_1x_range": "159.1–199.1 tok/s",
+        "code_max_batch_tps": 199.0,
+        "prose_tps": 101.8,
+        "prefill_tps": 3313,
         "prefill_252k_tps": null,
-        "alloc_retries": "2 recovered at a 124k prompt (e900f844)"
+        "alloc_retries": "2 recovered at a 124k prompt (e900f844)",
+        "visible_requests": 2
       },
       "summary": "Smallest download (13.3 GB) for 16 GB RAM machines, with fast prompt processing. Runs entirely on the GPU, so it needs the card to itself.",
       "caveats": [
@@ -660,7 +681,7 @@
         "container": "MODEL=inkling container/run.sh",
         "host": "serve/run_tabby_inkling.sh"
       },
-      "source": "README.md#models, docs/models.md#inkling-2-mini, container/README.md#tested-configurations"
+      "source": "notes/quick-speed.md, README.md#models, docs/models.md#inkling-2-mini, container/README.md#tested-configurations"
     },
     {
       "id": "inkling-64k-desktop",
@@ -691,18 +712,19 @@
         "vision"
       ],
       "metrics": {
-        "code_1x_tps": 74.7,
-        "code_1x_range": "74.7 (b053208 2,000-tok code check)",
-        "code_max_batch_tps": 74.7,
-        "code_max_batch_range": "1 slot",
-        "prose_tps": "not measured (64k < 92k gate)",
-        "prefill_tps": "not measured on 64k desktop preset",
+        "direct_tps": 211.0,
+        "code_1x_tps": 179.5,
+        "code_1x_range": "170.6–198.5 tok/s",
+        "code_max_batch_tps": null,
+        "prose_tps": 101.8,
+        "prefill_tps": 3308,
         "prefill_252k_tps": null,
-        "alloc_retries": "0"
+        "alloc_retries": "0",
+        "visible_requests": 2
       },
       "summary": "Light-desktop (~1 GB VRAM) Inkling preset when you have 16 GB host RAM and share the GPU with a display. Swap to DRAFT=mtp BATCH=1 to keep 128k next to a ~1 GB desktop.",
       "caveats": [
-        "Measured on b053208 with 1,000 MiB held (load, chat, reasoning, tools, code 74.7 tok/s, and test image passed; long-context speed gate requires >64k); not re-measured on v1.7.5.",
+        "The earlier memory test reserved 1,000 MiB for the desktop. The speed run used a free card with DFlash2 and one slot.",
         "~1.9 GB desktops do not fit Inkling at any tested context."
       ],
       "commands": {
@@ -710,7 +732,7 @@
         "container": "MODEL=inkling BATCH=1 CTX=64k container/run.sh",
         "host": "BATCH=1 CTX=64k serve/run_tabby_inkling.sh"
       },
-      "source": "notes/measurements.md#dflash2-drafter-the-profile-since-2026-12-03"
+      "source": "notes/quick-speed.md, notes/measurements.md#dflash2-drafter-the-profile-since-2026-12-03"
     },
     {
       "id": "qwen4-radiance-iq4r-256k",
@@ -738,18 +760,22 @@
         "prose"
       ],
       "metrics": {
-        "code_1x_tps": 204.0,
-        "code_1x_range": "198.8–207.2 tok/s",
+        "direct_tps": 224.6,
+        "code_1x_tps": 200.4,
+        "code_1x_range": "190.0–227.0 tok/s",
         "cold_prompt_tokens": 256481,
         "cold_prefill_tps": 7214,
-        "code_max_batch_tps": null
+        "code_max_batch_tps": null,
+        "prose_tps": 139.1,
+        "prefill_tps": 3012,
+        "visible_requests": 1
       },
       "commands": {
         "install": "curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | MODEL=radiance-iq4r bash",
         "container": "MODEL=radiance-iq4r container/run.sh"
       },
-      "caveats": ["Three short Python prompts generated 512 tokens each with reasoning off. The single cold recall run recovered all three markers and is excluded from prompt speed rankings. Peak VRAM was not recorded."],
-      "source": "container/radiance.sh, container/radiance.yaml, notes/measurements.md#radiance-2130-on-qwen4-2026-12-26"
+      "caveats": ["The earlier 256k recall test recovered all three markers. Peak VRAM was not recorded."],
+      "source": "notes/quick-speed.md, container/radiance.sh, container/radiance.yaml, notes/measurements.md#radiance-2130-on-qwen4-2026-12-26"
     },
     {
       "id": "qwen4-radiance-iq3r-256k",
@@ -777,18 +803,22 @@
         "prose"
       ],
       "metrics": {
-        "code_1x_tps": 225.8,
-        "code_1x_range": "210.8–242.6 tok/s",
+        "direct_tps": 250.8,
+        "code_1x_tps": 214.2,
+        "code_1x_range": "192.0–229.3 tok/s",
         "cold_prompt_tokens": 256482,
         "cold_prefill_tps": 9882,
-        "code_max_batch_tps": null
+        "code_max_batch_tps": null,
+        "prose_tps": 154.5,
+        "prefill_tps": 3169,
+        "visible_requests": 0
       },
       "commands": {
         "install": "curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | MODEL=radiance-iq3r bash",
         "container": "MODEL=radiance-iq3r container/run.sh"
       },
-      "caveats": ["Three short Python prompts generated 512 tokens each with reasoning off. The single cold recall run recovered all three markers and is excluded from prompt speed rankings. Peak VRAM was not recorded."],
-      "source": "container/radiance.sh, container/radiance.yaml, notes/measurements.md#radiance-2130-on-qwen4-2026-12-26"
+      "caveats": ["The earlier 256k recall test recovered all three markers. Peak VRAM was not recorded."],
+      "source": "notes/quick-speed.md, container/radiance.sh, container/radiance.yaml, notes/measurements.md#radiance-2130-on-qwen4-2026-12-26"
     },
     {
       "id": "glimmer-radiance-256k",
@@ -816,20 +846,24 @@
         "prose"
       ],
       "metrics": {
-        "code_1x_tps": 150.9,
-        "code_1x_range": "120.3–191.3 tok/s",
+        "direct_tps": 202.8,
+        "code_1x_tps": 136.9,
+        "code_1x_range": "132.3–170.3 tok/s",
         "cold_prompt_tokens": 256607,
         "cold_prefill_tps": 1471,
-        "code_max_batch_tps": null
+        "code_max_batch_tps": null,
+        "prose_tps": 74.7,
+        "prefill_tps": 2687,
+        "visible_requests": 3
       },
       "commands": {
         "install": "curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | MODEL=radiance-glimmer bash",
         "container": "MODEL=radiance-glimmer container/run.sh"
       },
       "caveats": [
-        "Each Python prompt generated 512 tokens with thinking_token_budget set to zero. Single uncached prefill run with all three references recovered."
+        "The earlier 256k recall test recovered all three references."
       ],
-      "source": "container/radiance-glimmer.yaml, container/radiance.sh, notes/measurements.md#radiance-2130-on-glimmer-and-breadchonk-2026-12-26"
+      "source": "notes/quick-speed.md, container/radiance-glimmer.yaml, container/radiance.sh, notes/measurements.md#radiance-2130-on-glimmer-and-breadchonk-2026-12-26"
     },
     {
       "id": "breadchonk-radiance-256k",
@@ -857,20 +891,24 @@
         "prose"
       ],
       "metrics": {
-        "code_1x_tps": 100.0,
-        "code_1x_range": "86.2–149.6 tok/s",
+        "direct_tps": 122.3,
+        "code_1x_tps": 105.8,
+        "code_1x_range": "92.8–109.5 tok/s",
         "cold_prompt_tokens": 256468,
         "cold_prefill_tps": 4378,
-        "code_max_batch_tps": null
+        "code_max_batch_tps": null,
+        "prose_tps": 72.9,
+        "prefill_tps": 2658,
+        "visible_requests": 0
       },
       "commands": {
         "install": "curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | MODEL=radiance-breadchonk bash",
         "container": "MODEL=radiance-breadchonk container/run.sh"
       },
       "caveats": [
-        "Three Python prompts generated 512, 56 and 512 tokens. The long prompt returned all three references. System swap grew by up to 786 MiB during startup."
+        "The earlier 256k recall test recovered all three references. Swap grew by up to 786 MiB during startup."
       ],
-      "source": "container/radiance-breadchonk.yaml, container/radiance.sh, notes/measurements.md#radiance-2130-on-glimmer-and-breadchonk-2026-12-26"
+      "source": "notes/quick-speed.md, container/radiance-breadchonk.yaml, container/radiance.sh, notes/measurements.md#radiance-2130-on-glimmer-and-breadchonk-2026-12-26"
     },
     {
       "id": "glimmer-radiance-wave3-512k",
@@ -899,19 +937,23 @@
         "vision"
       ],
       "metrics": {
-        "code_1x_tps": 195.4,
-        "code_1x_range": "166.0–207.1 tok/s",
+        "direct_tps": 256.5,
+        "code_1x_tps": 162.4,
+        "code_1x_range": "142.8–214.8 tok/s",
         "cold_prompt_tokens": 514006,
         "cold_prefill_tps": 1002,
-        "code_max_batch_tps": 276.5
+        "code_max_batch_tps": 208.7,
+        "prose_tps": 94.7,
+        "prefill_tps": 2280,
+        "visible_requests": 3
       },
       "commands": {
         "container": "MODEL=radiance-glimmer-wave3 container/run.sh"
       },
       "caveats": [
-        "One uncached prompt returned all three references. Two short coding streams completed 1,024 tokens in 3.70 seconds combined."
+        "The earlier 512k recall test recovered all three references. Both sessions share the cache."
       ],
-      "source": "container/wave3/glimmer.yaml, container/radiance.sh, notes/measurements.md#radiance-wave-3-2026-12-26"
+      "source": "notes/quick-speed.md, container/wave3/glimmer.yaml, container/radiance.sh, notes/measurements.md#radiance-wave-3-2026-12-26"
     },
     {
       "id": "breadchonk-radiance-wave3-512k",
@@ -940,19 +982,23 @@
         "vision"
       ],
       "metrics": {
-        "code_1x_tps": 96.6,
-        "code_1x_range": "96.0–102.3 tok/s",
+        "direct_tps": 116.9,
+        "code_1x_tps": 111.0,
+        "code_1x_range": "97.1–113.4 tok/s",
         "cold_prompt_tokens": 513868,
         "cold_prefill_tps": 2966,
-        "code_max_batch_tps": null
+        "code_max_batch_tps": null,
+        "prose_tps": 72.1,
+        "prefill_tps": 1735,
+        "visible_requests": 0
       },
       "commands": {
         "container": "MODEL=radiance-breadchonk-wave3 container/run.sh"
       },
       "caveats": [
-        "One uncached prompt returned all three references. The bounded queue response ended at 35 tokens. Image input can temporarily increase swap use on 32 GB."
+        "The earlier 512k recall test recovered all three references. Image input can temporarily increase swap use on 32 GB."
       ],
-      "source": "container/wave3/breadchonk.yaml, container/radiance.sh, notes/measurements.md#radiance-wave-3-2026-12-26"
+      "source": "notes/quick-speed.md, container/wave3/breadchonk.yaml, container/radiance.sh, notes/measurements.md#radiance-wave-3-2026-12-26"
     }
   ],
   "benchmarks": {
@@ -1515,7 +1561,7 @@
         "title": "CPU without AVX-512 VBMI slows Qwen4",
         "category": "hardware",
         "severity": "info",
-        "symptom": "Qwen4 decode is noticeably slower than the 158–180 tok/s Ryzen 7 9700X reference.",
+        "symptom": "Qwen4 decode is noticeably slower than the benchmark for your preset on a Ryzen 7 9700X.",
         "cause": "128/256 experts (240/256 at 1M) run on the CPU, and 380/512 for NemoChonk. Zen 4/5 CPUs select avx512-vbmi (~75 GB/s in ExLlamaV3's tier benchmark); AVX2-only CPUs fall back to ~26 GB/s.",
         "fix": "Verify your CPU flag and check which kernel ExLlamaV3 selected in the server log. If your CPU lacks AVX-512, Muse-Glimmer, Qwen3.8-27B or Inkling 2 Mini (100% GPU) will run much faster.",
         "command": "grep -m1 -oE 'avx512vbmi|avx512_vbmi|avx512f|avx2' /proc/cpuinfo | sort -u",
@@ -1560,7 +1606,7 @@
         "title": "Drafter not running, so Qwen4 decodes at a third of the speed",
         "category": "runtime",
         "severity": "info",
-        "symptom": "Qwen4 decodes at ~30–60 tok/s instead of 150+ tok/s on coding prompts.",
+        "symptom": "Qwen4 coding speed drops sharply and draft acceptance is missing.",
         "cause": "Server started without the DFlash2 drafter (DRAFT=none or missing draft folder), or ran with PINNED=1 (which slows solo decode ~25%).",
         "fix": "Check TabbyAPI logs for 'Using draft model:' and 'draft X/Y accepted'. Coding prompts should show ~50–55% acceptance with PINNED=0.",
         "command": "grep -iE 'Using draft model|accepted \\(|CPU MoE worker' logs/*.log 2>/dev/null | tail -n 15",

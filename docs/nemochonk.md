@@ -4,7 +4,7 @@
 
 **NemoChonk-Nano-95B-A7B-Preview** (Mistral 5 Nano) is a 95.2B-total / 6.7B-active hybrid MoE multimodal reasoning model combining 3-stream WideResidual connections, Gated DeltaProduct linear attention, NoPE Sparse MQA, 512 routed experts per layer, an MTP head, and Pixtral Vision.
 
-In turboderp's self-calibrated **EXL3 `2.60 bpw`** quant (`0.0376` KLD, 34.1 GB / 31.8 GiB), it fits cleanly on a single **16 GB RX 9070 XT** paired with **32 GB of host RAM** (`380/512` routed experts on the CPU at `256k` Q4 KV with `CHUNK=12288`, `EXL3_MOE_EXPERT_CACHE=1`, and layer-streamed Pixtral vision `EXL3_VISION_STREAM=auto`). On the ExLlamaV3 `v1.7.6+` (`2ebd5193`, 45-commit RDNA4 + Zen 5 AVX-512 stack; pure ExLlamaV3 + MIT FLA, `EXL3_ROCM_GDN_PREFILL=0`), live pinned-TabbyAPI (`e0a192d8`) serving hits **4,182–4,471 tok/s** cold prompt prefill across **8k–250k** (**4/4** needles, `16,214 MiB` 50 ms single-stream peak VRAM / `16,237 MiB` during 2-slot `20k+30k` with 1 recovered retry; 0 single-stream retries; `4,024–4,630 tok/s` across the full 6-depth `a7c9ade2` sweep) and **115.1 tok/s** coding / **122.2 tok/s** explanation solo decode (400-token runs; `94.9–117.8 T/s` server decode across `8k–250k`; measured 7–9% lower than the `a7c9ade2` TabbyAPI `88e237f` run, unattributed), with Pixtral vision kept ON by default at **0 MiB idle RAM/VRAM**.
+Turboderp’s **EXL3 2.60 bpw** quant (0.0376 KLD, 34.1 GB) fits on a 16 GB RX 9070 XT with 32 GB of host RAM. The [27 December tests](../notes/quick-speed.md) cover the Library Full GPU preset and the standalone defaults separately. See [benchmarks](#benchmarks) for the earlier 8k–250k runs and VRAM peaks.
 
 ---
 

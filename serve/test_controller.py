@@ -643,6 +643,9 @@ radiance:decode_tokens_per_second{model_name="qwen4-35b-a3b",engine="0"} 131.7
         inkling = next(m for m in catalog["models"] if m["id"] == "inkling-128k")
         desktop = inkling["modes"]["desktop"]
         self.assertEqual(desktop["draft"], "mtp")
+        for mode in ("desktop", "full_gpu"):
+            for key in ("speed_tps", "direct_tps", "prefill_tps"):
+                self.assertGreater(inkling["modes"][mode][key], 0)
         self.assertGreater(desktop["free_ram_gib"], 0)
         self.assertGreater(desktop["max_held_mib"], 0)
         self.assertEqual([m["id"] for m in self.get("/v1/models")["data"]], ["exl3-local"])

@@ -4,9 +4,9 @@
 
 | Section | What you can do |
 |---|---|
-| **Models** | Use **Library** to download and switch models. In **Recipes**, filter measured profiles by desktop VRAM, RAM and context. Open the matching library entry or expand the terminal commands to run a profile from source. |
+| **Models** | Use **Library** to download and switch models. **Leaderboard** ranks each tested quant once and shows decode and prefill speeds. In **Recipes**, filter measured profiles by desktop VRAM, RAM and context. Open the matching library entry or expand the terminal commands to run a profile from source. |
 | **Activity** | Select a time window, filter requests by client, model, result or run, and select a timestamp for cache use, first-token latency and draft acceptance. **Charts** and **Models and clients** use the same filters. |
-| **Benchmarks** | Sort by KLD, decode or prefill. Select a model to see its presets in Library. The other views cover context length, headroom, Radiance, engine versions, chunk size, drafters and accuracy. See [measurement notes](../docs/companion.md#benchmark-notes). |
+| **Benchmarks** | Sort by KLD, low-effort decode, direct-answer decode or prefill. Select a model to see its presets in Library. The other views cover context length, headroom, Radiance, engine versions, chunk size, drafters and accuracy. See [measurement notes](../docs/companion.md#benchmark-notes). |
 | **Apps** | Manage integrations or open **Client setup** to generate configuration files and API examples. By default these follow the running model and use the stable `exl3-local` alias. |
 | **Health** | Inspect hardware and storage, run diagnostics, review logs or search **Troubleshooting** by symptom. |
 
@@ -16,8 +16,9 @@ The interface uses browser modules and local assets. The reference data lives in
 
 Select **Full GPU** for the [Radiance recipes](../docs/radiance.md). The 512k variants need
 the [local Wave 3 image](../docs/radiance.md#wave-3-local-build). Library shows the build
-command under **Requirements** if that image is missing. Radiance decode figures are medians
-from three short Python requests. Prefill figures use one uncached archive prompt per recipe.
+command under **Requirements** if that image is missing. The [short speed tests](../notes/quick-speed.md)
+use the same three Python tasks and two fresh prefill inputs for Radiance and EXL3.
+Earlier archive tests remain in recipe details.
 See the [matched 95B tests](../notes/measurements.md#matched-95b-prefill-2026-12-26) for a
 comparison on identical code and documentation inputs.
 

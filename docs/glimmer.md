@@ -4,6 +4,8 @@
 
 **Muse-Glimmer-1.5-30B** is a dense 30B multimodal reasoning model from Meta Superintelligence Labs built for coding and agentic tool use. Its hybrid 52-layer attention layout (39 sliding-window layers at 2,048 tokens + 13 global layers, 2 KV heads) keeps KV cache small enough to fit **256k context at 3.0 bpw** or **128k at 3.5 bpw** entirely inside a single 16 GB RX 9070 XT. Only the vision encoder lives in system RAM, so **16 GB of host RAM** is enough.
 
+For current Desktop and Full GPU speeds, see the [27 December tests](../notes/quick-speed.md).
+
 In the original benchmarks, Meta's DFlash2 assistant drafter and two RDNA4/DFlash2 fixes in our patch stack lifted solo code generation roughly **3× over no-draft** (**126.6–133.7 tok/s** solo, **192.5–209.7 tok/s** across two concurrent slots) and **4.82× over stock upstream ExLlamaV3**.
 
 ## Quick start

@@ -592,6 +592,21 @@ svg.strip { display: block; width: 100%; height: 38px; }
 .comparison .rate {display:block;position:relative;isolation:isolate;padding:4px 7px}
 .comparison .rate > span {position:absolute;right:0;top:0;bottom:0;z-index:-1;background:var(--chart);opacity:.16;border-radius:4px}
 .comparison td:nth-child(4) .rate > span {background:var(--ok)}
+#view-leaderboard {display:grid;gap:12px}
+.leaderboard .ranked-model {display:flex;align-items:center;gap:10px}
+.leaderboard .place {color:var(--muted);min-width:3ch;text-align:right;font-variant-numeric:tabular-nums}
+.leaderboard .link-btn {text-decoration:none}
+.leaderboard .link-btn:hover {text-decoration:underline}
+.leaderboard tbody tr:hover {background:var(--hover)}
+.leaderboard tbody .link-btn {white-space:normal;overflow-wrap:anywhere}
+.leaderboard td:nth-child(2) {background:var(--rail)}
+.leaderboard thead button {white-space:nowrap}
+.leaderboard .num {font-family:var(--sans);font-variant-numeric:tabular-nums}
+@container (max-width:520px) {
+  .leaderboard .ranked-model {align-items:baseline;gap:4px}
+  .leaderboard .place {min-width:0;font-size:11px}
+  .leaderboard tbody .link-btn {min-width:86px}
+}
 .foot {margin-top:24px}
 #view-live .srvbar:has(#lm-srv[hidden]) {background:none;border:0;padding:0}
 #view-live .srvbar:has(#lm-srv[hidden]) .srvbar__gpu {display:none}
