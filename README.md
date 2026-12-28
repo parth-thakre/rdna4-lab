@@ -2,41 +2,41 @@
 
 # RDNA4 Lab
 
-**Run language models locally with ExLlamaV3 or Radiance on a 16 GB AMD Radeon RX 9070 XT.**
+**Run language models locally with ExLlamaV3 or Radiance on a 16 GB AMD Radeon RX 9070 XT.**<br>
+For larger models, CPU offloading is tuned for [Intel and AMD processors](notes/measurements.md#avx2--avx-vnni-cpu-moe-optimizations-2026-12-28).
 
-<picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset=".github/social-preview.png">
-  <img src="docs/images/night-shift.gif" width="100%" alt="Nemo the cat sits on a monitor showing how Desktop headroom and Full GPU divide 16 GB of video memory.">
-</picture>
+[Download for Linux](https://github.com/parth-thakre/rdna4-lab/releases) · [Install guide](docs/companion.md) · [Try the demo](docs/companion.md#explore-without-downloading-weights) · [Compare models](#models)
 
-**[Linux releases](https://github.com/parth-thakre/rdna4-lab/releases)** · [Install guide](docs/companion.md) · [Run from source](docs/companion.md#run-from-source) · [Try the demo](docs/companion.md#explore-without-downloading-weights)
+x86-64 Linux with Docker or Podman · [Windows 11 with WSL2](docs/wsl2.md)
 
-AppImage · Fedora RPM · Debian and Ubuntu DEB<br>
-x86-64 Linux with Docker or Podman
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset=".github/social-preview.png">
+    <img src="docs/images/night-shift.gif" width="100%" alt="Nemo the cat sits on a monitor showing how Desktop headroom and Full GPU divide 16 GB of video memory.">
+  </picture>
+</p>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/models-desktop-dark.png">
-  <img src="docs/images/models-desktop-light.png" width="100%" alt="Qwen3.8 27B running with 96k context in Desktop headroom mode. The GPU panel shows speed, free VRAM, and temperature.">
-</picture>
-
-<a href="docs/images/models-first-launch.png"><img src="docs/images/models-first-launch.png" width="32%" alt="First launch with a hardware check and a model recommendation"></a>
-<a href="docs/images/models-full-gpu-dark.png"><img src="docs/images/models-full-gpu-dark.png" width="32%" alt="NemoChonk 95B running in Full GPU mode"></a>
-<a href="docs/images/companion-apps.png"><img src="docs/images/companion-apps.png" width="32%" alt="Apps with Open WebUI and coding tool connections"></a>
-
-[First launch](docs/images/models-first-launch.png) · [Full GPU](docs/images/models-full-gpu-dark.png) · [Activity](docs/images/companion-activity.png) · [Benchmarks](docs/images/companion-benchmarks.png) · [Apps](docs/images/companion-apps.png) · [Health](docs/images/companion-health.png)<br>
-<sub>Screenshots use simulated hardware and activity from the demo.</sub>
-
-[Linux container](container/README.md#run) · [Windows 11 with WSL2](docs/wsl2.md) · [Host build](docs/setup.md#host-install) · [Coding agent setup](docs/setup.md#or-let-your-coding-agent-set-it-up)
+<p align="center">
+  <a href="docs/companion.md#pick-your-first-model">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/images/models-desktop-phone-dark.webp">
+      <img src="docs/images/models-desktop-phone-light.webp" width="100%" alt="RDNA4 Lab demo with Qwen3.8 27B running on desktop and the first model recommendation on a phone.">
+    </picture>
+  </a>
+</p>
 
 ## Models
 
-Open **Models → Leaderboard** to compare overall scores and speeds across quants.<br>
-In the [Desktop and Full GPU](docs/companion.md#compare-models) columns, **256k / 4** means four slots share a 256k context window.
+<details><summary>How to read the table</summary>
 
-[Speed tests on 27 December 2026](notes/quick-speed.md) used Full GPU on Linux. All rates are in **tokens per second**.<br>
-**Low** and **Direct** show median decode speed for three coding prompts. Low includes reasoning tokens, even when no answer appeared. [Direct minimizes reasoning](notes/quick-speed.md#direct-answers).<br>
-**Prefill** uses fresh code and documentation excerpts of 6,960–10,604 tokens. Speed varies with prompt length and content.<br>
-Compare [KLD](docs/companion.md#benchmark-notes) only within the same model and test. Lower values indicate predictions closer to the original model’s.
+[Desktop and Full GPU](docs/companion.md#compare-models) show context and slots. For example, 256k / 4 means four slots share a 256k context window.
+
+[Speeds](notes/quick-speed.md) are in tokens per second on Linux in Full GPU mode.
+Low and [Direct](notes/quick-speed.md#direct-answers) show median generation speed across three coding prompts. Low counts reasoning tokens. Direct minimizes reasoning. Prefill measures how fast the model reads the prompt.
+
+Compare [KLD](docs/companion.md#benchmark-notes) only within the same model and test. Lower values mean predictions closer to the original model’s.
+
+</details>
 
 | Model | Provider | KLD ↓ | Low | Direct | Prefill | System RAM | Desktop | Full GPU |
 |:---:|:---:|:---:|---:|---:|---:|:---:|:---:|:---:|
@@ -54,15 +54,21 @@ Compare [KLD](docs/companion.md#benchmark-notes) only within the same model and 
 | [Breadchonk Nano 95B · v3 DownBoost](docs/radiance.md) | Radiance | — | 105.8 | 122.3 | 2,658 | 32 GB + SSD | — | 256k / 1 |
 | [Breadchonk Nano 95B · v3 DownBoost](docs/radiance.md#wave-3-local-build) | Radiance Wave 3 | — | 111.0 | 116.9 | 1,735 | 32 GB + SSD | — | 512k / 1 |
 
-In the separate [250k code and documentation tests on 26 December](notes/measurements.md#matched-95b-prefill-2026-12-26),
-EXL3 NemoChonk averaged 4,084 tok/s, stock Breadchonk 2,717 and Wave 3 Breadchonk 1,725.
-
-Tuned for [both Intel and AMD CPUs](notes/measurements.md#avx2--avx-vnni-cpu-moe-optimizations-2026-12-28)
-when running the larger models that share work with your CPU.
-
-[Troubleshooting](docs/troubleshooting.md) · [Open WebUI](serve/open-webui.md) · [Standalone tools](dashboard/README.md) · [Run benchmarks](bench/README.md) · [Measurements](notes/measurements.md) · [Patches](patches/README.md) · [Kernels](kernels/README.md)
-
 </div>
+
+<details><summary>More setup options and troubleshooting</summary>
+
+[Run from source](docs/companion.md#run-from-source) · [Linux container](container/README.md#run) · [Host build](docs/setup.md#host-install) · [Coding agent setup](docs/setup.md#or-let-your-coding-agent-set-it-up)
+
+[Troubleshooting](docs/troubleshooting.md) · [Open WebUI](serve/open-webui.md)
+
+</details>
+
+<details><summary>Benchmarks and developer tools</summary>
+
+[Standalone tools](dashboard/README.md) · [Run benchmarks](bench/README.md) · [Measurements](notes/measurements.md) · [250k prefill tests](notes/measurements.md#matched-95b-prefill-2026-12-26) · [Patches](patches/README.md) · [Kernels](kernels/README.md)
+
+</details>
 
 <details><summary>Credits and licences</summary>
 
