@@ -2,7 +2,7 @@
 
 # RDNA4 Lab
 
-**Run language models locally on a 16 GB AMD Radeon RX 9070 XT.**
+**Run language models locally with ExLlamaV3 or Radiance on a 16 GB AMD Radeon RX 9070 XT.**
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset=".github/social-preview.png">
@@ -30,42 +30,27 @@ x86-64 Linux with Docker or Podman
 
 ## Models
 
-Desktop and Full GPU show **context / slots**.<br>
-Speeds are **tok/s** on an RX 9070 XT, measured separately for single-stream code generation and long-prompt prefill.
+In the [Desktop and Full GPU](docs/companion.md#compare-models) columns, **256k / 4** means four slots share a 256k context window.<br>
+We measure [decode and prefill](docs/companion.md#benchmark-notes) in **tokens per second**. Prefill speed depends on the prompt’s length and content.<br>
+For the same model and test, lower KLD means a closer match to the original model’s predictions.
 
-| Model | KLD ↓ | Decode | Prefill | System RAM | Desktop | Full GPU |
-|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| [Muse-Glimmer 1.5 30B](docs/glimmer.md) | 0.0331 | 154 | 1,157 | 16 GB | 128k / 2 | 256k / 2 |
-| [Muse-Glimmer 1.5 30B · higher precision](docs/glimmer.md#30-vs-35-bpw) | 0.0187 | 152 | 1,514 | 16 GB | 64k / 2 | 128k / 2 |
-| [Qwen3.8 27B](docs/models.md#qwen38-27b) | 0.026 | 155 | 903 | 16 GB | 96k / 3 | 128k / 3 |
-| [Inkling 2 Mini](docs/models.md#inkling-2-mini) | 0.0085 | 153 | 2,230 | 16 GB | 128k / 1 | 128k / 3 |
-| [Qwen4 35B-A3B](docs/qwen4.md) | 0.0630 | 158 | 2,644 | 32 GB + SSD | 256k / 4 | 256k / 4 |
-| [Qwen4 35B-A3B · 1M](docs/qwen4.md#native-1m-scaling) | 0.0630 | 98 | 1,880 | 32 GB + SSD | — | 1M / 1 |
-| [NemoChonk Nano 95B-A7B](docs/nemochonk.md) | 0.0376 | 115 | 4,182 | 32 GB | 256k / 2 | 256k / 2 |
+| Model | Provider | KLD ↓ | Decode | Prefill | System RAM | Desktop | Full GPU |
+|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| [Muse-Glimmer 1.5 30B · 3.0 bpw](docs/glimmer.md) | ExLlamaV3 | 0.0331 | 154 | 1,157 | 16 GB | 128k / 2 | 256k / 2 |
+| [Muse-Glimmer 1.5 30B · 3.5 bpw](docs/glimmer.md#30-vs-35-bpw) | ExLlamaV3 | 0.0187 | 152 | 1,514 | 16 GB | 64k / 2 | 128k / 2 |
+| [Muse-Glimmer 1.5 30B · Coder393](docs/radiance.md) | Radiance | — | 151 | 1,471 | 32 GB + SSD | — | 256k / 1 |
+| [Muse-Glimmer 1.5 30B · Coder393](docs/radiance.md#wave-3-local-build) | Radiance Wave 3 | — | 195 | 1,002 | 32 GB + SSD | — | 512k / 2 |
+| [Qwen3.8 27B](docs/models.md#qwen38-27b) | ExLlamaV3 | 0.026 | 155 | 903 | 16 GB | 96k / 3 | 128k / 3 |
+| [Inkling 2 Mini](docs/models.md#inkling-2-mini) | ExLlamaV3 | 0.0085 | 153 | 2,230 | 16 GB | 128k / 1 | 128k / 3 |
+| [Qwen4 35B-A3B](docs/qwen4.md) | ExLlamaV3 | 0.0630 | 158 | 2,644 | 32 GB + SSD | 256k / 4 | 256k / 4 |
+| [Qwen4 35B-A3B · 1M](docs/qwen4.md#native-1m-scaling) | ExLlamaV3 | 0.0630 | 98 | 1,880 | 32 GB + SSD | — | 1M / 1 |
+| [Qwen4 35B-A3B · IQ4R](docs/radiance.md) | Radiance | 0.02164 | 204 | 7,214 | 32 GB + SSD | — | 256k / 1 |
+| [Qwen4 35B-A3B · IQ3R](docs/radiance.md) | Radiance | 0.03417 | 226 | 9,882 | 32 GB + SSD | — | 256k / 1 |
+| [NemoChonk Nano 95B-A7B](docs/nemochonk.md) | ExLlamaV3 | 0.0376 | 115 | 4,182 | 32 GB | 256k / 2 | 256k / 2 |
+| [Breadchonk Nano 95B · v3 DownBoost](docs/radiance.md) | Radiance | — | 100 | 4,378 | 32 GB + SSD | — | 256k / 1 |
+| [Breadchonk Nano 95B · v3 DownBoost](docs/radiance.md#wave-3-local-build) | Radiance Wave 3 | — | 97 | 2,966 | 32 GB + SSD | — | 512k / 1 |
 
-For the same model and evaluation, lower KLD means the token probabilities are closer to the original model’s.
-
-[Benchmark notes](docs/companion.md#benchmark-notes) · [Offload and drafting by mode](docs/companion.md#compare-models) · [Windows presets](docs/wsl2.md#profiles)
-
-### Radiance on Linux
-
-Choose **Full GPU** in **Models → Library** with 32 GB of RAM, a local SSD and a free GPU.
-[Stock Radiance 2.13.0](docs/radiance.md) offers Qwen4 IQ4R and IQ3R, Glimmer Coder393
-and Breadchonk v3 with one 256k text slot. The optional [Wave 3 build](docs/radiance.md#wave-3-local-build)
-adds 512k and vision for Glimmer and Breadchonk using the same downloads.
-
-On [the same 250k code and documentation prompts](notes/measurements.md#matched-95b-prefill-2026-12-26),
-EXL3 NemoChonk averaged 4,084 tok/s, stock Breadchonk 2,717 and Wave 3 Breadchonk 1,725.
-
-## Performance and docs
-
-</div>
-
-RDNA4 Lab pairs [TabbyAPI](https://github.com/theroyallab/tabbyAPI) (`e0a192d8`) with [ExLlamaV3](https://github.com/turboderp-org/exllamav3) (`2ebd5193`, 45-commit RDNA4 + Zen 5 stack). On a dedicated RX 9070 XT with a Ryzen 7 9700X and 32 GB of RAM, NemoChonk 95B reaches [115 tok/s solo code decode and 4,182–4,471 tok/s prefill](docs/nemochonk.md#benchmarks) (and 103–129 tok/s across three `v1.7.5` coding tests; see [2ebd5193 rebase checks](notes/measurements.md#2ebd5193-since-2026-12-26)).
-
-<div align="center">
-
-[Troubleshooting](docs/troubleshooting.md) · [Open WebUI](serve/open-webui.md) · [Standalone tools](dashboard/README.md) · [Benchmarks](bench/README.md) · [Measurements](notes/measurements.md) · [Patches](patches/README.md) · [Kernels](kernels/README.md)
+[Troubleshooting](docs/troubleshooting.md) · [Open WebUI](serve/open-webui.md) · [Standalone tools](dashboard/README.md) · [Run benchmarks](bench/README.md) · [Measurements](notes/measurements.md) · [Patches](patches/README.md) · [Kernels](kernels/README.md)
 
 </div>
 
