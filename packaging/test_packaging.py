@@ -205,7 +205,8 @@ class AppDir(unittest.TestCase):
                 self.assertTrue((appdir / name).exists(), name)
             for name in (
                 "serve/controller.py", "serve/companion/profiles.json", "dashboard/ui/app.js", "dashboard/ui/nemo.png",
-                "dashboard/ui/logos/mistral.svg", "dashboard/ui/logos/qwen.svg", "dashboard/ui/logos/thinking-machines.png",
+                "dashboard/ui/logos/meta.png", "dashboard/ui/logos/mistral.svg",
+                "dashboard/ui/logos/qwen.svg", "dashboard/ui/logos/thinking-machines.png",
                 "dashboard/app.js", "dashboard/styles.css", "dashboard/ui/styles.css", "dashboard/ui/views/models.js",
                 "container/run.sh", "container/glimmer.sh", "container/wave3/archive.sh",
                 "serve/ablation/prepare.sh", "serve/ablation/glimmer.py", "serve/ablation/qwen4.py",

@@ -108,8 +108,8 @@ function recipeDetails(m, selected, running, active) {
 }
 
 function modelLogo(id) {
-  if (id.startsWith('glimmer')) return `<span class="glimmer">${icon('glimmer')}</span>`;
-  const file = id.startsWith('qwen') ? 'qwen.svg'
+  const file = id.startsWith('glimmer') ? 'meta.png'
+    : id.startsWith('qwen') ? 'qwen.svg'
     : id.startsWith('inkling') ? 'thinking-machines.png'
     : id.startsWith('nemochonk') || id.startsWith('breadchonk') ? 'mistral.svg' : null;
   return file ? `<img src="./ui/logos/${file}" alt="">` : icon('models');

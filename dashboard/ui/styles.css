@@ -173,7 +173,6 @@ main:has(#tools[hidden]) #subnav {max-width:840px}
 .model summary:hover {background:none}
 .family :is(img,svg) {width:23px;height:23px;object-fit:contain;stroke-width:1.65}
 .family {width:29px;display:grid;place-items:center;color:var(--muted)}
-.glimmer {color:light-dark(#956226,#e6b678)}
 .model .identity {flex-wrap:wrap;gap:2px 8px}
 .model .identity strong {font-size:15px;font-weight:550}
 .identity .fit {font-size:12px;color:var(--muted)}

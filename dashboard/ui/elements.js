@@ -12,7 +12,6 @@ export const duration = s => s == null ? '—' : s >= 3600
 
 const paths = {
   bolt: 'M14 2 4 14h7l-1 8 10-12h-7z',
-  glimmer: 'M10 3q0 10 9 10-9 0-9 9 0-9-9-9 9 0 9-10ZM19 2v6m-3-3h6',
   activity: 'M3 19V5m0 14h18M6 14l4-5 4 3 6-8',
   bars: 'M4 20V10h4v10H4zm6 0V4h4v16h-4zm6 0V7h4v13h-4z',
   panel: 'M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM15 4v16',
