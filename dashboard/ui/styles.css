@@ -153,7 +153,7 @@ main:has(#tools[hidden]) #subnav {max-width:840px}
   display:flex;align-items:center;gap:12px;padding:18px;border:1px solid var(--line);
   border-radius:12px;background:var(--rail);margin-top:8px;max-width:100%
 }
-.recommendation > svg {width:24px;height:24px;stroke-width:1.45}
+.recommendation :is(img,svg) {width:24px;height:24px;object-fit:contain;stroke-width:1.45}
 .recommendation strong {font-size:15px}
 .recommendation .spec {margin-top:4px}
 .recommendation > button {margin-left:18px}
@@ -171,12 +171,9 @@ main:has(#tools[hidden]) #subnav {max-width:840px}
 .model:hover,.model:has(details[open]) {background:var(--hover)}
 .model summary {min-height:66px;gap:13px;padding:8px 0;color:var(--ink);font-weight:400}
 .model summary:hover {background:none}
-.model summary .family svg {width:23px;height:23px;stroke-width:1.65;transform:none}
+.family :is(img,svg) {width:23px;height:23px;object-fit:contain;stroke-width:1.65}
 .family {width:29px;display:grid;place-items:center;color:var(--muted)}
-.qwen {color:light-dark(#6657b2,#b7a9f5)}
 .glimmer {color:light-dark(#956226,#e6b678)}
-.inkling {color:light-dark(#3278a9,#83bfed)}
-.nemo {color:light-dark(#b6516c,#e395a5)}
 .model .identity {flex-wrap:wrap;gap:2px 8px}
 .model .identity strong {font-size:15px;font-weight:550}
 .identity .fit {font-size:12px;color:var(--muted)}
@@ -384,7 +381,7 @@ pre {white-space:pre-wrap;max-height:52vh;overflow:auto;background:var(--rail);b
   .model summary {padding-block:10px}
   .model summary {gap:7px}
   .family {width:21px}
-  .model summary .family svg {width:19px;height:19px}
+  .family :is(img,svg) {width:19px;height:19px}
   .model .identity strong {font-size:14px}
   .recipe {padding-left:28px}
   .library h2 {margin-left:2px}

@@ -107,11 +107,17 @@ function recipeDetails(m, selected, running, active) {
   </div>`;
 }
 
+function modelLogo(id) {
+  if (id.startsWith('glimmer')) return `<span class="glimmer">${icon('glimmer')}</span>`;
+  const file = id.startsWith('qwen') ? 'qwen.svg'
+    : id.startsWith('inkling') ? 'thinking-machines.png'
+    : id.startsWith('nemochonk') || id.startsWith('breadchonk') ? 'mistral.svg' : null;
+  return file ? `<img src="./ui/logos/${file}" alt="">` : icon('models');
+}
+
 function row(s, m, featured) {
   const running = s.active?.state === 'ready' && s.active.id === m.id;
   const selected = featured === m && m.fit !== 'none' && s.active?.state !== 'ready';
-  const mark = m.id.startsWith('glimmer') ? 'glimmer' : m.id.startsWith('qwen') ? 'qwen'
-    : m.id.startsWith('inkling') ? 'inkling' : m.id.startsWith('nemochonk') || m.id.startsWith('breadchonk') ? 'nemo' : 'models';
   const subtitle = (running
     ? [context(s.active), slotCount(s.active.slots), modes[s.active.mode] || 'Preset unknown', s.active.ablation && 'Ablation on', s.active.control_vector && 'Vector loaded']
     : [context(m), slotCount(m.slots), m.fit !== 'none' && measured(m)]).filter(Boolean).join(' · ');
@@ -119,7 +125,7 @@ function row(s, m, featured) {
   return `<div class="model${running ? ' running' : ''}">
     <details id="recipe-${esc(m.id)}">
       <summary>
-        <span class="family ${mark}">${icon(mark)}</span>
+        <span class="family">${modelLogo(m.id)}</span>
         <span class="description">
           <span class="identity"><strong>${esc(modelName(m))}</strong>
             ${status ? `<span class="fit ${canUseFullGpu(m) ? 'tight' : esc(m.fit)}">${esc(status)}</span>` : ''}${icon('chevron')}
@@ -150,7 +156,7 @@ function onboarding(s) {
     <ul class="checks">${hardware.map(([ok, text]) => `<li>
       <span class="sr">${ok ? 'Ready' : 'Check'}</span>${icon(ok ? 'check' : 'close')}${esc(text)}</li>`).join('')}</ul>
     <div class="recommendation">
-      ${ready ? `${icon('models')}<div><strong>${esc(modelName(m))}</strong>
+      ${ready ? `${modelLogo(m.id)}<div><strong>${esc(modelName(m))}</strong>
         <div class="spec">${esc(specs(m))} · ${size(m)}</div>
         <div class="spec">${modes[s.mode]} · <span class="fit ${esc(m.fit)}">${fitLabels[m.fit]}</span></div></div>
         ${action(s, m, true, true)}`

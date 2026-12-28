@@ -12,10 +12,7 @@ export const duration = s => s == null ? '—' : s >= 3600
 
 const paths = {
   bolt: 'M14 2 4 14h7l-1 8 10-12h-7z',
-  qwen: 'M12 2 7 10H3l5 9h4l2 3 5-9-2-3h4l-5-8h-4ZM7 10l5 9m5-9H7m5 9 5-9-5-8',
   glimmer: 'M10 3q0 10 9 10-9 0-9 9 0-9-9-9 9 0 9-10ZM19 2v6m-3-3h6',
-  inkling: 'M12 2C9 7 4 11 4 15a8 8 0 0 0 16 0c0-4-5-8-8-13ZM8 14q0 4 4 4',
-  nemo: 'M3 5 9 8a11 11 0 0 1 6 0l6-3v10c0 8-18 8-18 0zM8 12v2m8-2v2m-5 2h2',
   activity: 'M3 19V5m0 14h18M6 14l4-5 4 3 6-8',
   bars: 'M4 20V10h4v10H4zm6 0V4h4v16h-4zm6 0V7h4v13h-4z',
   panel: 'M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM15 4v16',
