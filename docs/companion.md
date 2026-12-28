@@ -15,18 +15,18 @@ The app opens a local page in your browser. If you see **Read only**, reopen the
 
 RDNA4 Lab checks your GPU, system memory, disk space, and container engine. Review the recommended model and download size. Select **Change folder** to store the weights elsewhere, or **Browse all models** to compare options.
 
-![In the demo, RDNA4 Lab recommends NemoChonk 95B and shows the 34.1 GB download before it starts.](images/companion-start.png)
+![In the demo, RDNA4 Lab recommends NemoChonk 95B and shows the 34.1 GB download before it starts.](images/models-first-launch.png)
 
 If the Radeon drives your display, start with **Desktop headroom**. With Qwen3.8, that gives you 96k tokens of context and leaves about 2 GB of VRAM for your desktop. If you can dedicate the card to inference, **Full GPU** raises the context to 128k.
 
 Choose **Download & Start** and confirm the download. Once the model is running, use the chat button on its row to install, start, or open Open WebUI.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/companion-dark.png">
-  <img src="images/companion-light.png" alt="The Models screen with a running model, the GPU mode selector, and the Open Chat button.">
+  <source media="(prefers-color-scheme: dark)" srcset="images/models-full-gpu-dark.png">
+  <img src="images/models-full-gpu-light.png" alt="The Models screen with a running model, the GPU mode selector, and the Open Chat button.">
 </picture>
 
-[Expand a model row](images/companion-presets.png) to compare presets. Use the **Switch** button on a running model to apply a different preset.
+[Expand a model row](images/models-presets.png) to compare presets. Use the **Switch** button on a running model to apply a different preset.
 
 Selecting the other mode previews its settings. The running row keeps showing the current context and slots until you confirm a switch. The table compares both presets, including the free system RAM needed at launch and how much VRAM other apps can use. “Unmeasured” means there’s no decode benchmark for that preset.
 

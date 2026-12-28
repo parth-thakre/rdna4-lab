@@ -15,15 +15,15 @@ AppImage · Fedora RPM · Debian and Ubuntu DEB<br>
 x86-64 Linux with Docker or Podman
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/companion-desktop-dark.png">
-  <img src="docs/images/companion-desktop-light.png" width="100%" alt="Qwen3.8 27B running with 96k context in Desktop headroom mode. The GPU panel shows speed, free VRAM, and temperature.">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/models-desktop-dark.png">
+  <img src="docs/images/models-desktop-light.png" width="100%" alt="Qwen3.8 27B running with 96k context in Desktop headroom mode. The GPU panel shows speed, free VRAM, and temperature.">
 </picture>
 
-<a href="docs/images/companion-start.png"><img src="docs/images/companion-start.png" width="32%" alt="First launch with a hardware check and a model recommendation"></a>
-<a href="docs/images/companion-dark.png"><img src="docs/images/companion-dark.png" width="32%" alt="NemoChonk 95B running in Full GPU mode"></a>
+<a href="docs/images/models-first-launch.png"><img src="docs/images/models-first-launch.png" width="32%" alt="First launch with a hardware check and a model recommendation"></a>
+<a href="docs/images/models-full-gpu-dark.png"><img src="docs/images/models-full-gpu-dark.png" width="32%" alt="NemoChonk 95B running in Full GPU mode"></a>
 <a href="docs/images/companion-apps.png"><img src="docs/images/companion-apps.png" width="32%" alt="Apps with Open WebUI and coding tool connections"></a>
 
-[First launch](docs/images/companion-start.png) · [Full GPU](docs/images/companion-dark.png) · [Activity](docs/images/companion-activity.png) · [Benchmarks](docs/images/companion-benchmarks.png) · [Apps](docs/images/companion-apps.png) · [Health](docs/images/companion-health.png)<br>
+[First launch](docs/images/models-first-launch.png) · [Full GPU](docs/images/models-full-gpu-dark.png) · [Activity](docs/images/companion-activity.png) · [Benchmarks](docs/images/companion-benchmarks.png) · [Apps](docs/images/companion-apps.png) · [Health](docs/images/companion-health.png)<br>
 <sub>Screenshots use simulated hardware and activity from the demo.</sub>
 
 [Linux container](container/README.md#run) · [Windows 11 with WSL2](docs/wsl2.md) · [Host build](docs/setup.md#host-install) · [Coding agent setup](docs/setup.md#or-let-your-coding-agent-set-it-up)
