@@ -8,7 +8,7 @@ Tested on the **RX 9070 XT**. The RX 9070 shares the same GPU architecture (`gfx
 
 On Linux, use Docker or Podman with the `amdgpu` driver and `/dev/kfd`. The image includes ROCm and Python. Pick **one** command. The first run downloads the image and model.
 
-**32 GB RAM + SSD** · Qwen4 35B, 256k context, 39.6 GB of weights
+**Default · Muse-Glimmer 1.5 30B with Desktop headroom** · 3.0 bpw, 128k context, two slots, 16 GB RAM and a 16.3 GB download. This leaves about 950 MB of VRAM for the desktop.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | bash
@@ -32,6 +32,12 @@ curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install
 curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | MODEL=nemochonk bash
 ```
 
+**32 GB RAM + SSD** · Qwen4 35B, 256k context, 39.6 GB of weights
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | MODEL=qwen4 bash
+```
+
 Once the model loads, **[open chat](http://127.0.0.1:8096/ui/)** or [connect your client](#calling-the-api). The launcher caches weights between runs. Starting another profile replaces the running container.
 
 [Read the installer](../install.sh) · [All launch options](../container/README.md#run) · [Share the GPU with your desktop](qwen4.md#sharing-the-gpu) · [Troubleshooting](troubleshooting.md)
@@ -50,15 +56,16 @@ For Muse-Glimmer or Inkling, set `$env:MODEL = "glimmer"` or `$env:MODEL = "inkl
 
 Use `http://127.0.0.1:8096/v1` as the base URL. The Linux container listens on localhost without a key. Host and WSL2 installs use a bearer key from `tabbyAPI/api_tokens.yml`.
 
-Send a test request to the Qwen4 container.
+Send a test request to the Linux container using the model ID it reports.
 
 ```bash
+model=$(curl -fsS http://127.0.0.1:8096/v1/model | jq -r '.id')
 curl -fsS http://127.0.0.1:8096/v1/chat/completions \
   -H 'Content-Type: application/json' \
-  -d '{"model":"Qwen4-35B-A3B-EXL3-3.65bpw","messages":[{"role":"user","content":"What does a KV cache store?"}],"max_tokens":400}'
+  -d '{"model":"'"$model"'","messages":[{"role":"user","content":"What does a KV cache store?"}],"max_tokens":400}'
 ```
 
-For another model, use its ID from `GET /v1/models`. For a host or WSL2 server, include the `Authorization: Bearer <key>` header on both requests.
+The example uses `jq`. For a host or WSL2 server, include the `Authorization: Bearer <key>` header on both requests.
 
 ## Host install
 
@@ -70,10 +77,10 @@ Install the [host packages](troubleshooting.md#host-packages) and allow about 15
 git clone https://github.com/parth-thakre/rdna4-lab && cd rdna4-lab
 setup/fetch_deps.sh && setup/make_venv.sh
 setup/build_exllamav3.sh && setup/install_tabby.sh
-setup/download_models.sh && serve/run_tabby_qwen4.sh
+setup/download_models.sh && serve/glimmer.sh
 ```
 
-To choose a different model, replace the last line with the host commands for [NemoChonk](nemochonk.md#host-install), [Muse-Glimmer](glimmer.md#host-install), [Qwen3.8 or Inkling](models.md#set-up-once).
+This starts the same Muse-Glimmer Desktop headroom preset. To choose another preset, replace the last line with the host commands for [Qwen4](qwen4.md), [NemoChonk](nemochonk.md#host-install), [Muse-Glimmer](glimmer.md#host-install), [Qwen3.8 or Inkling](models.md#set-up-once).
 
 ## Or let your coding agent set it up
 

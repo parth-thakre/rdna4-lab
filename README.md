@@ -20,7 +20,7 @@ x86-64 Linux with Docker or Podman · [Windows 11 with WSL2](docs/wsl2.md)
   <a href="docs/companion.md#pick-your-first-model">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/images/models-desktop-phone-dark.webp">
-      <img src="docs/images/models-desktop-phone-light.webp" width="100%" alt="RDNA4 Lab demo with Qwen3.8 27B running on desktop and the first model recommendation on a phone.">
+      <img src="docs/images/models-desktop-phone-light.webp" width="100%" alt="RDNA4 Lab demo with Muse-Glimmer 1.5 running on desktop and recommended on a phone.">
     </picture>
   </a>
 </p>

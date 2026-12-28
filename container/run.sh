@@ -1,13 +1,13 @@
 #!/bin/bash
-# Serve Qwen4-35B-A3B (default), NemoChonk-Nano-95B-A7B, Qwen3.8-27B, Inkling 2 Mini or Muse-Glimmer-1.5-30B with
+# Serve NemoChonk-Nano-95B-A7B, Qwen4-35B-A3B, Qwen3.8-27B, Inkling 2 Mini or Muse-Glimmer-1.5-30B with
 # this recipe's container on any Linux with an RX 9070 / 9070 XT.
 # Needs Docker or Podman and the amdgpu kernel driver (in every current distro kernel), not ROCm or Python.
 #
-#   container/run.sh                  download Qwen4-35B-A3B on first use (~39.6 GB, 256k shared context, 4 slots), then
-#                                     serve on http://127.0.0.1:8096/v1. Keeps half of its routed experts in system RAM
-#                                     (32 GB) and reads a 20.8 GB n-gram table from MODELS as it runs, so keep MODELS on an SSD
-#   CTX=1m container/run.sh           Qwen4-35B-A3B native 1M context preset (1024k Q4 KV, BATCH=1, SPLIT=240, VISION=0)
-#   SPLIT=160 container/run.sh        Qwen4 next to a desktop (~1.9 GB VRAM held): 32 more experts per layer on CPU
+#   container/run.sh                  Muse-Glimmer 1.5 30B Desktop headroom (3.0 bpw, 128k, 2 slots).
+#                                     Downloads once, then serves on http://127.0.0.1:8096/v1.
+#   MODEL=qwen4 container/run.sh      Qwen4-35B-A3B (~39.6 GB, 256k shared context, 4 slots, 32 GB RAM and SSD)
+#   MODEL=qwen4 CTX=1m container/run.sh     native 1M preset (1024k Q4 KV, BATCH=1, SPLIT=240, VISION=0)
+#   MODEL=qwen4 SPLIT=160 container/run.sh  32 more experts per layer on CPU for a desktop using ~1.9 GB VRAM
 #   MODEL=radiance-iq4r container/run.sh  Qwen4 on Radiance (43.5 GB, 256k, 1 slot, text only, 32 GB RAM and SSD)
 #   MODEL=radiance-iq3r container/run.sh  same with the smaller IQ3R quant (40.7 GB)
 #   MODEL=radiance-glimmer container/run.sh     Glimmer Coder393 Calib (17.9 GB)
@@ -26,7 +26,7 @@
 #
 #   MODEL=radiance-glimmer-wave3 or radiance-breadchonk-wave3 after container/wave3/build.sh
 # Radiance uses its own image and fixed settings. The model tuning and IMAGE variables below apply to EXL3.
-# Environment: MODEL (default qwen4), CTX
+# Environment: MODEL (default glimmer with 128k Desktop headroom), CTX
 # (context; default the config's 256k for qwen4/nemochonk/glimmer, with CTX=1m for Qwen4's native 1M preset, 96k for
 # qwen38, 128k for inkling and glimmer35), BATCH (requests decoded together; default 4 for qwen4, 3 for qwen38/inkling,
 # 2 for glimmer/glimmer35/nemochonk), VISION=0|1 (Qwen4, Muse-Glimmer and NemoChonk: vision tower on/off, default 1, off
@@ -51,7 +51,10 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 source "$ROOT/container/image.sh"
 MODELS=${MODELS:-${XDG_CACHE_HOME:-$HOME/.cache}/exl3-rdna4/models}
 PORT=${PORT:-8096}
-MODEL_RAW=${MODEL:-qwen4}
+# With no model selected, use the Library's Desktop headroom preset.
+# Explicit MODEL=glimmer keeps the 256k profile. CTX=headroom is a separate 192k preset.
+if [ -z "${MODEL:-}" ]; then CTX=${CTX:-128k}; fi
+MODEL_RAW=${MODEL:-glimmer}
 MODEL=$MODEL_RAW
 [ "$MODEL" = qwen38 ] && MODEL=qwen
 [ "$MODEL" = glimmer30 ] && MODEL=glimmer

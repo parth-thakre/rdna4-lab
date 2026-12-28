@@ -14,4 +14,6 @@ if [ "${1:-}" = download ]; then
 fi
 source "$here/ablation/host.sh"
 enable_control "$(dirname "$here")" glimmer "$@"
+# Match the Linux installer's Desktop headroom preset.
+export CTX=${CTX:-128k}
 exec "$here/run_tabby_glimmer.sh" "$@"

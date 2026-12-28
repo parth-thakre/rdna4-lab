@@ -5,9 +5,9 @@ const system = {
   ram: {class_gb:32, total_gib:30.2}, cpu: {name:'Ryzen 7 9700X', simd:'avx512-vbmi'},
   storage: {models_dir:'/home/demo/Models', kind:'ssd', writable:true, free_gb:412},
   engine: {ready:true, selected:'Podman'}, blockers: [],
-  recommendation: {profile_id:'nemochonk-256k', fit:'tight', reasons:['Flagship 95B quality on 32 GB RAM', 'Layer-streamed vision on by default']}
+  recommendation: {profile_id:'glimmer-256k', mode:'desktop', fit:'tight', reasons:['Uses 128k context to leave about 950 MB for your desktop']}
 };
-const default_mode = system.gpu.held_mib >= 200 ? 'desktop' : 'full_gpu';
+const default_mode = system.recommendation.mode;
 function recipe(k, slots, fit, note, env = {CTX:k + 'k'}, speed = {}) {
   return {...speed, supported:fit !== 'none', context:k * 1024 - 256, slots, fit, note, env, fit_reason:fit === 'good' ? null : note};
 }
@@ -47,7 +47,7 @@ const models = [
     recipe(256, 2, 'tight', '400 experts per layer in RAM to leave desktop headroom.', {SPLIT:'400', CHUNK:'8192'}, {speed_tps:118.9}),
     recipe(256, 2, 'tight', '368 experts per layer in RAM with 8,192-token chunks. Close other apps first.', {SPLIT:'368', CHUNK:'8192'})],
   ['glimmer-256k', 'Muse-Glimmer 1.5', 16.3, 95.6,
-    recipe(128, 2, 'tight', 'Shorter context to leave room for the desktop.', undefined, {speed_tps:95.2}),
+    recipe(128, 2, 'tight', system.recommendation.reasons[0], undefined, {speed_tps:95.2}),
     recipe(256, 2, 'tight', 'Fills the card at full context.')],
   ['glimmer-128k', 'Muse-Glimmer 1.5 · 3.5bpw', 18.2, 101.0,
     recipe(64, 2, 'tight', 'Shorter context to leave room for higher precision weights.', undefined, {speed_tps:101.0}),
@@ -84,7 +84,7 @@ const models = [
     full_gpu:{speed_tps, ...rates[id].full_gpu, free_ram_gib:fullRAM, max_held_mib:fullVRAM, draft:full_gpu.env.DRAFT || draft, ...full_gpu}
   };
   return {id,name,backend,download_gb,served_model,min_ram_gb,vision:backend === 'radiance' ? id.includes('-wave3-') : id !== 'qwen4-1m',tools:true,downloaded:false,
-    ...modes[default_mode], modes};
+    recommended:id === system.recommendation.profile_id, ...modes[default_mode], modes};
 });
 let active = {state:'stopped'};
 const search = {id:'searxng', name:'SearXNG', state:'not_installed', owned:false, actions:['install','connect']};

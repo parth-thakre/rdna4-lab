@@ -11,7 +11,7 @@ n-gram table from disk during inference.
 | Setting | 256k default | Native 1M |
 |---|---|---|
 | Host command | `serve/run_tabby_qwen4.sh` | `CTX=1m serve/run_tabby_qwen4.sh` |
-| Container command | `container/run.sh` | `CTX=1m container/run.sh` |
+| Container command | `MODEL=qwen4 container/run.sh` | `MODEL=qwen4 CTX=1m container/run.sh` |
 | Shared Q4 KV cache | 256k | 1,048,576 tokens |
 | Slots / vision | 4 / on | 1 / off |
 | CPU experts per layer | 128 of 256 | 240 of 256 |
@@ -23,7 +23,7 @@ n-gram table from disk during inference.
 The [27 December container checks](../notes/quick-speed.md) count reasoning tokens.
 For performance at depth, see the [earlier 1M measurements](#native-1m-scaling).
 
-On the host, run `serve/stop_tabby.sh` before switching presets. The [container launcher](../container/README.md)
+On the host, download the weights with `setup/download_models.sh qwen4`. Run `serve/stop_tabby.sh` before switching presets. The [container launcher](../container/README.md)
 replaces the running server for you. You can [test either setup](setup.md#calling-the-api) with the same request.
 
 ## Optional runtime projection

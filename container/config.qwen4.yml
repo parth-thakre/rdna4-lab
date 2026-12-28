@@ -1,4 +1,4 @@
-# TabbyAPI config for the container's default Qwen4-35B-A3B profile (MODEL=qwen4): the same settings as
+# TabbyAPI config for the container's Qwen4-35B-A3B profile (MODEL=qwen4): the same settings as
 # serve/config.qwen4.yml, with the models in /models and the network settings of container/config.yml (all interfaces
 # inside the container, no API key: publish the port on 127.0.0.1 only, or put a gateway with a key in front).
 # container/entrypoint.sh starts serve/run_tabby_qwen4.sh with this file as --config, merged over container/config.yml

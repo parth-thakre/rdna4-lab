@@ -55,7 +55,7 @@ Use [WSL2](wsl2.md) (verified on Windows 11 with Qwen3.8-27B, Muse-Glimmer-1.5 `
 | Symptom | What to check |
 |---|---|
 | Can't open the GPU | Check read/write access to `/dev/kfd` and `/dev/dri/renderD*`. Most distributions use the `render` group. Log in again after group changes. |
-| Unexpected ~39.6 GB download | The default is Qwen4. For [smaller models](models.md), pass `qwen38`, `inkling` or `glimmer` to `setup/download_models.sh`, or set `MODEL` in the container. |
+| Unexpected ~16.3 GB download | The default is Muse-Glimmer 3.0 bpw with its drafter. Choose another model with `MODEL` in the container or pass its name to `setup/download_models.sh` on the host. |
 | Qwen4 runs out of memory | Check available VRAM and [desktop settings](qwen4.md#sharing-the-gpu). Keep `NGRAM_RAM=0` on 32 GB and use a free card for 1M. |
 | Missing Qwen4 effort template | Rerun `setup/install_tabby.sh` to copy the templates into TabbyAPI. |
 | API rejects a request | Use the [host API key](setup.md#calling-the-api). Container auth is off by default on localhost. |

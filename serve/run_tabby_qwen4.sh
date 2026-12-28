@@ -2,7 +2,7 @@
 # Main profile: Qwen4-35B-A3B EXL3 3.65 bpw (turboderp 3.65bpw_h5_ng8) with RadixArk's DFlash2 drafter and vision
 # (serve/config.qwen4.yml): 256k context, 4-bit cache, up to 4 requests at once, 128 of each layer's 256 experts on the
 # CPU (unpinned MADV_HUGEPAGE), the 20.8 GB n-gram table read from disk. Download the weights first (~39.6 GB with the
-# drafter; keep them on an SSD): setup/download_models.sh (or setup/download_models.sh qwen4).
+# drafter; keep them on an SSD): setup/download_models.sh qwen4.
 #
 #   serve/run_tabby_qwen4.sh                     http://127.0.0.1:8096/v1 (256k shared, 4 slots, SPLIT=128)
 #   CTX=1m serve/run_tabby_qwen4.sh              native 1M context preset (1024k, BATCH=1, SPLIT=240, VISION=0, 1 GB recurrent cache)

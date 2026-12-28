@@ -13,11 +13,11 @@ The app opens a local page in your browser. If you see **Read only**, reopen the
 
 ## Pick your first model
 
-RDNA4 Lab checks your GPU, system memory, disk space, and container engine. Review the recommended model and download size. Select **Change folder** to store the weights elsewhere, or **Browse all models** to compare options.
+RDNA4 Lab checks your GPU, system memory, disk space, and container engine. It recommends **Muse-Glimmer 1.5 30B (3.0 bpw)** with **Desktop headroom** first. If it won’t fit, the app looks for another compatible model. Select **Change folder** to store the weights elsewhere, or **Browse all models** to compare options.
 
-![In the demo, RDNA4 Lab recommends NemoChonk 95B and shows the 34.1 GB download before it starts.](images/models-first-launch.png)
+![The first launch screen shows Muse-Glimmer 1.5 with 128k context and a 16.3 GB download.](images/models-first-launch.png)
 
-If the Radeon drives your display, start with **Desktop headroom**. With Qwen3.8, that gives you 96k tokens of context and leaves about 2 GB of VRAM for your desktop. If you can dedicate the card to inference, **Full GPU** raises the context to 128k.
+The default shares 128k of context between two slots and leaves about 950 MB of VRAM for your desktop. With a dedicated GPU, choose **Full GPU** to raise Glimmer’s context to 256k.
 
 Choose **Download & Start** and confirm the download. Once the model is running, use the chat button on its row to install, start, or open Open WebUI.
 

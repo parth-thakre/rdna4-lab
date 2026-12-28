@@ -1,7 +1,8 @@
 #!/bin/bash
 # Container entrypoint: check the models are mounted, then start TabbyAPI through serve/run_tabby.sh (same environment
 # as a host install). MODEL picks the model (docker run -e MODEL=qwen38):
-#   qwen4 (default)  Qwen4-35B-A3B with RadixArk's DFlash2 drafter, part of its experts on the CPU
+# Without MODEL, use Muse-Glimmer 3.0 bpw with Desktop headroom (128k, two slots).
+#   qwen4            Qwen4-35B-A3B with RadixArk's DFlash2 drafter, part of its experts on the CPU
 #                    (container/config.qwen4.yml over config.yml, through serve/run_tabby_qwen4.sh); CTX=<n>k or
 #                    CTX=1m (native 1M preset: 1024k, BATCH=1, SPLIT=240, VISION=0), BATCH=<n>, SPLIT=<n> (0-255),
 #                    VISION=0|1, DRAFT=mtp|none (the MTP head, or no drafting), NGRAM_RAM=0|1 and PINNED=0|1 change it
@@ -26,11 +27,12 @@
 # published on 127.0.0.1 only).
 #   entrypoint.sh download [qwen4|qwen4-main|qwen38|qwen|inkling|glimmer|glimmer-main|glimmer35|glimmer35-main|nemochonk|nemochonk-draft|nemochonk-all]
 #                                            download the model(s) into /models instead (mount it writable;
-#                                            defaults to $MODEL, i.e. qwen4; container/run.sh does this)
+#                                            defaults to the selected model; container/run.sh does this)
 set -euo pipefail
 cd /opt/recipe
 M=${EXL3_MODELS:-/models}
-MODEL_RAW=${MODEL:-qwen4}
+if [ -z "${MODEL:-}" ]; then export CTX=${CTX:-128k}; fi
+MODEL_RAW=${MODEL:-glimmer}
 MODEL=$MODEL_RAW
 [ "$MODEL" = qwen38 ] && MODEL=qwen
 [ "$MODEL" = glimmer30 ] && MODEL=glimmer

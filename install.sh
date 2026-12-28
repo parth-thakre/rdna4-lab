@@ -3,19 +3,20 @@
 # Keep the original directory so existing installs update in place. Then start container/run.sh,
 # which downloads the model once and serves http://127.0.0.1:8096/v1.
 #
-#   curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | bash   Qwen4-35B-A3B (~39.6 GB, 256k; 32 GB RAM, SSD)
+#   curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | bash   Muse-Glimmer 1.5 30B Desktop headroom (3.0 bpw, 128k, 2 slots)
+#   curl -fsSL .../install.sh | MODEL=qwen4 bash     Qwen4-35B-A3B (~39.6 GB, 256k; 32 GB RAM, SSD)
 #   curl -fsSL .../install.sh | MODEL=radiance-iq4r bash  Qwen4 on Radiance (43.5 GB, 256k text, 32 GB RAM, SSD)
 #   curl -fsSL .../install.sh | MODEL=radiance-iq3r bash  Smaller Qwen4 Radiance quant (40.7 GB)
 #   curl -fsSL .../install.sh | MODEL=radiance-glimmer bash  Glimmer Coder393 Calib on Radiance (17.9 GB)
 #   curl -fsSL .../install.sh | MODEL=radiance-breadchonk bash  Breadchonk 95B v3 on Radiance (39.9 GB)
-#   curl -fsSL .../install.sh | CTX=1m bash          Qwen4-35B-A3B native 1M context preset (1024k, BATCH=1, SPLIT=240, VISION=0)
+#   curl -fsSL .../install.sh | MODEL=qwen4 CTX=1m bash          Qwen4-35B-A3B native 1M context preset (1024k, BATCH=1, SPLIT=240, VISION=0)
 #   curl -fsSL .../install.sh | MODEL=qwen38 bash    Qwen3.8-27B (~14.3 GB, 16 GB RAM; alias: MODEL=qwen)
 #   curl -fsSL .../install.sh | MODEL=inkling bash   Inkling 2 Mini (~13.3 GB, 16 GB RAM, 128k)
 #   curl -fsSL .../install.sh | MODEL=glimmer bash   Muse-Glimmer-1.5-30B 3.0 bpw (~16.3 GB, 16 GB RAM, 256k; alias: MODEL=glimmer30)
 #   curl -fsSL .../install.sh | MODEL=glimmer35 bash  Muse-Glimmer-1.5-30B 3.5 bpw (~18.2 GB, 16 GB RAM, 128k)
 #   curl -fsSL .../install.sh | MODEL=glimmer35 CTX=full bash  256k on a dedicated GPU (CTX=headroom for 96k)
 #   curl -fsSL .../install.sh | MODEL=nemochonk bash  NemoChonk-Nano-95B-A7B EXL3 2.60 bpw (~34.1 GB, 32 GB RAM, 256k, MTP dyn3)
-#   curl -fsSL .../install.sh | SPLIT=160 bash       environment and arguments go to container/run.sh
+#   curl -fsSL .../install.sh | MODEL=qwen4 SPLIT=160 bash       environment and arguments go to container/run.sh
 #
 # Rerun it to update the recipe and start the server again. Needs Docker or Podman, curl, and git or tar.
 set -euo pipefail

@@ -10,21 +10,24 @@ In the original benchmarks, Meta's DFlash2 assistant drafter and two RDNA4/DFlas
 
 ## Quick start
 
-The launchers below keep complete downloads from December 19 and 24. For new downloads they pin Honkware’s December 25 releases. The published image’s own downloader still references revisions that returned HTTP 404 on December 26. The host downloader now uses the updated pins. Use the current checkout’s launchers for fresh installs.
+The launchers below keep complete downloads from December 19 and 24. For new downloads they pin Honkware’s December 25 releases.
 
 ### Container
 
 Downloads the weights once into `~/.cache/exl3-rdna4/models` and serves `http://127.0.0.1:8096/v1` with no host ROCm or Python setup:
 
 ```bash
-# 3.0 bpw, 256k context (default)
+# Desktop headroom (default), 3.0 bpw, 128k context
+curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | bash
+
+# 3.0 bpw, 256k context
 curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | MODEL=glimmer bash
 
 # 3.5 bpw, 128k context (higher precision)
 curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | MODEL=glimmer35 bash
 ```
 
-From an existing clone, run `MODEL=glimmer container/run.sh` (or `MODEL=glimmer35`). See [container/README.md](../container/README.md#run) for all container flags.
+From an existing clone, run `container/run.sh` for Desktop headroom or `MODEL=glimmer container/run.sh` for 256k. See [container/README.md](../container/README.md#run) for all container flags.
 
 ### Host install
 
@@ -32,7 +35,8 @@ After running the [host build steps](setup.md#host-install), download a quant an
 
 | Preset | Download | Launch |
 |:---|:---|:---|
-| **3.0 bpw · 256k** (default) | `serve/glimmer.sh download` (`16.3 GB`) | `serve/glimmer.sh` |
+| **3.0 bpw · 128k** (Desktop headroom, default) | `serve/glimmer.sh download` (`16.3 GB`) | `serve/glimmer.sh` |
+| **3.0 bpw · 256k** | Same download | `CTX=256k serve/glimmer.sh` |
 | **3.5 bpw · 128k** | `QUANT=3.5 serve/glimmer.sh download` (`18.2 GB`) | `QUANT=3.5 EXL3_INT8_SLICE_N=2048 serve/glimmer.sh` |
 
 Stop any running TabbyAPI instance with `serve/stop_tabby.sh` first. Query the [OpenAI-compatible endpoint](setup.md#calling-the-api) with `"model": "Muse-Glimmer-1.5-30B-EXL3-3.0bpw"` (or `-3.5bpw`) and `"reasoning_effort"` set to `low`, `medium`, `high`, or `xhigh`.
@@ -65,7 +69,7 @@ RX 9070 XT verification used the original 3.0 and 3.5 bpw weights with ExLlamaV3
 
 ## Full GPU or headroom
 
-Both Linux recipes keep DFlash2, vision and two slots sharing the Q4 cache. Choose `full` for a dedicated RX 9070 XT or `headroom` to leave more VRAM free. Without `CTX`, the existing 256k and 128k defaults still apply. The container launcher accepts the names. On the host, use the numeric settings below.
+Both Linux recipes keep DFlash2, vision and two slots sharing the Q4 cache. Choose `full` for a dedicated RX 9070 XT or `headroom` to leave more VRAM free. The `headroom` shortcut at 3.0 bpw uses 192k. The default **Desktop headroom** preset uses 128k. The container launcher accepts the names. On the host, use the numeric settings below.
 
 | Quant | Recipe | Container | Host |
 |:---|:---|:---|:---|
@@ -90,13 +94,13 @@ Rootless Podman, ExLlamaV3 1.7.5, 32 GB host RAM, 16,304 MiB VRAM (57 MiB idle).
 
 ## 3.0 vs 3.5 bpw
 
-The **3.0 bpw** default doubles the context window (256k vs 128k). **3.5 bpw** has lower mean KL divergence on [Honkware’s wiki2 evaluation](https://huggingface.co/Honkware/Muse-Glimmer-1.5-30B-exl3-3.5bpw). The download sizes and wiki2 scores below are from the December 24 release. The original [benchmark runs](../notes/measurements.md#muse-glimmer-15-30b-2026-12-19) used the earlier weights for both presets.
+On a dedicated GPU, the **3.0 bpw** profile doubles the context window (256k vs 128k). **3.5 bpw** has lower mean KL divergence on [Honkware’s wiki2 evaluation](https://huggingface.co/Honkware/Muse-Glimmer-1.5-30B-exl3-3.5bpw). The download sizes and wiki2 scores below are from the December 24 release. The original [benchmark runs](../notes/measurements.md#muse-glimmer-15-30b-2026-12-19) used the earlier weights for both presets.
 
 | Metric | 3.0 bpw (default) | 3.5 bpw |
 |:---|---:|---:|
-| Preset selector | `MODEL=glimmer` / default | `MODEL=glimmer35` / `QUANT=3.5` |
+| Preset selector | `MODEL=glimmer` / `CTX=256k` | `MODEL=glimmer35` / `QUANT=3.5` |
 | Total download (with drafter) | 16.3 GB | 18.2 GB |
-| Shared Q4 KV cache / slots | 256k / 2 | 128k / 2 |
+| Full GPU shared Q4 KV cache / slots | 256k / 2 | 128k / 2 |
 | `chunk_size` | 1,024 (2,048 in the benchmarks on this page) | 1,024 |
 | Card VRAM after load (original weights) | 15,102 MiB | 15,150 MiB |
 | Peak card VRAM (original weights, longest needle) | 16,243 MiB (at 248k) | 15,905 MiB (at 124k) |
@@ -111,7 +115,7 @@ For more than 256k tokens, use the 3.0 bpw full GPU recipe. For higher precision
 
 | Variable | Behavior |
 |:---|:---|
-| `QUANT` | `3.0` (default, 256k, `chunk_size: 1024`) or `3.5` (128k, `chunk_size: 1024`). Container uses `MODEL=glimmer35`. |
+| `QUANT` | `3.0` (default, 128k, `chunk_size: 1024`) or `3.5` (128k, `chunk_size: 1024`). Container uses `MODEL=glimmer35`. |
 | `EXL3_INT8_SLICE_N` | Set to `2048` for 3.5 bpw on the host. The container launcher sets this automatically for `glimmer35`. |
 | `CTX` | `4k`–`1024k`. See the [tested context sizes](#full-gpu-or-headroom) before increasing it. |
 | `BATCH` | Concurrent slots (default `2`). |

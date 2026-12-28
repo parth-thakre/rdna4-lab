@@ -13,8 +13,8 @@ SSD_OK = ("ssd", "unknown")
 SIMD_AVX2 = ("avx2", "avx512", "avx512-vbmi")
 DESKTOP, FULL_GPU = "desktop", "full_gpu"
 MODES = (DESKTOP, FULL_GPU)
-# What to suggest first. The last two also run on less RAM or next to a busier desktop.
-PICKS = ("nemochonk-256k", "glimmer-256k", "qwen4-256k", "qwen38-96k")
+# Start with Glimmer 3.0 bpw in Desktop headroom, even on an idle card.
+PICKS = ("glimmer-256k", "nemochonk-256k", "qwen4-256k", "qwen38-96k")
 # With this much of the card's memory in use, there is a desktop on it. Without one it is around 57 MiB.
 DESKTOP_HELD_MIB = 200
 
@@ -227,23 +227,22 @@ class Catalog:
             raise ApiError("not_found", f"No model {profile_id[:60]!r}")
         return profile
 
-    @staticmethod
-    def default_mode(m: Mapping[str, Any]) -> str:
-        return DESKTOP if (m["held_mib"] or 0) >= DESKTOP_HELD_MIB else FULL_GPU
-
     def start_mode(self, profile: Profile, m: Mapping[str, Any]) -> str:
         """For a start that doesn't say which mode it wants, as from the tray."""
-        mode = self.default_mode(m)
-        return mode if profile["modes"][mode]["fit"] != "none" else FULL_GPU
+        if profile.id == PICKS[0]:
+            return DESKTOP
+        # Preserve automatic mode selection for other models launched from the tray.
+        if (m["held_mib"] or 0) >= DESKTOP_HELD_MIB and profile["modes"][DESKTOP]["fit"] != "none":
+            return DESKTOP
+        return FULL_GPU
 
     def fits(self, m: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
         """How each profile fits in the default mode."""
-        mode = self.default_mode(m)
-        return {p.id: p.fit(m, self.card_mib, mode) for p in self.profiles}
+        return {p.id: p.fit(m, self.card_mib, DESKTOP) for p in self.profiles}
 
     def recommend(self, m: Mapping[str, Any]) -> dict[str, Any]:
         """The first of PICKS that the machine has room for, else one that fits once other apps are closed."""
-        fits, mode = self.fits(m), self.default_mode(m)
+        fits, mode = self.fits(m), DESKTOP
         can = [i for i in PICKS if fits[i]["fit"] != "none"]
         free = m["available_gib"] if m["available_gib"] is not None else m["ram_gib"] - 6  # a model is running, and hides it
         pick = next((i for i in can if free >= self.require(i).free_ram_gib(mode)), can[-1] if can else None)

@@ -2,10 +2,10 @@
 # Download the models into models/ (or MODELS_DIR; the DFlash2 drafts into DRAFT_DIR, default the same). Uses the `hf`
 # CLI from huggingface_hub (in the venv).
 #
-#   setup/download_models.sh            Qwen4-35B-A3B EXL3 3.65 bpw (turboderp's 3.65bpw_h5_ng8 quant, 38.8 GB:
+#   setup/download_models.sh            Muse-Glimmer 1.5 30B 3.0 bpw + DFlash2 (~16.3 GB), same as glimmer
+#   setup/download_models.sh qwen4      Qwen4-35B-A3B EXL3 3.65 bpw (turboderp's 3.65bpw_h5_ng8 quant, 38.8 GB:
 #                                       self-calibrated, 5-bit head, 6-bit vision, 3-bit MTP, 20.8 GB 8-bit n-gram table,
 #                                       chat template included) + RadixArk's DFlash2 drafter in BF16 (0.79 GB, into DRAFT_DIR)
-#   setup/download_models.sh qwen4      same as no arguments (Qwen4-35B-A3B + BF16 DFlash2 drafter)
 #   setup/download_models.sh qwen4-main  Qwen4-35B-A3B main model only (for DRAFT=mtp / none)
 #   setup/download_models.sh qwen4-draft  the Qwen4 DFlash2 drafter only (BF16 as published: its repo has no license, so
 #                                         there is no EXL3 copy to download; setup/requant_draft.sh qwen4 makes one)
@@ -164,7 +164,7 @@ nemochonk_draft() {
 }
 
 case ${1:-default} in
-    default | qwen4) qwen4; qwen4_draft ;;
+    qwen4) qwen4; qwen4_draft ;;
     qwen4-main) qwen4 ;;
     qwen4-draft) qwen4_draft ;;
     qwen38 | qwen) main; draft ;;
@@ -177,7 +177,7 @@ case ${1:-default} in
     inkling)    inkling; inkling_draft ;;
     inkling-draft) inkling_draft ;;
     inkling-draft-bf16) inkling_draft_bf16 ;;
-    glimmer | glimmer30) glimmer; glimmer_draft ;;
+    default | glimmer | glimmer30) glimmer; glimmer_draft ;;
     glimmer35)  glimmer35; glimmer_draft ;;
     glimmer-main) glimmer ;;
     glimmer35-main) glimmer35 ;;

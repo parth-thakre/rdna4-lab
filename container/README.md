@@ -6,7 +6,7 @@ Weights download once to the host and mount read-only. [Jump to launch commands]
 
 | Profile | Selection | Shared context | Drafting |
 |---|---|---|---|
-| [Qwen4-35B-A3B](../docs/qwen4.md) | `MODEL=qwen4` (default) | 256k or native 1M | RadixArk DFlash2 |
+| [Qwen4-35B-A3B](../docs/qwen4.md) | `MODEL=qwen4` | 256k or native 1M | RadixArk DFlash2 |
 | [Qwen4 on Radiance](../docs/radiance.md) | `MODEL=radiance-iq4r` or `MODEL=radiance-iq3r` | 256k, 1 text slot | Bundled incoai DFlash2 |
 | [Glimmer Coder393 on Radiance](../docs/radiance.md) | `MODEL=radiance-glimmer` | 256k, 1 text slot | Bundled DFlash2 |
 | [Breadchonk v3 on Radiance](../docs/radiance.md) | `MODEL=radiance-breadchonk` | 256k, 1 text slot | Coupled MTP |
@@ -21,7 +21,7 @@ Weights download once to the host and mount read-only. [Jump to launch commands]
 
 - An RX 9070 or RX 9070 XT (`gfx1201`; only the **9070 XT** has been tested).
   - **Radiance** needs a free card, 32 GB RAM, a local SSD, curl, flock and sha256sum. See the [Qwen4 verification results](../notes/measurements.md#radiance-2130-on-qwen4-2026-12-26).
-  - **Qwen4-35B-A3B (default):** at `SPLIT=128` (256k shared, 4 slots), it fits a free card or a light desktop (~1 GB): the server holds 13,738 MiB and the card peaked at 14,790 of 16,304 MiB over a 261k-token sweep, and with 1,000 MiB held it passed a 33k-token needle (`PINNED=1`, card peak 15,968 MiB; `PINNED=0` holds about the same, 13,738 vs 13,750 MiB). Next to a heavier desktop (~1.9 GB), `SPLIT=128` doesn't load; use `SPLIT=144` (303 MiB spare at 33k) or `SPLIT=160` (1,131 MiB spare at 33k, safer for full context). `CTX=1m` (native 1M, `SPLIT=240`, `BATCH=1`, `VISION=0`) peaked at 14,988 MiB (1.28 GiB free) and needs a free card.
+  - **Qwen4-35B-A3B (`MODEL=qwen4`):** at `SPLIT=128` (256k shared, 4 slots), it fits a free card or a light desktop (~1 GB): the server holds 13,738 MiB and the card peaked at 14,790 of 16,304 MiB over a 261k-token sweep, and with 1,000 MiB held it passed a 33k-token needle (`PINNED=1`, card peak 15,968 MiB; `PINNED=0` holds about the same, 13,738 vs 13,750 MiB). Next to a heavier desktop (~1.9 GB), `SPLIT=128` doesn't load; use `SPLIT=144` (303 MiB spare at 33k) or `SPLIT=160` (1,131 MiB spare at 33k, safer for full context). `CTX=1m` (native 1M, `SPLIT=240`, `BATCH=1`, `VISION=0`) peaked at 14,988 MiB (1.28 GiB free) and needs a free card.
   - **Qwen4 host RAM & SSD:** requires **32 GB of system RAM** and models on an **SSD / NVMe**, since the 20.8 GB 8-bit n-gram table streams from disk. On the 32 GB test machine `MemAvailable` fell 11.0–13.1 GB in `PINNED=0` API runs and 13.26 GB (12.35 GiB) over the 261k sweep (0 swap growth); the 1M climb left 6.01 GiB RAM free. `NGRAM_RAM=1` didn't load on 32 GB (48–64 GB estimated, untested).
   - **NemoChonk-Nano-95B-A7B (`MODEL=nemochonk`):** requires **32 GB of system RAM minimum** (close memory-heavy apps; `380/512` CPU experts, `CHUNK=12288`, `EXL3_VISION_STREAM=auto` keeping Pixtral vision at 0 MiB idle RAM/VRAM, and `EXL3_EMBED_STREAM=1` — 64 GB RAM gives generous headroom) and a dedicated 16 GB GPU (`16,214 MiB` 50 ms single-stream peak / `16,237 MiB` 2-slot peak on `2ebd5193` at `SPLIT=380 CHUNK=12288 256k`, with 0 single-stream retries and 1 recovered retry during 2-slot `20k+30k`; `16,248 MiB` max post-request / 0 retries at `CTX=128k SPLIT=352 CHUNK=8192` up to 64k on `a7c9ade2`; raise `SPLIT` to `384–400` with `CHUNK=8192` or lower `CTX` if sharing with a desktop). Inside containers, host `systemd-run` swap locking (`NOSWAP`) is skipped automatically, and `EXL3_MOE_EXPERT_CACHE=1` falls back safely to loaded placement if container `memlock` is restricted (pass `--ulimit memlock=-1` when running Docker/Podman directly to enable moving experts, or `-e EXL3_MOE_EXPERT_CACHE=0` to disable explicitly).
   - **Qwen3.8-27B (`MODEL=qwen38`):** 16 GB RAM; 96k fits next to a ~1.9 GB desktop, 128k needs a free card or light desktop (~1 GB).
@@ -48,17 +48,16 @@ Rootless Podman on Fedora 44 and 45 used the RX 9070 XT. Every profile below pas
 - **Qwen4 at native 1M** also passed a [Podman smoke test](../notes/measurements.md#qwen4-35b-a3b-2026-12-04) on an earlier build; full host benchmark sweeps and quality evaluations are in [`notes/measurements.md`](../notes/measurements.md).
 - **Docker**, the Omarchy default, supports rootful and rootless use (Podman was used for the runs above).
 
-`install.sh`, `container/run.sh` and `entrypoint.sh download` default to Qwen4 (~39.6 GB, 32 GB RAM).
-Existing Qwen3.8 users can pass `MODEL=qwen38` or `MODEL=qwen`.
-
 ## Run
 
+With no settings, `install.sh` and `container/run.sh` start **Muse-Glimmer 1.5 30B with Desktop headroom** (3.0 bpw, 128k shared context, two slots, ~16.3 GB download). This matches the app’s Desktop preset and leaves about 950 MB of VRAM for the desktop. Set `MODEL=glimmer` for the 256k profile or `MODEL=nemochonk` for NemoChonk.
+
 ```bash
-# Default: Qwen4-35B-A3B (256k shared, 4 slots; ~39.6 GB download, 32 GB RAM, SSD)
+# Muse-Glimmer Desktop headroom (128k)
 curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | bash
 
 # Qwen4-35B-A3B native 1M context preset (1024k Q4 KV, 1 slot, SPLIT=240, VISION=0)
-curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | CTX=1m bash
+curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | MODEL=qwen4 CTX=1m bash
 ```
 
 Or clone first and run the launcher directly:
@@ -66,14 +65,16 @@ Or clone first and run the launcher directly:
 ```bash
 git clone https://github.com/parth-thakre/rdna4-lab && cd rdna4-lab
 
-# Qwen4-35B-A3B (default)
-container/run.sh                       # 256k shared, 4 slots, SPLIT=128 (~39.6 GB on first run) -> http://127.0.0.1:8096/v1
-CTX=1m container/run.sh                # native 1M context preset (1024k, BATCH=1, SPLIT=240, VISION=0; needs a free card)
-SPLIT=160 container/run.sh             # 32 more experts per layer on CPU (~1.7 GiB more VRAM headroom next to a ~1.9 GB desktop)
-SPLIT=144 container/run.sh             # 16 more experts per layer on CPU (~0.8 GiB more VRAM, tighter next to a desktop)
-VISION=0 container/run.sh              # disable vision tower (saves host RAM)
-DRAFT=mtp container/run.sh             # built-in 3-bit MTP head (no drafter download, slower than DFlash2)
-PINNED=1 container/run.sh              # pinned expert arena (faster prefill, slower code decode; bare-metal hosts)
+container/run.sh                       # Muse-Glimmer Desktop headroom (128k), http://127.0.0.1:8096/v1
+
+# Qwen4-35B-A3B (32 GB RAM and SSD)
+MODEL=qwen4 container/run.sh                       # 256k shared, 4 slots, SPLIT=128 (~39.6 GB on first run) -> http://127.0.0.1:8096/v1
+MODEL=qwen4 CTX=1m container/run.sh                # native 1M context preset (1024k, BATCH=1, SPLIT=240, VISION=0; needs a free card)
+MODEL=qwen4 SPLIT=160 container/run.sh             # 32 more experts per layer on CPU (~1.7 GiB more VRAM headroom next to a ~1.9 GB desktop)
+MODEL=qwen4 SPLIT=144 container/run.sh             # 16 more experts per layer on CPU (~0.8 GiB more VRAM, tighter next to a desktop)
+MODEL=qwen4 VISION=0 container/run.sh              # disable vision tower (saves host RAM)
+MODEL=qwen4 DRAFT=mtp container/run.sh             # built-in 3-bit MTP head (no drafter download, slower than DFlash2)
+MODEL=qwen4 PINNED=1 container/run.sh              # pinned expert arena (faster prefill, slower code decode; bare-metal hosts)
 
 # Flagship quality (32 GB RAM)
 MODEL=nemochonk container/run.sh       # NemoChonk-Nano-95B-A7B EXL3 2.60 bpw (~34.1 GB, 256k, 2 slots, SPLIT=380, CHUNK=12288, MTP dyn3)
@@ -94,7 +95,7 @@ container/run.sh logs
 container/run.sh stop
 ```
 
-The one-liner takes the same settings, e.g. `curl -fsSL .../install.sh | MODEL=qwen38 bash` or `| SPLIT=160 bash`. One model runs at a time; starting another replaces the running container.
+The one-liner takes the same settings, e.g. `curl -fsSL .../install.sh | MODEL=qwen38 bash` or `| MODEL=qwen4 SPLIT=160 bash`. One model runs at a time; starting another replaces the running container.
 
 ## Launcher settings
 
@@ -105,7 +106,7 @@ Models download into `~/.cache/exl3-rdna4/models` (`MODELS` changes the path), a
 
 | Variable | Purpose |
 |---|---|
-| `MODEL` | Choose a profile from the table above. |
+| `MODEL` | Omit for Muse-Glimmer Desktop headroom (128k), or choose a profile from the table above. |
 | `CTX` | Set `<n>k`, use `1m` for Qwen4, or choose [`full` or `headroom`](../docs/glimmer.md#full-gpu-or-headroom) for Muse-Glimmer. |
 | `BATCH` | Decode requests together. Defaults to 4 for Qwen4, 2 for Muse-Glimmer and NemoChonk, and 3 for the other models, or 1 at native 1M. |
 | `VISION` | Qwen4, Muse-Glimmer and NemoChonk vision tower, on (`1`) by default and off (`0`) at native 1M. |
@@ -133,16 +134,16 @@ If startup fails, `run.sh` offers to launch `./triage.sh` with Claude Code, Code
 
 ```bash
 docker pull ghcr.io/parth-thakre/exl3-rdna4:latest
-docker run -d --name exl3-rdna4 --device /dev/kfd --device /dev/dri \
+docker run -d --name exl3-rdna4 -e MODEL=glimmer -e CTX=128k --device /dev/kfd --device /dev/dri \
     --group-add "$(stat -c %g /dev/kfd)" --group-add "$(stat -c %g /dev/dri/renderD128)" --shm-size 8g \
     -p 127.0.0.1:8096:8096 -v ~/.cache/exl3-rdna4/models:/models:ro ghcr.io/parth-thakre/exl3-rdna4:latest
 ```
 
 With Podman, replace the two `--group-add` flags with `--group-add keep-groups --security-opt label=disable`.
 
-For fresh Glimmer downloads use `MODEL=glimmer container/run.sh download` or `MODEL=glimmer35 container/run.sh download` from the current checkout. The pinned image’s own downloader still points to retired revisions. You can serve the downloaded weights directly from the image.
+The launcher passes the model and context explicitly. To get the same Desktop preset when running the pinned image directly, include `-e MODEL=glimmer -e CTX=128k` as shown above. That image still defaults to Qwen4 when run directly. Images built from this checkout default to Glimmer for both startup and `entrypoint.sh download`.
 
-By default the container serves **Qwen4-35B-A3B** (256k); add `-e CTX=1m` for the native 1M preset, `-e MODEL=nemochonk` for NemoChonk-Nano-95B-A7B, `-e MODEL=qwen38` (or `qwen`) for Qwen3.8-27B, `-e MODEL=inkling` for Inkling 2 Mini, or `-e MODEL=glimmer` / `-e MODEL=glimmer35 -e EXL3_INT8_SLICE_N=2048` for Muse-Glimmer-1.5-30B. When running the image directly, use numeric `-e CTX=320k` or `-e CTX=192k` for 3.0 bpw and `-e CTX=256k` or `-e CTX=96k` for 3.5 bpw. Only `container/run.sh` translates `full` and `headroom`. `entrypoint.sh download` fetches Qwen4 into `/models` by default (`download qwen4-main`, `download nemochonk`, `download nemochonk-draft`, `download qwen38` / `download qwen`, `download inkling`, or the matching `-e MODEL=`, fetches the others), and the default configs expect this layout:
+To fetch the weights separately, use `container/run.sh download` or pass a model name to the image, for example `download nemochonk` or `download glimmer`, with a writable mount at `/models`. When running the image directly, use numeric `-e CTX=320k` or `-e CTX=192k` for Glimmer 3.0 bpw and `-e CTX=256k` or `-e CTX=96k` for 3.5 bpw. Only `container/run.sh` translates `full` and `headroom`. With `-e MODEL=glimmer35`, also pass `-e EXL3_INT8_SLICE_N=2048`.
 
 | Directory under `/models` | Source |
 |---|---|

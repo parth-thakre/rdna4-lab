@@ -369,8 +369,8 @@ class Models:
 
     def list(self) -> dict[str, Any]:
         m = self._measure_now()
-        default = self.catalog.default_mode(m)
-        best = self.catalog.recommend(m)["profile_id"]
+        recommendation = self.catalog.recommend(m)
+        default, best = recommendation["mode"], recommendation["profile_id"]
         folder = self.models_dir
         wave3_issue = self._wave3_issue()
         rows = []
@@ -390,7 +390,7 @@ class Models:
                 }
             env = p.settings(default)
             on_disk = p.disk_bytes(folder, env)
-            keys = ("served_model", "tagline", "context", "slots", "tools", "min_ram_gb", "download_gb", "presets", "overrides")
+            keys = ("served_model", "tagline", "tools", "min_ram_gb", "download_gb", "presets", "overrides")
             family = p.data.get("ablation_profile")
             available = family == "glimmer"
             if family in ("qwen4", "qwen4-radiance"):
@@ -400,6 +400,7 @@ class Models:
             rows.append({
                 "ablation_profile": family if available else None,
                 "id": p.id, "name": p.name, "backend": p.backend, **{k: p[k] for k in keys},
+                "context": modes[default]["context"], "slots": modes[default]["slots"],
                 "downloaded": p.downloaded(folder, env),
                 "disk_gb": round(on_disk / 1e9, 1), "fit": modes[default]["fit"], "fit_reason": modes[default]["fit_reason"],
                 "speed_tps": modes[default]["speed_tps"], "vision": modes[default]["vision"], "recommended": p.id == best,

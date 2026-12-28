@@ -14,6 +14,16 @@ paths=(container/Dockerfile container/entrypoint.sh 'container/config*.yml' 'ser
 # code COMMIT FILE: its mode and contents, without full-line comments (but with the #! line) where # starts one
 code() {
     git ls-tree --format='%(objectmode)' "$1" -- "$2"
+    # run.sh passes MODEL and the Desktop context explicitly to this image.
+    # Only the defaults for direct invocation differ. Check all named profiles as usual.
+    if [[ $1 == 0cb086f38846e41434be62dd231e8bc82667b391 && ( $2 == container/entrypoint.sh || $2 == setup/download_models.sh ) ]]; then
+        git show "$1:$2" | sed '
+            s@^MODEL_RAW=${MODEL:-qwen4}$@if [ -z "${MODEL:-}" ]; then export CTX=${CTX:-128k}; fi\nMODEL_RAW=${MODEL:-glimmer}@
+            s/^    default | qwen4)/    qwen4)/
+            s/^    glimmer | glimmer30)/    default | glimmer | glimmer30)/
+        ' | grep -vE '^[[:space:]]*#([^!]|$)'
+        return
+    fi
     # This digest still contains the retired Glimmer pins. The launcher uses
     # container/glimmer.sh from the host for both downloads. For this image only,
     # compare the legacy downloader with exactly those two substitutions. Any

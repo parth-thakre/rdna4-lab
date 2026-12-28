@@ -141,7 +141,9 @@ class DetectAndRecommendTest(TempCase):
 
         for changes, want in (
             ({}, ("glimmer-256k", None, "tight")),
-            ({"available_gib": 25.2}, ("nemochonk-256k", "368", "tight")),
+            ({"available_gib": 29}, ("glimmer-256k", None, "tight")),
+            ({"held_mib": 950, "ram_gib": 15.5}, ("glimmer-256k", None, "tight")),
+            ({"held_mib": 951, "available_gib": 29}, ("nemochonk-256k", "400", "tight")),
             ({"held_mib": 951}, ("qwen4-256k", "160", "good")),
             ({"held_mib": 1001, "ram_gib": 27.9}, ("qwen38-96k", None, "good")),
             ({"held_mib": 2201}, (None, None, "none")),
@@ -577,6 +579,20 @@ radiance:decode_tokens_per_second{model_name="qwen4-35b-a3b",engine="0"} 131.7
             self.assertFalse(self.state.radiance)
             self.assertEqual(self.state.usage.model, "tabby-model")
 
+    def test_first_launch_uses_glimmer_desktop_on_a_free_card(self) -> None:
+        pick = self.get("/api/system/detect")["recommendation"]
+        self.assertEqual((pick["profile_id"], pick["mode"], pick["env"]),
+                         ("glimmer-256k", "desktop", {"MODEL": "glimmer", "CTX": "128k"}))
+        catalog = self.get("/api/models")
+        recommended, = [m for m in catalog["models"] if m["recommended"]]
+        self.assertEqual((catalog["default_mode"], recommended["id"], recommended["context"], recommended["slots"]),
+                         ("desktop", pick["profile_id"], 130816, 2))
+        self.installed(pick["profile_id"])
+        self.start_model(pick["profile_id"])
+        self.assertEqual(self.run_env()["CTX"], "128k")
+        self.start_model(pick["profile_id"], mode="full_gpu", confirm=["replace_running"])
+        self.assertEqual(self.run_env()["CTX"], "256k")
+
     def test_live_control_requires_an_owned_matching_server(self) -> None:
         endpoint = "/api/models/glimmer-256k/ablation"
         self.post(endpoint, {"enabled": "false"}, 400)
@@ -700,6 +716,27 @@ radiance:decode_tokens_per_second{model_name="qwen4-35b-a3b",engine="0"} 131.7
 
 
 class LauncherTest(TempCase):
+    def test_default_downloads_agree(self) -> None:
+        write(self.tmp / "podman", '#!/bin/bash\necho "$*" >> "$HOME/calls"\n', 0o755)
+        write(self.tmp / "hf", '#!/bin/bash\nmkdir -p "${!#}"\necho "$2"\n', 0o755)
+        env = {"PATH": f"{self.tmp}:/usr/bin:/bin", "HOME": str(self.tmp), "CT": "podman",
+               "MODELS": str(self.tmp / "m"), "MODELS_DIR": str(self.tmp / "host"), "VENV": str(self.tmp)}
+        profile = CATALOG.require("glimmer-256k")
+        desktop = profile.settings("desktop")
+        # Inspect the resolved launch settings after download, without starting a GPU server.
+        probe = """trap 'echo "selected: $MODEL $CTX"' EXIT
+source "$0" download"""
+        for overrides, ctx in (({}, desktop["CTX"]), ({"CTX": "96k"}, "96k"), ({"MODEL": "glimmer"}, "")):
+            code, out, err = run(["bash", "-c", probe, str(REPO / "container/run.sh")], env={**env, **overrides})
+            self.assertEqual(code, 0, err)
+            self.assertIn(f"selected: {desktop['MODEL']} {ctx}\n", out)
+        self.assertIn("/opt/glimmer.sh glimmer /models /models/draft", (self.tmp / "calls").read_text())
+        for args in ([], ["default"], ["nemochonk"]):
+            code, out, err = run(["bash", str(REPO / "setup/download_models.sh"), *args], env=env)
+            self.assertEqual(code, 0, err)
+            expected = CATALOG.require("nemochonk-256k") if args == ["nemochonk"] else profile
+            self.assertEqual(out.splitlines(), [f["marker"].split("@")[0] for f in expected.files({})])
+
     def test_download_subcommand(self) -> None:
         """The real container/run.sh with a fake podman: downloads and never touches the server container."""
         fake = write(self.tmp / "podman", '#!/bin/bash\necho "$*" >> "$(dirname "$0")/calls"\n', 0o755)

@@ -30,7 +30,7 @@ setup/build_exllamav3.sh && setup/install_tabby.sh
 ```
 
 Now run the download and launch commands for your model below. Without a model name, `setup/download_models.sh`
-fetches Qwen4. When testing the [API](setup.md#calling-the-api), use the `model_name` from your profile.
+fetches Muse-Glimmer 3.0 bpw and its DFlash2 drafter. When testing the [API](setup.md#calling-the-api), use the `model_name` from your profile.
 Stop the host server with `serve/stop_tabby.sh` before switching models.
 
 ## Qwen3.8-27B

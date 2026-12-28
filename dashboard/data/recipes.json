@@ -225,7 +225,7 @@
     {
       "id": "qwen4-256k-default",
       "name": "Qwen4-35B-A3B · 256k Daily Driver",
-      "badge": "Default",
+      "badge": "32 GB RAM · SSD",
       "family": "qwen4",
       "model": "Qwen4-35B-A3B",
       "quant": "EXL3 3.65bpw_h5_ng8 (turboderp, Apache-2.0)",
@@ -268,8 +268,8 @@
         "On ~1.9 GB desktops, switch to SPLIT=144 or SPLIT=160."
       ],
       "commands": {
-        "install": "curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | bash",
-        "container": "container/run.sh",
+        "install": "curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | MODEL=qwen4 bash",
+        "container": "MODEL=qwen4 container/run.sh",
         "host": "serve/run_tabby_qwen4.sh"
       },
       "source": "notes/quick-speed.md, README.md#models, container/README.md#tested-configurations, notes/measurements.md#nemochonk-nano-95b-a7b-2026-12-21 (secondary models) & #e900f844-2026-12-08-to-2026-12-09, logs/levelup_40631551/qwen4_clean_load_40631551.log"
@@ -319,8 +319,8 @@
         "MemAvailable drops ~13.1 GB at SPLIT=160 (~12.0 GB at SPLIT=144) on 32 GB hosts."
       ],
       "commands": {
-        "install": "curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | SPLIT=160 bash",
-        "container": "SPLIT=160 container/run.sh",
+        "install": "curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | MODEL=qwen4 SPLIT=160 bash",
+        "container": "MODEL=qwen4 SPLIT=160 container/run.sh",
         "host": "SPLIT=160 serve/run_tabby_qwen4.sh"
       },
       "source": "notes/quick-speed.md, docs/qwen4.md#sharing-the-gpu, notes/measurements.md#split-next-to-a-desktop-pinned0"
@@ -369,8 +369,8 @@
         "Disables vision (VISION=0) and limits to 1 slot (BATCH=1); decode is CPU-bound at 240/256 offloaded experts."
       ],
       "commands": {
-        "install": "curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | CTX=1m bash",
-        "container": "CTX=1m container/run.sh",
+        "install": "curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | MODEL=qwen4 CTX=1m bash",
+        "container": "MODEL=qwen4 CTX=1m container/run.sh",
         "host": "CTX=1m serve/run_tabby_qwen4.sh"
       },
       "source": "notes/quick-speed.md, docs/qwen4.md#native-1m-scaling, notes/measurements.md#e900f844-2026-12-08-to-2026-12-09 & logs/recipe_update_verify/results_part2.json"
