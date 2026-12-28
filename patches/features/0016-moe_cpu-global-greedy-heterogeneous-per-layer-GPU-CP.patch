@@ -1,7 +1,7 @@
 From 2fe9e791489e1d19adc977d478a6ae80b9baaf52 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 04:09:24 +0530
-Subject: [PATCH 16/45] moe_cpu: global-greedy heterogeneous per-layer GPU/CPU
+Subject: [PATCH 16/46] moe_cpu: global-greedy heterogeneous per-layer GPU/CPU
  split
 
 Replace uniform per-layer split with an exact byte-budget global-greedy

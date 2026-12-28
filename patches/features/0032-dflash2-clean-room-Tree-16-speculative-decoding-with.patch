@@ -1,7 +1,7 @@
 From 2594f7990d5150bc89e45c6307ef881fadb705ec Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 14:11:54 +0530
-Subject: [PATCH 32/45] dflash2: clean-room Tree-16 speculative decoding with
+Subject: [PATCH 32/46] dflash2: clean-room Tree-16 speculative decoding with
  exact RNG and batched KV compaction
 
 Clean-room MIT implementation of 16-node tree speculative decoding for DFlash-2:

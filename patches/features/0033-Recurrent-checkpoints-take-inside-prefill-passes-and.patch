@@ -1,7 +1,7 @@
 From 5bb78aa72a6e61af41cc85edb9864690085999cb Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 20:24:14 +0530
-Subject: [PATCH 33/45] Recurrent checkpoints: take inside prefill passes and
+Subject: [PATCH 33/46] Recurrent checkpoints: take inside prefill passes and
  stage asynchronously
 
 - Take the prompt's last page-boundary recurrent checkpoint inside the prefill

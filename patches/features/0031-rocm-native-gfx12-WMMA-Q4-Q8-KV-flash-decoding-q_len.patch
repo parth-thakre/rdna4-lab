@@ -1,7 +1,7 @@
 From 663b4c280b554a58c2e5c8a6105cf09b8736b8fe Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 14:11:54 +0530
-Subject: [PATCH 31/45] rocm: native gfx12 WMMA Q4/Q8 KV flash-decoding (q_len
+Subject: [PATCH 31/46] rocm: native gfx12 WMMA Q4/Q8 KV flash-decoding (q_len
  1..16) with tree-mask support
 
 Clean-room MIT implementation of native RDNA4 (gfx12, wave32) WMMA split-decode

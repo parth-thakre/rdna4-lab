@@ -1,7 +1,7 @@
 From 996eb5d8d55c1307af3d0dde0b69760dbba89290 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 13:36:23 +0530
-Subject: [PATCH 25/45] Phase 5: harden StagePool, fused RMSNorm, CPU-split
+Subject: [PATCH 25/46] Phase 5: harden StagePool, fused RMSNorm, CPU-split
  fault/abort paths, and GDN/DS3 guards
 
 Resolves all 15 consolidated Astra 6.3 + Fable 5.2 audit findings on feat/rdna4-v175-neon-turbo:

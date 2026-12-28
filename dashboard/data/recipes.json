@@ -23,15 +23,15 @@
   "meta": {
     "repo": "parth-thakre/rdna4-lab",
     "repo_url": "https://github.com/parth-thakre/rdna4-lab",
-    "updated_date": "2026-12-27",
+    "updated_date": "2026-12-28",
     "exllamav3_commit": "2ebd5193b936b4bee1851efd77520883f60919c2",
     "exllamav3_short": "2ebd5193",
     "exllamav3_version": "v1.7.6+11",
-    "patch_commit_count": 45,
+    "patch_commit_count": 46,
     "tabby_commit": "e0a192d84d636be6ed29437994440dcd1c3649f1",
     "tabby_short": "e0a192d8",
     "endpoint_default": "http://127.0.0.1:8096/v1",
-    "note": "Every numeric benchmark value in this file is measured on Parth's RX 9070 XT (gfx1201, 16,304 MiB) + Ryzen 7 9700X (avx512-vbmi) + 32 GB DDR5 on native Fedora 45 Linux. Each dataset cites its exact repo/log source and notes where separate runs or harnesses differ. The recipe ships ExLlamaV3 2ebd5193 (v1.7.6 + 11 commits) with 45 patches; figures from earlier bases name the base they were measured on."
+    "note": "Every numeric benchmark value in this file is measured on Parth's RX 9070 XT (gfx1201, 16,304 MiB) + Ryzen 7 9700X (avx512-vbmi) + 32 GB DDR5 on native Fedora 45 Linux (except where another CPU is explicitly named). Each dataset cites its exact repo/log source and notes where separate runs or harnesses differ. The recipe ships ExLlamaV3 2ebd5193 (v1.7.6 + 11 commits) with 46 patches; figures from earlier bases name the base they were measured on."
   },
   "hardware": {
     "gpu": "AMD Radeon RX 9070 XT (16 GB, gfx1201, 16,304 MiB)",
@@ -1558,18 +1558,18 @@
       },
       {
         "id": "cpu-simd-tier",
-        "title": "CPU without AVX-512 VBMI slows Qwen4",
+        "title": "CPU without AVX-512 VBMI slows heavy CPU-split MoE presets",
         "category": "hardware",
         "severity": "info",
         "symptom": "Qwen4 decode is noticeably slower than the benchmark for your preset on a Ryzen 7 9700X.",
-        "cause": "128/256 experts (240/256 at 1M) run on the CPU, and 380/512 for NemoChonk. Zen 4/5 CPUs select avx512-vbmi (~75 GB/s in ExLlamaV3's tier benchmark); AVX2-only CPUs fall back to ~26 GB/s.",
-        "fix": "Verify your CPU flag and check which kernel ExLlamaV3 selected in the server log. If your CPU lacks AVX-512, Muse-Glimmer, Qwen3.8-27B or Inkling 2 Mini (100% GPU) will run much faster.",
-        "command": "grep -m1 -oE 'avx512vbmi|avx512_vbmi|avx512f|avx2' /proc/cpuinfo | sort -u",
+        "cause": "128/256 experts (240/256 at 1M) run on the CPU, and 380/512 for NemoChonk. On Parth's Ryzen 7 9700X (DDR5, 7 threads), ExLlamaV3's tier benchmark measures avx512-vbmi at ~52–68 GB/s on half-rate experts vs forced-tier avx2 ~33–44 GB/s and avx-vnni ~38–49 GB/s; real Intel i7-13620H 6 P-cores cold-DRAM measures 25.0–31.5 GB/s (avx2) and 23.7–38.4 GB/s (avx-vnni) at m=1, and DDR4 systems run lower. Qwen4 SPLIT=128 stays close to vbmi on DDR5, while heavy splits (1M / NemoChonk) and DDR4 show the larger gap.",
+        "fix": "Check your CPU flags and which tier ExLlamaV3 selected in the server log. If your CPU lacks AVX-512 VBMI and you run heavy CPU-split presets or DDR4, Muse-Glimmer, Qwen3.8-27B or Inkling 2 Mini (100% GPU) avoid CPU memory bandwidth completely.",
+        "command": "grep -m1 -oE 'avx512vbmi|avx512_vbmi|avx512f|avx_vnni|avx2' /proc/cpuinfo | sort -u",
         "groups": [
           "slow"
         ],
-        "expect": "avx512vbmi (or avx512_vbmi) in the output on Zen 4 and Zen 5. Only avx2 means the slower CPU path.",
-        "keywords": "slow decode cpu avx2 avx512 vbmi tok/s low"
+        "expect": "avx512vbmi (or avx512_vbmi) on Zen 4/5, avx_vnni on Intel 12th-gen+/Zen 5, or avx2 on older CPUs.",
+        "keywords": "slow decode cpu avx2 avx_vnni avx512 vbmi tok/s low"
       },
       {
         "id": "undervolt-hangs",
