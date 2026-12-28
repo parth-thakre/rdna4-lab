@@ -15,18 +15,18 @@ The app opens a local page in your browser. If you see **Read only**, reopen the
 
 RDNA4 Lab checks your GPU, system memory, disk space, and container engine. Review the recommended model and download size. Select **Change folder** to store the weights elsewhere, or **Browse all models** to compare options.
 
-![In the demo, RDNA4 Lab recommends NemoChonk 95B and shows the 34.1 GB download before it starts.](images/companion-start.png)
+![In the demo, RDNA4 Lab recommends NemoChonk 95B and shows the 34.1 GB download before it starts.](images/models-first-launch.png)
 
 If the Radeon drives your display, start with **Desktop headroom**. With Qwen3.8, that gives you 96k tokens of context and leaves about 2 GB of VRAM for your desktop. If you can dedicate the card to inference, **Full GPU** raises the context to 128k.
 
 Choose **Download & Start** and confirm the download. Once the model is running, use the chat button on its row to install, start, or open Open WebUI.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/companion-dark.png">
-  <img src="images/companion-light.png" alt="The Models screen with a running model, the GPU mode selector, and the Open Chat button.">
+  <source media="(prefers-color-scheme: dark)" srcset="images/models-full-gpu-dark.png">
+  <img src="images/models-full-gpu-light.png" alt="The Models screen with a running model, the GPU mode selector, and the Open Chat button.">
 </picture>
 
-[Expand a model row](images/companion-presets.png) to compare presets. Use the **Switch** button on a running model to apply a different preset.
+[Expand a model row](images/models-presets.png) to compare presets. Use the **Switch** button on a running model to apply a different preset.
 
 Selecting the other mode previews its settings. The running row keeps showing the current context and slots until you confirm a switch. The table compares both presets, including the free system RAM needed at launch and how much VRAM other apps can use. “Unmeasured” means there’s no decode benchmark for that preset.
 
@@ -47,12 +47,14 @@ Open **Apps → Client setup** for configuration files that follow the running m
 
 Open **Models → Leaderboard** to compare overall scores out of 10, low-effort and direct-answer decode speeds, and prefill. The score comes from one private evaluation at low effort per quant. Speeds come from separate Full GPU tests on the RX 9070 XT. Select a model to see its presets and the speeds for each mode.
 
-The [model table](../README.md#models) shows the shared context and number of concurrent slots in each mode. Switching modes changes how each profile uses VRAM.
+The [model table](../README.md#models) shows the shared context and number of concurrent slots in each mode. ExLlamaV3 adjusts VRAM use by mode. [Radiance](radiance.md) runs in **Full GPU** mode with 32 GB of system RAM and a local SSD.
 
-- **[Muse-Glimmer](glimmer.md) and [Qwen3.8](models.md#qwen38-27b)** reduce the KV cache in Desktop headroom. Both keep DFlash2 and the same number of slots.
+- **[Muse-Glimmer EXL3](glimmer.md) and [Qwen3.8](models.md#qwen38-27b)** reduce the KV cache in Desktop headroom. Both keep DFlash2 and the same number of slots.
 - **[Inkling 2 Mini](models.md#inkling-2-mini)** keeps 128k in both modes. Desktop headroom uses the built-in MTP head with one slot. Full GPU uses DFlash2 with three slots.
-- **[Qwen4 35B-A3B](qwen4.md#sharing-the-gpu)** offloads 160 of 256 experts per layer to the CPU in Desktop headroom and 128 in Full GPU. The separate [1M preset](qwen4.md#native-1m-scaling) offloads 240, disables vision, and uses one slot.
+- **[Qwen4 35B-A3B EXL3](qwen4.md#sharing-the-gpu)** offloads 160 of 256 experts per layer to the CPU in Desktop headroom and 128 in Full GPU. The separate [1M preset](qwen4.md#native-1m-scaling) offloads 240, disables vision, and uses one slot.
 - **[NemoChonk Nano 95B-A7B](nemochonk.md)** uses adaptive MTP in both modes. Desktop headroom offloads 400 of 512 experts per layer, up from 368 in Full GPU. Check [available RAM](../container/README.md#host-requirements) on 32 GB machines before loading it.
+- **[Radiance 2.13.0](radiance.md#start-a-stock-recipe)** gives Qwen4 IQ4R and IQ3R, Glimmer Coder393 and Breadchonk v3 one 256k text slot each. Qwen4 and Glimmer use DFlash2. Breadchonk uses coupled MTP.
+- **[Radiance Wave 3](radiance.md#wave-3-local-build)** adds vision and 512k context using the same Glimmer and Breadchonk weights. Glimmer shares the cache across two slots. Breadchonk has one slot.
 
 In **Benchmarks**, sort the measured results by low-effort decode, direct-answer decode, prefill or KLD. Select a model name to inspect its Library presets. The view menu includes the Radiance comparison, context scaling, and the cost of leaving VRAM for your desktop.
 
@@ -64,7 +66,7 @@ The [README](../README.md#models) and Model comparison show Full GPU speeds on n
 
 We sent the same three Python tasks to each warmed server, one at a time, with a 512-token output cap. Low counts all generated tokens at low reasoning effort. Direct uses the [controls each backend supports](../notes/quick-speed.md#direct-answers). A visible response can be partial. Prefill is total input tokens divided by combined time to first streamed text across two fresh code and documentation excerpts. The context column gives capacity. Use the earlier long prompts below to judge performance near that limit.
 
-KLD comes from the weight publisher’s evaluation against the original weights. Honkware used WikiText-2 for both Glimmer builds. Other model cards use different traces and references. Qwen4 uses the same weights at 256k and 1M.
+KLD comes from the weight publisher’s evaluation against the original weights. Honkware used WikiText-2 for both EXL3 Glimmer builds. The 256k and 1M EXL3 Qwen4 presets share weights. [StillDeadcode](https://huggingface.co/StillDeadcode/qwen4-35b-a3b-iqr-v4/blob/55a158458c48806f745b01dc5112ec418991bf88/README.md) measured mean KL against BF16 for IQ4R and IQ3R on a different dataset. Compare those two scores only with each other.
 
 ### Earlier measurements
 
@@ -79,6 +81,8 @@ These runs used different engine builds, prompts and sampling settings. The scre
 | [Qwen4 3.65 bpw](qwen4.md#switching-quants) | [158.0 at 256k capacity](../notes/measurements.md#e900f844-2026-12-08-to-2026-12-09) | [2,644 at 252k](qwen4.md#fresh-prefill-by-chunk-size) |
 | [Qwen4 3.65 bpw · 1M](qwen4.md#switching-quants) | [98.2 at 1M](qwen4.md#decode-and-cache-reuse) with 1,024-token chunks | [1,880 at 1,032k](qwen4.md#fresh-prefill-by-chunk-size) with 2,048-token chunks |
 | [NemoChonk SC 2.60 bpw](nemochonk.md) | [115.1 solo coding on `2ebd5193`](nemochonk.md#benchmarks) (host `SPLIT=380`, `CHUNK=12288`; `120.1` median on `v1.7.5`) | [4,182 at 250k on `2ebd5193`](nemochonk.md#benchmarks) (host `SPLIT=380`, `CHUNK=12288`; `1,937` at 240k in the `v1.7.5` [container test](../container/README.md#tested-configurations)) |
+
+For [Qwen4 IQ4R and IQ3R](../notes/measurements.md#radiance-2130-on-qwen4-2026-12-26), [Glimmer and Breadchonk](../notes/measurements.md#radiance-2130-on-glimmer-and-breadchonk-2026-12-26) and their [Wave 3 builds](../notes/measurements.md#radiance-wave-3-2026-12-26), Radiance decode is the median of three short Python prompts. Each prefill figure comes from one uncached retrieval request. The dashboard excludes these runs from prefill rankings. The [matched 95B tests](../notes/measurements.md#matched-95b-prefill-2026-12-26) use the same code and documentation prompts for NemoChonk and Breadchonk.
 
 ## Connect your apps
 
