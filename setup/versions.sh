@@ -8,12 +8,13 @@
 # #845 (NemoChonk logit-space router bias routing_ds3_logit & Flash conversion fixes), #847 (MoE CPU split long-run
 # routing counts), #848 (CPU tier test fix), #849 (MoE CPU decode under host load), #850 (banned-string rewind into
 # shared page), and #851 (fixed-order Split-K GEMM) on top of a7c9ade2 (v1.7.6 + 2 commits).
-# Our patch is `git diff <commit> 4ad078c7`: 45 atomic commits (pr/all-2ebd5193), combining the 5-commit RDNA4 base
-# (split-decode Q4W/tuning, gfx12 WMMA multi-row GEMV including half-integer 1.5/2.5/3.5 bpw, 32-row GatedMLP,
-# GPU-owner tests) with 23 RDNA4 + Zen 5 AVX-512 performance and hardening commits, 2 vetted upstream picks (fused
-# sandwich norms, 3 bpw unpack), 2 clean-room Muse-Glimmer additions (native gfx12 Q4/Q8 KV flash-decoding and opt-in
-# DFlash-2 Tree-16), moving expert cache/checkpoint staging, RDNA4 MoE prefill/DPP Hadamard, QSA/DSA/GDP prefill, and
-# layer-streamed vision offload; see patches/README.md.
+# Our patch is `git diff <commit> 2b05a43b`: 46 atomic commits (feat/avx2-opt-2ebd5193 on top of pr/all-2ebd5193),
+# combining the 5-commit RDNA4 base (split-decode Q4W/tuning, gfx12 WMMA multi-row GEMV including half-integer
+# 1.5/2.5/3.5 bpw, 32-row GatedMLP, GPU-owner tests) with 23 RDNA4 + Zen 5 AVX-512 performance and hardening commits,
+# 2 vetted upstream picks (fused sandwich norms, 3 bpw unpack), 2 clean-room Muse-Glimmer additions (native gfx12 Q4/Q8
+# KV flash-decoding and opt-in DFlash-2 Tree-16), moving expert cache/checkpoint staging, RDNA4 MoE prefill/DPP Hadamard,
+# QSA/DSA/GDP prefill, layer-streamed vision offload, and AVX2/AVX-VNNI half-rate/8-row/clamped_relu2 CPU MoE kernels;
+# see patches/README.md.
 # Previous bases are still available:
 #   EXLLAMAV3_COMMIT=622581511f8c06dbf4392d07084910752101bb58 EXLLAMAV3_PATCH=patches/previous/exllamav3-rdna4-62258151.patch
 #   EXLLAMAV3_COMMIT=603c31c4bc6c209b9893dbdfcbaebba8753c3807 EXLLAMAV3_PATCH=patches/previous/exllamav3-rdna4-603c31c4.patch

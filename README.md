@@ -57,6 +57,9 @@ Compare [KLD](docs/companion.md#benchmark-notes) only within the same model and 
 In the separate [250k code and documentation tests on 26 December](notes/measurements.md#matched-95b-prefill-2026-12-26),
 EXL3 NemoChonk averaged 4,084 tok/s, stock Breadchonk 2,717 and Wave 3 Breadchonk 1,725.
 
+Tuned for [both Intel and AMD CPUs](notes/measurements.md#avx2--avx-vnni-cpu-moe-optimizations-2026-12-28)
+when running the larger models that share work with your CPU.
+
 [Troubleshooting](docs/troubleshooting.md) · [Open WebUI](serve/open-webui.md) · [Standalone tools](dashboard/README.md) · [Run benchmarks](bench/README.md) · [Measurements](notes/measurements.md) · [Patches](patches/README.md) · [Kernels](kernels/README.md)
 
 </div>

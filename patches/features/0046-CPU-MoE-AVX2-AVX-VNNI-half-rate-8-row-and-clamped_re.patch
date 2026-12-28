@@ -1,0 +1,2898 @@
+From 2b05a43bd39710fc68ecea50f44f2d45c1e7eaa5 Mon Sep 17 00:00:00 2001
+From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 15:12:45 +0530
+Subject: [PATCH 46/46] CPU MoE: AVX2 & AVX-VNNI half-rate, 8-row, and
+ clamped_relu2 optimizations
+
+Unify and accelerate the 256-bit AVX2 and AVX-VNNI CPU MoE paths across
+half-integer rates (1.5/2.5/3.5 bpw), multi-row decode/verify (m=1..8),
+and gateless clamped_relu2:
+
+- Unified paired-row 16-bit AVX2 kernel (moe_mul1_avx2.cpp,
+  moe_mul1_avx2_planar.h) covering integer and half-integer rates on
+  both native and band-2 planar layouts, with on-demand halfword windows
+  (fixing K=3.5 EXL3_MOE_CPU_FRACTIONAL_SWIZZLE=1 register spilling),
+  single-pass m=1..8 via a 512-byte L1 bytesum buffer, and Split-K for
+  half-integer rates.
+- Direct 256-bit VEX vpdpbusd kernels for native and swizzled half-rates
+  plus single-pass m=1..8 and half-rate Split-K in moe_mul1_avx_vnni.cpp,
+  with an accumulator asm barrier preventing Clang 22 register spilling.
+- 8-wide vectorized clamped_relu2_avx2, CHUNK_MAX_M=8 dispatch and
+  half-rate split_k_avx2 in moe_mul1.cpp, dropping redundant splat_dup
+  writes on AVX2/AVX-VNNI tiers, plus 1.25-1.5x faster AVX2 prep/output
+  transforms in moe_mul1_prep.cpp.
+- Add tests/moe_cpu/test_avx2_optimizations.py (42 parity, Split-K,
+  m=1..13 wide-row, and clamped_relu2 accuracy tests; 118/118 CPU MoE
+  tests pass, 304/304 bit-identical on Intel Core i7-13620H).
+---
+ doc/env_vars.md                               |  12 +-
+ exllamav3/exllamav3_ext/cpu/moe_mul1.cpp      | 104 ++-
+ exllamav3/exllamav3_ext/cpu/moe_mul1_avx2.cpp | 789 ++++++------------
+ .../exllamav3_ext/cpu/moe_mul1_avx2_planar.h  | 364 +++++---
+ .../exllamav3_ext/cpu/moe_mul1_avx_vnni.cpp   | 628 +++++++++++---
+ exllamav3/exllamav3_ext/cpu/moe_mul1_bw.cpp   |   2 +-
+ exllamav3/exllamav3_ext/cpu/moe_mul1_common.h |  21 +-
+ exllamav3/exllamav3_ext/cpu/moe_mul1_prep.cpp | 138 +--
+ tests/moe_cpu/test_avx2_optimizations.py      | 381 +++++++++
+ 9 files changed, 1586 insertions(+), 853 deletions(-)
+ create mode 100644 tests/moe_cpu/test_avx2_optimizations.py
+
+diff --git a/doc/env_vars.md b/doc/env_vars.md
+index 56dbed80..e1ce9283 100644
+--- a/doc/env_vars.md
++++ b/doc/env_vars.md
+@@ -684,9 +684,9 @@ Selects the CPU MoE kernel tier:
+   `avx2_sk`, `scalar`: pins a specific kernel tier directly (falls back to `heuristic` if
+   unsupported on the current CPU or capped by `EXL3_MOE_CPU_MAX_ISA`).
+   - `avx_vnni` / `avx_vnni_sk`: 256-bit VEX AVX-VNNI (`vpdpbusd`) over the band-2 planar layout
+-    (Intel Alder/Raptor/Meteor Lake, Zen 5).
+-  - `avx2_sk` / `avx_vnni_sk`: split-K along `k` for small-shape decode work balance on the band-2
+-    planar layout (automatically evaluated alongside non-split-K in `auto` mode).
++    and native/planar half-integer layouts (Intel Alder/Raptor/Meteor Lake, Zen 5).
++  - `avx2_sk` / `avx_vnni_sk`: split-K along `k` for small-shape decode work balance on band-2
++    planar and half-integer layouts (automatically evaluated alongside non-split-K in `auto` mode).
+ 
+ ### `EXL3_MOE_POOL_SPIN_US` (default: `4000`, on Linux `300` while other programs compete for the cores)
+ 
+@@ -756,9 +756,9 @@ second VRAM ring allocated only when a layer's
+ experts arrive packed, so staged bytes reaching the GPU dequant are unaffected. Set to `0` to
+ keep the native layout.
+ 
+-Native AVX2 fractional kernels (1.5, 2.5 and 3.5 bpw) specialize batches of one, two or three
+-prepared activation rows, including high/low pairs for wide activations. These kernels remain
+-active with fractional packing off and need no new weight storage or allocation.
++Native AVX2 and AVX-VNNI fractional kernels (1.5, 2.5 and 3.5 bpw) decode each tile once for
++batches of 1 to 8 prepared activation rows, including high/low pairs for wide activations. These
++kernels remain active with fractional packing off and need no new weight storage or allocation.
+ 
+ ### `EXL3_MOE_CPU_FRACTIONAL_SWIZZLE` (default: `0`)
+ 
+diff --git a/exllamav3/exllamav3_ext/cpu/moe_mul1.cpp b/exllamav3/exllamav3_ext/cpu/moe_mul1.cpp
+index 2ce775ad..42194bba 100644
+--- a/exllamav3/exllamav3_ext/cpu/moe_mul1.cpp
++++ b/exllamav3/exllamav3_ext/cpu/moe_mul1.cpp
+@@ -32,8 +32,8 @@
+ // own translation units under exllamav3_ext/cpu/:
+ //   moe_mul1_prep.cpp   -- Hadamard-128, prepare_rows, quantize_row, transform_out
+ //   moe_mul1_scalar.cpp -- Scalar fallback kernel
+-//   moe_mul1_avx2.cpp     -- AVX2 native + band-2 planar + paired + split-K + fractional kernels
+-//   moe_mul1_avx_vnni.cpp -- 256-bit VEX AVX-VNNI band-2 planar + split-K kernels
++//   moe_mul1_avx2.cpp     -- Unified 1..8-row AVX2 paired kernel (native + band-2 planar + fractional + split-K)
++//   moe_mul1_avx_vnni.cpp -- 256-bit VEX AVX-VNNI 1..8-row kernels (band-2 planar + native/planar half-rates + split-K)
+ //   moe_mul1_bw.cpp       -- AVX-512 BW + paired-row banded kernels
+ //   moe_mul1_vnni.cpp     -- AVX-512 VNNI banded kernels
+ //   moe_mul1_vbmi.cpp     -- AVX-512 VBMI byte-permute + split-K kernels
+@@ -121,7 +121,8 @@ bool sup_vnni(const CpuFeatures& f) { return f.avx512_vnni; }
+ bool sup_vbmi(const CpuFeatures& f) { return f.avx512_vbmi; }
+ 
+ bool split_k_none(const MoeCpuMatrix&) { return false; }
+-bool split_k_avx2(const MoeCpuMatrix& mat) { return mat.swz && !mat.hb; }
++// Half-integer rates split in either layout: packed (opt-in) and native k-major (the default)
++bool split_k_avx2(const MoeCpuMatrix& mat) { return mat.swz || mat.hb; }
+ bool split_k_vbmi(const MoeCpuMatrix& mat) { return mat.hb || mat.bits < 8; }
+ 
+ int swz_none(double, bool) { return 0; }
+@@ -155,15 +156,15 @@ void run_vnni_wrap(const MoeCpuMatrix& mat, const PreparedIn& in, float* tout, i
+ }
+ 
+ constexpr TierDesc g_tiers[NUM_ISAS] = {
+-    // isa              name           display_name       prep   swz2   vnni256 s32    dup    pair   max_m         supported     split_k       swz         planar       run                 finish
+-    { Isa::Scalar,    "scalar",      "scalar",          false, false, false,  true,  false, false, MAX_M,        sup_scalar,   split_k_none, swz_none,   planar_none, run_scalar_wrap,    nullptr              },
+-    { Isa::Avx2,      "avx2",        "avx2",            true,  true,  false,  false, true,  true,  MAX_M,        sup_avx2,     split_k_none, swz_avx2,   planar_avx2, run_tiles_avx2,     nullptr              },
+-    { Isa::Avx2Sk,    "avx2_sk",     "avx2-splitk",     true,  true,  false,  false, true,  true,  MAX_M,        sup_avx2,     split_k_avx2, swz_avx2,   planar_avx2, run_tiles_avx2,     finish_partials_avx2 },
+-    { Isa::AvxVnni,   "avx_vnni",    "avx-vnni",        true,  true,  true,   false, true,  true,  MAX_M,        sup_avx_vnni, split_k_none, swz_avx2,   planar_avx2, run_tiles_avx_vnni, nullptr              },
+-    { Isa::AvxVnniSk, "avx_vnni_sk", "avx-vnni-splitk", true,  true,  true,   false, true,  true,  MAX_M,        sup_avx_vnni, split_k_avx2, swz_avx2,   planar_avx2, run_tiles_avx_vnni, finish_partials_avx2 },
+-    { Isa::Bw,        "bw",          "avx512-bw",       true,  false, false,  false, true,  true,  MAX_M,        sup_bw,       split_k_none, swz_avx512, planar_none, run_bw_wrap,        nullptr              },
+-    { Isa::Vnni,      "vnni",        "avx512-vnni",     true,  false, false,  true,  false, false, MAX_M,        sup_vnni,     split_k_none, swz_avx512, planar_none, run_vnni_wrap,      nullptr              },
+-    { Isa::Vbmi,      "vbmi",        "avx512-vbmi",     true,  false, false,  true,  false, false, CHUNK_MAX_M,  sup_vbmi,     split_k_vbmi, swz_avx512, planar_none, run_tiles_vbmi,     finish_partials      },
++    // isa              name           display_name       prep   vnni256 s32    dup    pair   max_m         supported     split_k       swz         planar       run                 finish
++    { Isa::Scalar,    "scalar",      "scalar",          false, false,  true,  false, false, MAX_M,        sup_scalar,   split_k_none, swz_none,   planar_none, run_scalar_wrap,    nullptr              },
++    { Isa::Avx2,      "avx2",        "avx2",            true,  false,  false, false, true,  CHUNK_MAX_M,  sup_avx2,     split_k_none, swz_avx2,   planar_avx2, run_tiles_avx2,     nullptr              },
++    { Isa::Avx2Sk,    "avx2_sk",     "avx2-splitk",     true,  false,  false, false, true,  CHUNK_MAX_M,  sup_avx2,     split_k_avx2, swz_avx2,   planar_avx2, run_tiles_avx2,     finish_partials_avx2 },
++    { Isa::AvxVnni,   "avx_vnni",    "avx-vnni",        true,  true,   false, false, true,  CHUNK_MAX_M,  sup_avx_vnni, split_k_none, swz_avx2,   planar_avx2, run_tiles_avx_vnni, nullptr              },
++    { Isa::AvxVnniSk, "avx_vnni_sk", "avx-vnni-splitk", true,  true,   false, false, true,  CHUNK_MAX_M,  sup_avx_vnni, split_k_avx2, swz_avx2,   planar_avx2, run_tiles_avx_vnni, finish_partials_avx2 },
++    { Isa::Bw,        "bw",          "avx512-bw",       true,  false,  false, true,  true,  MAX_M,        sup_bw,       split_k_none, swz_avx512, planar_none, run_bw_wrap,        nullptr              },
++    { Isa::Vnni,      "vnni",        "avx512-vnni",     true,  false,  true,  false, false, MAX_M,        sup_vnni,     split_k_none, swz_avx512, planar_none, run_vnni_wrap,      nullptr              },
++    { Isa::Vbmi,      "vbmi",        "avx512-vbmi",     true,  false,  true,  false, false, CHUNK_MAX_M,  sup_vbmi,     split_k_vbmi, swz_avx512, planar_none, run_tiles_vbmi,     finish_partials      },
+ };
+ 
+ std::string normalize_tier_str(const std::string& raw)
+@@ -281,8 +282,8 @@ using namespace exl3_moe_cpu;
+ 
+ std::atomic<bool> g_prof_enabled { false };
+ 
+-// ks (split-K slice, see KSlice): VBMI tier only and never K8, which that tier routes to the VNNI
+-// kernels; decode_phase checks split_k_ok first
++// ks (split-K slice, see KSlice): split-K tiers only, for the matrices their supports_split_k
++// accepts and at most two GEMV rows; decode_phase checks split_k_ok first
+ void run_tiles(const MoeCpuMatrix& mat, const PreparedIn& in, float* tout, int m, int tn0, int tn1,
+                const KSlice* ks = nullptr)
+ {
+@@ -325,9 +326,9 @@ struct ForwardCtx
+ 
+     // workspace, per chunk (pointers into the persistent per-thread arena below: fresh
+     // allocations per call cost more in first-touch page faults than the small phases do work)
+-    float* tout_g;       // chunks x MAX_SLOTS x I (quant space, then folded and transformed in place)
++    float* tout_g;       // chunks x CHUNK_MAX_SLOTS x I (quant space, then folded and transformed in place)
+     float* tout_u;
+-    float* tout_d;       // chunks x m x H
++    float* tout_d;       // chunks x CHUNK_MAX_SLOTS x H
+     std::vector<PreparedIn> prep_g, prep_u, prep_d;
+ 
+     // Single-token decode (decode_phase): completed GEMV groups per (chunk, 128-column block
+@@ -435,6 +436,64 @@ void clamped_relu2_avx512(float* u, size_t count, float c)
+     }
+ }
+ 
++// AVX2 version of the above, on z = 2u / c in [0, 20]: tanh(u / c) = (e^z - 1) / (e^z + 1) = m / (m + 2)
++// with m = expm1(z) = 2^k * expm1(r) + (2^k - 1). k stays in [0, 29], so 2^k is built in the
++// exponent field and m keeps its relative accuracy down to z = 0 without a k = 0 case.
++M1_TARGET_AVX2 M1_NOINLINE
++void clamped_relu2_avx2(float* u, size_t count, float c)
++{
++    const __m256 zero = _mm256_setzero_ps();
++    const __m256 one = _mm256_set1_ps(1.0f);
++    const __m256 two = _mm256_set1_ps(2.0f);
++    const __m256 vc = _mm256_set1_ps(c);
++    const __m256 v2rc = _mm256_set1_ps(2.0f / c);
++    const __m256 zmax = _mm256_set1_ps(20.0f);
++    const __m256 log2e = _mm256_set1_ps(1.4426950408889634f);
++    const __m256 ln2_hi = _mm256_set1_ps(0.693145751953125f);
++    const __m256 ln2_lo = _mm256_set1_ps(1.428606765330187045e-6f);
++    const __m256 c2 = _mm256_set1_ps(0.5f);
++    const __m256 c3 = _mm256_set1_ps(1.666666716337204e-1f);
++    const __m256 c4 = _mm256_set1_ps(4.166666790843010e-2f);
++    const __m256 c5 = _mm256_set1_ps(8.333333767950535e-3f);
++    const __m256 c6 = _mm256_set1_ps(1.388888922519982e-3f);
++    const __m256i bias = _mm256_set1_epi32(127);
++
++    size_t i = 0;
++    for (; i + 8 <= count; i += 8)
++    {
++        const __m256 v = _mm256_loadu_ps(u + i);
++        const __m256 pos = _mm256_cmp_ps(v, zero, _CMP_GT_OQ);
++        if (_mm256_movemask_ps(pos) == 0)
++        {
++            _mm256_storeu_ps(u + i, zero);
++            continue;
++        }
++        // Clamp z to [0, 20] on all lanes so masked-out lanes stay finite
++        const __m256 z = _mm256_min_ps(_mm256_max_ps(_mm256_mul_ps(v, v2rc), zero), zmax);
++        const __m256i ki = _mm256_cvtps_epi32(_mm256_mul_ps(z, log2e));
++        const __m256 n = _mm256_cvtepi32_ps(ki);
++        __m256 r = _mm256_fnmadd_ps(n, ln2_hi, z);
++        r = _mm256_fnmadd_ps(n, ln2_lo, r);
++        const __m256 r2 = _mm256_mul_ps(r, r);
++        __m256 p = _mm256_fmadd_ps(c6, r, c5);
++        p = _mm256_fmadd_ps(p, r, c4);
++        p = _mm256_fmadd_ps(p, r, c3);
++        p = _mm256_fmadd_ps(p, r, c2);
++        const __m256 expm1_r = _mm256_fmadd_ps(p, r2, r);
++        const __m256 pow2k = _mm256_castsi256_ps(_mm256_slli_epi32(_mm256_add_epi32(ki, bias), 23));
++        const __m256 m = _mm256_fmadd_ps(pow2k, expm1_r, _mm256_sub_ps(pow2k, one));
++        const __m256 den = _mm256_add_ps(m, two);
++        const __m256 uv = _mm256_mul_ps(vc, _mm256_div_ps(m, den));
++        _mm256_storeu_ps(u + i, _mm256_and_ps(pos, _mm256_mul_ps(uv, uv)));
++    }
++    const float rc = 1.0f / c;
++    for (; i < count; ++i)
++    {
++        const float uv = u[i] > 0.0f ? c * std::tanh(u[i] * rc) : 0.0f;
++        u[i] = uv * uv;
++    }
++}
++
+ // Gated: act(g) * u into g; gateless: relu2 applied to u in place. One out-of-line copy, so the
+ // whole-row (batched) and per-block (decode) callers vectorize the same way and agree bitwise
+ M1_NOINLINE void apply_activation(const MoeCpuLayer& L, float* g, float* u, size_t count)
+@@ -498,6 +557,11 @@ M1_NOINLINE void apply_activation(const MoeCpuLayer& L, float* g, float* u, size
+                 clamped_relu2_avx512(u, count, c);
+                 break;
+             }
++            if (g_isa >= Isa::Avx2)
++            {
++                clamped_relu2_avx2(u, count, c);
++                break;
++            }
+             const float rc = 1.0f / c;
+             for (size_t i = 0; i < count; ++i) {
+                 const float uv = u[i] > 0.0f ? c * std::tanh(u[i] * rc) : 0.0f;
+@@ -908,7 +972,7 @@ void decode_phase(void* vctx, int worker, int num_workers)
+                 s.pd.tin = c.prep_d[j].tin;
+                 int slot = 0;
+                 for (int r = 0; r < ch.m; ++r)
+-                    slot = quantize_row(s.pd.tin + static_cast<size_t>(r) * I, I, s.pd, r, slot, mat.swz && !mat.hb);
++                    slot = quantize_row(s.pd.tin + static_cast<size_t>(r) * I, I, s.pd, r, slot, mat.swz || mat.hb);
+                 s.pd.rows = slot;
+                 prep_j = j;
+             }
+@@ -1344,9 +1408,9 @@ void exl3_moe_cpu_select_tier(const std::string& tier)
+ 
+ // Packed-layout rules (see moe_mul1.h). Band-8 feeds the AVX-512 band kernels (bw/vnni/vbmi
+ // share the structure); K8 is exempt (it routes to the dword kernel, which gains nothing);
+-// half rates ride the hb template instances there. Band-2 + planar feeds the AVX2 kernels
+-// (avx2_swz2_pair, avx2_swz2), which measure above native at every integer rate (see the
+-// avx2_swz2 header comment); half rates use chronological halfword planes only when opted in.
++// half rates ride the hb template instances there. Band-2 + planar feeds the AVX2 and AVX-VNNI
++// integer kernels (avx2_tiles, vnni_tiles), which measure above native at every integer rate;
++// half rates stay native by default and use chronological halfword planes only when opted in.
+ int exl3_moe_cpu_swizzle_group(double K)
+ {
+     return active_tier_desc().swizzle_group(K, g_fractional_swizzle);
+diff --git a/exllamav3/exllamav3_ext/cpu/moe_mul1_avx2.cpp b/exllamav3/exllamav3_ext/cpu/moe_mul1_avx2.cpp
+index 5075af97..a3aad90e 100644
+--- a/exllamav3/exllamav3_ext/cpu/moe_mul1_avx2.cpp
++++ b/exllamav3/exllamav3_ext/cpu/moe_mul1_avx2.cpp
+@@ -2,553 +2,329 @@
+ 
+ #include "moe_mul1_avx2_planar.h"
+ 
++#include <cassert>
++
+ namespace exl3_moe_cpu {
+ 
+ namespace {
+ 
+ // -------------------------------------------------------------------------------------------
+ //   AVX2
++//
++//   One kernel for every rate and layout. Tile rows 2p and 2p + 1 share a register, their 16-bit
++//   states in the low and high half of each dword, and are hashed with 16-bit multiplies. The
++//   product bytes are summed first (<= 1020, no saturation), then one vpmaddwd per GEMV row against
++//   the pair of activations (PreparedIn::splat_pair) adds both rows' bytesum * x. Integer
++//   arithmetic throughout, so the outputs are identical across layouts, row counts and tiers.
++//
++//   Each tile is loaded and decoded once, however many rows the call has:
++//     - 1 or 2 rows accumulate in registers as the states come out;
++//     - 3 to CHUNK_MAX_M rows store the tile's 16 bytesum registers in an L1 buffer and run over it
++//       in blocks of up to 4 rows. Eight accumulators plus the decode do not fit 16 ymm registers,
++//       and a second pass over the weights would read them from RAM again.
++//   Accumulators live in memory between tiles and in registers within one. That costs a load and a
++//   store per 8 multiply-adds and leaves the traversal free to follow the packed order.
+ // -------------------------------------------------------------------------------------------
+ 
+-// maddubs saturates its i16 pair sums (2 * 255 * 127 > 32767), so the product bytes are split
+-// even/odd; each masked pair then holds a single u8 x s8 product
+-
+-// State decode: AVX2 has no cross-lane permute wider than one 256-bit (8-lane) register, unlike
+-// AVX-512's vpermt2var (16-wide, spanning 2 registers = 32 lanes). A row's 8-column half can draw
+-// from any of the `bits` registers a k-tile occupies (packed_size = 16*bits u16 = bits registers
+-// of 8 u32 each), so instead of the VNNI path's fixed two-register-pair span, this walks every
+-// candidate register and blends in only the ones that actually contribute for a given (bits,
+-// row, half) -- resolved entirely at compile time via row/half/word-selector being template
+-// parameters, exactly mirroring how VNNI's hi/lo masks are compile-time per row. Requires the
+-// row loop itself to be compile-time-unrolled (below), not the runtime loop the gather-based
+-// first cut of this used: a runtime row made the blend masks runtime values too, which needs a
+-// variable blend (or a gather) instead of a free compile-time-immediate blend, and benchmarking
+-// showed AVX2 gather is not a win on this hardware (a modest 1.7x over the scalar-decode
+-// baseline, vs the several-x this register-permute version gets).
+-
+-constexpr int avx2_regs(int bits, bool hb) { return (tile_words32(bits, hb) + 7) / 8; }
+-
+-template <int bits, bool hb, int row, bool second_word, int half, int Reg>
+-constexpr uint8_t avx2_reg_mask()
++struct Avx2PairConsts
+ {
+-    constexpr auto idx16 = make_row_indices<bits, hb, row, second_word>();
+-    uint8_t mask = 0;
+-    for (int i = 0; i < 8; ++i)
+-        if (idx16[half * 8 + i] / 8 == Reg) mask |= uint8_t(1) << i;
+-    return mask;
+-}
++    __m256i c1, c2, one8;
++};
+ 
+-template <int bits, bool hb, int row, bool second_word, int half>
+-constexpr std::array<int32_t, 8> avx2_lane_idx()
++// Bytesum of the mul1 hash of 16 16-bit states, one per i16 lane
++M1_TARGET_AVX2
++M1_ALWAYS_INLINE __m256i avx2_bytesum16(__m256i st, const Avx2PairConsts& C)
+ {
+-    constexpr auto idx16 = make_row_indices<bits, hb, row, second_word>();
+-    std::array<int32_t, 8> out{};
+-    for (int i = 0; i < 8; ++i) out[i] = idx16[half * 8 + i] % 8;
+-    return out;
++    const __m256i lo = _mm256_mullo_epi16(st, C.c1);
++    const __m256i hi = _mm256_add_epi16(_mm256_mulhi_epu16(st, C.c1), _mm256_mullo_epi16(st, C.c2));
++    return _mm256_add_epi16(_mm256_maddubs_epi16(lo, C.one8), _mm256_maddubs_epi16(hi, C.one8));
+ }
+ 
+-// Permutes+blends together only the registers that actually contribute a lane to this half, in
+-// increasing Reg order (skipped candidates cost nothing -- if constexpr eliminates them, so low
+-// bitrates collapse to a single unconditional permute, same as VNNI's cheapest case)
+-template <int bits, bool hb, int row, bool second_word, int half, int Reg = 0>
++// acc += s * xs, in program order. GCC otherwise reassociates a tile's whole chain of adds into a
++// tree, which keeps the products live and spills most of the kernel; the empty asm hides each sum
+ M1_TARGET_AVX2
+-M1_ALWAYS_INLINE __m256i avx2_gather_half(const __m256i (&preg)[avx2_regs(bits, hb)])
++M1_ALWAYS_INLINE void avx2_madd_acc(__m256i& acc, __m256i s, __m256i xs)
+ {
+-    // All-compile-time-constant arguments: the compiler folds this to a single constant load,
+-    // same as a hand-written lookup table. No lambda (this function is target-attributed, and
+-    // GCC does not propagate the target to a lambda's closure -- see moe_mul1_common.h note).
+-    constexpr auto li = avx2_lane_idx<bits, hb, row, second_word, half>();
+-    const __m256i lane_idx_v = _mm256_setr_epi32(li[0], li[1], li[2], li[3], li[4], li[5], li[6], li[7]);
+-    if constexpr (Reg + 1 >= avx2_regs(bits, hb))
+-    {
+-        // last candidate: every column not already claimed must come from here
+-        return _mm256_permutevar8x32_epi32(preg[Reg], lane_idx_v);
+-    }
+-    else
+-    {
+-        constexpr uint8_t mask = avx2_reg_mask<bits, hb, row, second_word, half, Reg>();
+-        if constexpr (mask == 0)
+-        {
+-            return avx2_gather_half<bits, hb, row, second_word, half, Reg + 1>(preg);
+-        }
+-        else
+-        {
+-            const __m256i cur = _mm256_permutevar8x32_epi32(preg[Reg], lane_idx_v);
+-            const __m256i rest = avx2_gather_half<bits, hb, row, second_word, half, Reg + 1>(preg);
+-            return _mm256_blend_epi32(rest, cur, mask);
+-        }
+-    }
++    acc = _mm256_add_epi32(acc, _mm256_madd_epi16(s, xs));
++#if defined(__GNUC__) || defined(__clang__)
++    asm("" : "+x"(acc));
++#endif
+ }
+ 
+-// Decodes row `row`'s 16 states into two 8-wide registers (cols 0-7, cols 8-15) from the k-tile's
+-// pre-loaded registers; no scalar decode_state_scalar calls. b0/b1 and the funnel shift follow
+-// the same bit layout as decode_state_scalar; the shift is shared across each 8-column half (by
+-// construction of the tile's tensor-core permutation, the same invariant the VNNI path relies on
+-// for its single per-half s0/s1).
+-template <int bits, bool hb, int row>
+-M1_TARGET_AVX2
+-M1_ALWAYS_INLINE void avx2_row_codes(const __m256i (&preg)[avx2_regs(bits, hb)], __m256i& codes_lo, __m256i& codes_hi)
++// Where a tile's bytesums go: Rows accumulators (1 or 2), or with Rows == 0 the L1 buffer, as
++// [pair][column half][16 x i16]
++template <int Rows>
++struct Avx2Sink
+ {
+-    const __m256i a_lo = avx2_gather_half<bits, hb, row, false, 0>(preg);
+-    const __m256i b_lo = avx2_gather_half<bits, hb, row, true, 0>(preg);
+-    const __m256i a_hi = avx2_gather_half<bits, hb, row, false, 1>(preg);
+-    const __m256i b_hi = avx2_gather_half<bits, hb, row, true, 1>(preg);
+-    const __m256i mask16 = _mm256_set1_epi32(0xffff);
+-    if constexpr (hb)
++    __m256i acc[Rows][2];
++    const int32_t* px;   // this tile's 8 activation pairs of the first row, rows kh apart
++    int kh;
++
++    template <int p, int half>
++    M1_TARGET_AVX2
++    M1_ALWAYS_INLINE void put(__m256i s)
+     {
+-        // The shift alternates between columns at the half-integer rates (see make_col_shifts)
+-        constexpr auto sh = make_col_shifts<bits, hb, row, 0, false>();
+-        constexpr auto shc = make_col_shifts<bits, hb, row, 0, true>();
+-        const __m256i sh_lo = _mm256_setr_epi32(sh[0], sh[1], sh[2], sh[3], sh[4], sh[5], sh[6], sh[7]);
+-        const __m256i sh_hi = _mm256_setr_epi32(sh[8], sh[9], sh[10], sh[11], sh[12], sh[13], sh[14], sh[15]);
+-        const __m256i shc_lo = _mm256_setr_epi32(shc[0], shc[1], shc[2], shc[3], shc[4], shc[5], shc[6], shc[7]);
+-        const __m256i shc_hi = _mm256_setr_epi32(shc[8], shc[9], shc[10], shc[11], shc[12], shc[13], shc[14], shc[15]);
+-        // When all shifts are <= 16, mask16 discards the left-shifted term (shift 32 is zero).
+-        if constexpr (*std::max_element(sh.begin(), sh.begin() + 8) <= 16)
+-            codes_lo = _mm256_and_si256(_mm256_srlv_epi32(b_lo, sh_lo), mask16);
+-        else
+-            codes_lo = _mm256_and_si256(_mm256_or_si256(
+-                _mm256_srlv_epi32(b_lo, sh_lo), _mm256_sllv_epi32(a_lo, shc_lo)), mask16);
+-        if constexpr (*std::max_element(sh.begin() + 8, sh.end()) <= 16)
+-            codes_hi = _mm256_and_si256(_mm256_srlv_epi32(b_hi, sh_hi), mask16);
+-        else
+-            codes_hi = _mm256_and_si256(_mm256_or_si256(
+-                _mm256_srlv_epi32(b_hi, sh_hi), _mm256_sllv_epi32(a_hi, shc_hi)), mask16);
+-        return;
++        #pragma GCC unroll 2
++        for (int i = 0; i < Rows; ++i)
++            avx2_madd_acc(acc[i][half], s, _mm256_set1_epi32(px[static_cast<size_t>(i) * kh + p]));
+     }
+-    constexpr int s0 = row_shift<bits, hb, row>(0);
+-    constexpr int s1 = row_shift<bits, hb, row>(8);
+-    codes_lo = _mm256_and_si256(_mm256_or_si256(
+-        _mm256_srli_epi32(b_lo, s0), _mm256_slli_epi32(a_lo, 32 - s0)), mask16);
+-    codes_hi = _mm256_and_si256(_mm256_or_si256(
+-        _mm256_srli_epi32(b_hi, s1), _mm256_slli_epi32(a_hi, 32 - s1)), mask16);
+-}
++};
+ 
+-// Rows == MAX_M retains the runtime bound for existing AVX2 callers.
+-template <int Rows = MAX_M>
+-M1_TARGET_AVX2
+-M1_ALWAYS_INLINE void avx2_accum_row(__m256i codes_lo, __m256i codes_hi, const int32_t* splat_dup, int k,
+-    int m, __m256i (&acc)[Rows][2], const __m256i& mult, const __m256i& ones32, int row)
++template <>
++struct Avx2Sink<0>
+ {
+-    static_assert(Rows > 0 && Rows <= MAX_M, "AVX2 row extent");
+-    // Bytesum-first accumulate: maddubs(prod, 0x01010101) sums each product-byte pair into an
+-    // i16 lane ((b0+b1), (b2+b3), <= 510). x is OUTSIDE the pair so vpmaddubsw cannot saturate
+-    // at full +-127 activations; one vpmaddwd per token row against splat_dup (x8 in both 16-bit
+-    // slots) then folds (b0+b1)*x+(b2+b3)*x into a single i32. 4 shared + 4 per-row ops,
+-    // bit-exact vs the 16-op masked accumulate it replaces (verified K1-K8 x m1-4 against an
+-    // exact scalar reference). The token loop is unrolled by hand: with a runtime-bounded loop
+-    // GCC spills the pair sums and pays per-iteration overhead (~1.4x on Zen 3).
+-    const __m256i p_lo = _mm256_maddubs_epi16(_mm256_mullo_epi32(codes_lo, mult), ones32);
+-    const __m256i p_hi = _mm256_maddubs_epi16(_mm256_mullo_epi32(codes_hi, mult), ones32);
+-    #define ACC_ROW(i) \
+-        if constexpr ((i) < Rows) \
+-        if (Rows != MAX_M || (i) < m) { \
+-            const __m256i xs = _mm256_set1_epi32(splat_dup[static_cast<size_t>(i) * k + row]); \
+-            acc[i][0] = _mm256_add_epi32(acc[i][0], _mm256_madd_epi16(p_lo, xs)); \
+-            acc[i][1] = _mm256_add_epi32(acc[i][1], _mm256_madd_epi16(p_hi, xs)); \
+-        }
+-    ACC_ROW(0) ACC_ROW(1) ACC_ROW(2) ACC_ROW(3)
+-    #undef ACC_ROW
+-}
++    int16_t* sums;
+ 
+-// Word-level row pairing on AVX2 is gated to bits == 8 ONLY: measured +11% there (each gather
+-// walks all 8 candidate registers, so halving gathers wins even though the 4 shared word
+-// registers staying live across the even row's accumulate spills -- AVX2 has 16 architectural
+-// ymm registers). At every other K the same restructure measured neutral-to-negative
+-// (K3 -5% 1T / -14% 24T-cold on the 7960X); do not widen the gate without re-measuring.
+-template <int bits, bool hb, int row = 0, int Rows = MAX_M>
+-M1_TARGET_AVX2
+-M1_ALWAYS_INLINE void avx2_rows_accum(
+-    const __m256i (&preg)[avx2_regs(bits, hb)], const int32_t* splat_dup, int k, int m, __m256i (&acc)[Rows][2],
+-    const __m256i& mult, const __m256i& ones32)
+-{
+-    if constexpr (bits == 8 && !hb)
+-    {
+-        if constexpr (row < 16)
+-        {
+-            static_assert(word_pair_ok<bits, hb, row>(), "K8 pairs are fully eligible by layout");
+-            const __m256i a_lo = avx2_gather_half<bits, hb, row, false, 0>(preg);
+-            const __m256i b_lo = avx2_gather_half<bits, hb, row, true, 0>(preg);
+-            const __m256i a_hi = avx2_gather_half<bits, hb, row, false, 1>(preg);
+-            const __m256i b_hi = avx2_gather_half<bits, hb, row, true, 1>(preg);
+-            constexpr int s0 = row_shift<bits, hb, row>(0);
+-            constexpr int s1 = row_shift<bits, hb, row>(8);
+-            const __m256i mask16 = _mm256_set1_epi32(0xffff);
+-            __m256i codes_lo = _mm256_and_si256(_mm256_or_si256(
+-                _mm256_srli_epi32(b_lo, s0), _mm256_slli_epi32(a_lo, 32 - s0)), mask16);
+-            __m256i codes_hi = _mm256_and_si256(_mm256_or_si256(
+-                _mm256_srli_epi32(b_hi, s1), _mm256_slli_epi32(a_hi, 32 - s1)), mask16);
+-            avx2_accum_row<Rows>(codes_lo, codes_hi, splat_dup, k, m, acc, mult, ones32, row);
+-            // Odd row: same gathered words, shifted by an extra `bits` (>= 32 shifts are
+-            // well-defined zero, so the slli term drops out cleanly when s - bits == 0)
+-            codes_lo = _mm256_and_si256(_mm256_or_si256(
+-                _mm256_srli_epi32(b_lo, s0 - bits), _mm256_slli_epi32(a_lo, 32 - (s0 - bits))), mask16);
+-            codes_hi = _mm256_and_si256(_mm256_or_si256(
+-                _mm256_srli_epi32(b_hi, s1 - bits), _mm256_slli_epi32(a_hi, 32 - (s1 - bits))), mask16);
+-            avx2_accum_row<Rows>(codes_lo, codes_hi, splat_dup, k, m, acc, mult, ones32, row + 1);
+-            avx2_rows_accum<bits, hb, row + 2, Rows>(preg, splat_dup, k, m, acc, mult, ones32);
+-        }
+-    }
+-    else if constexpr (row < 16)
++    template <int p, int half>
++    M1_TARGET_AVX2
++    M1_ALWAYS_INLINE void put(__m256i s)
+     {
+-        __m256i codes_lo, codes_hi;
+-        avx2_row_codes<bits, hb, row>(preg, codes_lo, codes_hi);
+-        avx2_accum_row<Rows>(codes_lo, codes_hi, splat_dup, k, m, acc, mult, ones32, row);
+-        avx2_rows_accum<bits, hb, row + 1, Rows>(preg, splat_dup, k, m, acc, mult, ones32);
++        _mm256_store_si256(reinterpret_cast<__m256i*>(sums + (p * 2 + half) * 16), s);
+     }
+-}
++};
+ 
+-template <int bits, bool hb, int Rows = MAX_M>
++template <int bits, bool swz, int Rows, int j = 0>
+ M1_TARGET_AVX2
+-void avx2_tiles(const MoeCpuMatrix& mat, const PreparedIn& in, float* tout, int m, int tn0, int tn1)
++M1_ALWAYS_INLINE void avx2_decode_hb(const Avx2HbTile<bits, swz>& tile, __m256i cur, __m256i next,
++    Avx2Sink<Rows>& sink, const Avx2PairConsts& C)
+ {
+-    const int rows = Rows == MAX_M ? m : Rows;
+-    const int tiles_k = mat.k / 16;
+-    const int tiles_n = mat.n / 16;
+-    constexpr int packed_size = tile_u16(bits, hb);
+-    const __m256i mult = _mm256_set1_epi32(static_cast<int32_t>(MUL1_MULT));
+-    const __m256i ones32 = _mm256_set1_epi32(0x01010101);
+-    const int32_t* splat_dup = in.splat_dup;
+-
+-    // The k-major stream strides row_stride (>= 8 KB) per step, beyond what the HW prefetcher
+-    // tracks (swizzled AVX2 matrices skip this kernel: they run the prefetch-free band-2
+-    // avx2_swz2). Cold-stack (offloaded expert) microbench: +20..70% at K>=4, largest at K8,
+-    // warm-neutral, so always on. Distance 4 measured best cold (>= 2 everywhere within noise,
+-    // 4 adds another +10..35% at K5-K8 cold); prefetching past the allocation end is
+-    // architecturally safe.
+-    constexpr int pf_lines = (packed_size * 2 + 63) / 64;   // cache lines per tile row
+-    // bits==6 (96B rows) collapses at distance 4 when cold (reproducibly ~2x slower on both
+-    // the 7960X and this Zen5 box; the 3-line window from 4 rows out interacts badly with the
+-    // 96B stride). Distance 2 measures >= everywhere else for K6 while costing <2% warm.
+-    constexpr int pf_dist = (bits == 6) ? 2 : 4;
+-
+-    for (int tile_n = tn0; tile_n < tn1; ++tile_n)
++    if constexpr (j < 16)
+     {
+-        __m256i acc[Rows][2];
+-        for (int i = 0; i < rows; ++i)
+-        {
+-            acc[i][0] = _mm256_setzero_si256();
+-            acc[i][1] = _mm256_setzero_si256();
+-        }
+-
+-        const uint16_t* packed = mat.trellis + static_cast<size_t>(tile_n) * packed_size;
+-        const size_t row_stride = static_cast<size_t>(tiles_n) * packed_size;
+-        for (int tile_k = 0; tile_k < tiles_k; ++tile_k, packed += row_stride)
+-        {
+-            const uint16_t* pf = packed + row_stride * pf_dist;
+-            #pragma unroll
+-            for (int l = 0; l < pf_lines; ++l)
+-                _mm_prefetch(reinterpret_cast<const char*>(pf) + l * 64, _MM_HINT_T0);
+-
+-            const int32_t* splat_k = splat_dup + tile_k * 16;
+-            // One 256-bit (8xu32) register per 8 packed words. Integer rates fill `bits`
+-            // registers exactly; the half-integer rates end on a 4-word remainder, loaded as such
+-            // (the tile may be the last one of the allocation)
+-            constexpr int nreg = avx2_regs(bits, hb);
+-            __m256i preg[nreg];
+-            for (int i = 0; i < nreg - 1; ++i)
+-                preg[i] = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(packed + i * 16));
+-            if constexpr (hb)
+-                preg[nreg - 1] = _mm256_zextsi128_si256(_mm_loadu_si128(
+-                    reinterpret_cast<const __m128i*>(packed + (nreg - 1) * 16)));
+-            else
+-                preg[nreg - 1] = _mm256_loadu_si256(
+-                    reinterpret_cast<const __m256i*>(packed + (nreg - 1) * 16));
+-            avx2_rows_accum<bits, hb, 0, Rows>(preg, splat_k, mat.k, rows, acc, mult, ones32);
+-        }
+-
+-        for (int i = 0; i < rows; ++i)
+-        {
+-            const float scale = mul1_k_inv() * in.q[i];
+-            const __m256 corr = _mm256_set1_ps(-510.0f * static_cast<float>(in.sum_x8[i]) * scale);
+-            float* out = tout + static_cast<size_t>(i) * mat.n + tile_n * 16;
+-            _mm256_storeu_ps(out, _mm256_fmadd_ps(_mm256_cvtepi32_ps(acc[i][0]), _mm256_set1_ps(scale), corr));
+-            _mm256_storeu_ps(out + 8, _mm256_fmadd_ps(_mm256_cvtepi32_ps(acc[i][1]), _mm256_set1_ps(scale), corr));
+-        }
++        const __m256i st = avx2_hb_slot_states<bits, swz, j>(tile, cur, next);
++        sink.template put<hb_slot_pair(j), hb_slot_half(j)>(avx2_bytesum16(st, C));
++        avx2_decode_hb<bits, swz, Rows, j + 1>(tile, cur, next, sink, C);
+     }
+ }
+ 
+-// -------------------------------------------------------------------------------------------
+-//   AVX2 swizzle: band-2 kernel over the group-2 + planar layout (shared helpers in moe_mul1_avx2_planar.h)
+-// -------------------------------------------------------------------------------------------
+-
+-template <int bits, int row>
++template <int bits, int Rows, int p = 0>
+ M1_TARGET_AVX2
+-M1_ALWAYS_INLINE void avx2_row_codes_planar(const __m256i (&preg)[bits], __m256i& codes_lo, __m256i& codes_hi)
++M1_ALWAYS_INLINE void avx2_decode_int(const __m256i (&preg)[bits], Avx2Sink<Rows>& sink, const Avx2PairConsts& C)
+ {
+-    const __m256i a_lo = avx2_gather_half_planar<bits, row, false, 0>(preg);
+-    const __m256i b_lo = avx2_gather_half_planar<bits, row, true, 0>(preg);
+-    const __m256i a_hi = avx2_gather_half_planar<bits, row, false, 1>(preg);
+-    const __m256i b_hi = avx2_gather_half_planar<bits, row, true, 1>(preg);
+-    const __m256i mask16 = _mm256_set1_epi32(0xffff);
+-    constexpr int s0 = row_shift<bits, false, row>(0);
+-    constexpr int s1 = row_shift<bits, false, row>(8);
+-    codes_lo = _mm256_and_si256(_mm256_or_si256(
+-        _mm256_srli_epi32(b_lo, s0), _mm256_slli_epi32(a_lo, 32 - s0)), mask16);
+-    codes_hi = _mm256_and_si256(_mm256_or_si256(
+-        _mm256_srli_epi32(b_hi, s1), _mm256_slli_epi32(a_hi, 32 - s1)), mask16);
++    if constexpr (p < 8)
++    {
++        // Clang's _mm256_blend_epi16 is a macro: the template argument commas would split its
++        // arguments, so the halves are named first
++        const __m256i lo_even = avx2_half_state_planar<bits, 2 * p, 0, false>(preg);
++        const __m256i lo_odd = avx2_half_state_planar<bits, 2 * p + 1, 0, true>(preg);
++        const __m256i hi_even = avx2_half_state_planar<bits, 2 * p, 1, false>(preg);
++        const __m256i hi_odd = avx2_half_state_planar<bits, 2 * p + 1, 1, true>(preg);
++        sink.template put<p, 0>(avx2_bytesum16(_mm256_blend_epi16(lo_even, lo_odd, 0xAA), C));
++        sink.template put<p, 1>(avx2_bytesum16(_mm256_blend_epi16(hi_even, hi_odd, 0xAA), C));
++        avx2_decode_int<bits, Rows, p + 1>(preg, sink, C);
++    }
+ }
+ 
+-template <int bits, int row = 0, int Rows = MAX_M, bool hb = false>
++template <int bits, bool hb, bool swz, int Rows>
+ M1_TARGET_AVX2
+-M1_ALWAYS_INLINE void avx2_rows_accum_planar(
+-    const __m256i (&preg)[avx2_planar_regs(bits, hb)], const int32_t* splat_dup, int k, int m, __m256i (&acc)[Rows][2],
+-    const __m256i& mult, const __m256i& ones32)
++M1_ALWAYS_INLINE void avx2_decode_tile(const uint16_t* packed, Avx2Sink<Rows>& sink, const Avx2PairConsts& C)
+ {
+-    if constexpr (row < 16)
++    if constexpr (hb)
+     {
+-        __m256i codes_lo, codes_hi;
+-        if constexpr (hb)
++        const Avx2HbTile<bits, swz> tile(packed);
++        const __m256i none = _mm256_setzero_si256();
++        avx2_decode_hb<bits, swz, Rows>(tile, none, none, sink, C);
++    }
++    else
++    {
++        __m256i preg[bits];
++        avx2_load_planar<bits>(packed, preg);
++        if constexpr (!swz)
+         {
+-            const __m256i lo = avx2_half_state_halfword<bits, row, 0, false>(preg);
+-            const __m256i hi = avx2_half_state_halfword<bits, row, 1, false>(preg);
+-            const __m256i mask16 = _mm256_set1_epi32(0xffff);
+-            codes_lo = _mm256_and_si256(lo, mask16);
+-            codes_hi = _mm256_and_si256(hi, mask16);
++            __m256i planes[bits];
++            avx2_native_planes<bits>(preg, planes);
++            avx2_decode_int<bits, Rows>(planes, sink, C);
+         }
+         else
+-            avx2_row_codes_planar<bits, row>(preg, codes_lo, codes_hi);
+-        avx2_accum_row<Rows>(codes_lo, codes_hi, splat_dup, k, m, acc, mult, ones32, row);
+-        avx2_rows_accum_planar<bits, row + 1, Rows, hb>(preg, splat_dup, k, m, acc, mult, ones32);
++            avx2_decode_int<bits, Rows>(preg, sink, C);
+     }
+ }
+ 
+-// The AVX2 analogue of the AVX-512 band kernels: two adjacent n-tiles per k-step, each
+-// accumulated with the production per-tile body, so output is bit-identical to avx2_tiles.
+-// On the group-2 tile order (tile (kt, nt) at (nt/2, kt, nt%2)) the pair's k-stream is one
+-// sequential run: no software prefetch needed, and the native layout's row_stride-sized
+-// k-step (tens of KB, a new page every step) collapses to one page per 8-16 steps. Group 2
+-// is the widest band that pays: 2 tiles x 2 ymm accumulators plus the tile registers already
+-// use most of the 16 ymm at m=1 (the AVX-512 group-8 order cannot be banded here at all),
+-// and a band-4 kernel over a group-4 order was measured anyway -- spill-free, yet slower at
+-// every rate on Zen 3 and Zen 5: band-2 already runs the kernel at its throughput ceiling,
+-// and a wider band removes no per-weight work.
+-//
+-// The tile dwords are additionally planar-repacked by the loader: native dword w of a tile
+-// moves to 8 * (w % bits) + w / bits. Under the tc-perm layout a half-row's 8 source dwords
+-// advance by exactly `bits` per column, i.e. they form one residue class mod bits, and the
+-// planar order puts that class in a single 8-dword register. Every gather then collapses to
+-// one vpermd (or nothing) instead of avx2_tiles' O(bits) register walk with blends. That
+-// removes the rate-proportional ALU wall of the walk (every rate lands at the accumulate
+-// ceiling) and frees the registers the walk needed -- without planar the band-2 body spills
+-// at the odd and high rates, which would lock those rates out of the swizzle. Fractional
+-// rates instead use Q = 2*bits+1 chronological halfword planes (see avx2_load_planar),
+-// enabled separately and sharing only the band traversal and accumulation. K1's dword
+-// permutation is the identity, so "planar" is a no-op repack there and the gathers
+-// degenerate to the walking gather of a single-register tile anyway.
+-//
+-// tn0/tn1 are always even: assign_gemvs splits in 8-tile groups (2-tile aligned) and
+-// tiles_n is a multiple of 8. There is no per-tile edge handling.
+-template <int bits, int Rows = MAX_M, bool hb = false>
++// Rows [0, R) over one tile's buffered bytesums; acc holds 16 int32 per row. Out of line: inlined,
++// GCC forwards the buffer back into registers it does not have
++template <int R>
+ M1_TARGET_AVX2
+-void avx2_swz2(const MoeCpuMatrix& mat, const PreparedIn& in, float* tout, int m, int tn0, int tn1)
++M1_NOINLINE void avx2_accum_rows(const int16_t* sums, const int32_t* px, int kh, int32_t* acc)
+ {
+-    const int rows = Rows == MAX_M ? m : Rows;
+-    const int tiles_k = mat.k / 16;
+-    constexpr int packed_size = tile_u16(bits, hb);
+-    const __m256i mult = _mm256_set1_epi32(static_cast<int32_t>(MUL1_MULT));
+-    const __m256i ones32 = _mm256_set1_epi32(0x01010101);
+-    const int32_t* splat_dup = in.splat_dup;
+-    const size_t step = static_cast<size_t>(2) * packed_size;
+-
+-    for (int pair = tn0; pair < tn1; pair += 2)
++    __m256i a[R][2];
++    #pragma GCC unroll 4
++    for (int i = 0; i < R; ++i)
+     {
+-        __m256i accA[Rows][2], accB[Rows][2];
+-        for (int i = 0; i < rows; ++i)
+-        {
+-            accA[i][0] = _mm256_setzero_si256(); accA[i][1] = _mm256_setzero_si256();
+-            accB[i][0] = _mm256_setzero_si256(); accB[i][1] = _mm256_setzero_si256();
+-        }
+-        const uint16_t* pA = mat.trellis
+-            + static_cast<size_t>(pair >> 1) * tiles_k * 2 * packed_size;
+-        const uint16_t* pB = pA + packed_size;
+-        for (int tile_k = 0; tile_k < tiles_k; ++tile_k, pA += step, pB += step)
+-        {
+-            const int32_t* dup = splat_dup + tile_k * 16;
+-            __m256i preg[avx2_planar_regs(bits, hb)];
+-            avx2_load_planar<bits, hb>(pA, preg);
+-            avx2_rows_accum_planar<bits, 0, Rows, hb>(preg, dup, mat.k, rows, accA, mult, ones32);
+-            avx2_load_planar<bits, hb>(pB, preg);
+-            avx2_rows_accum_planar<bits, 0, Rows, hb>(preg, dup, mat.k, rows, accB, mult, ones32);
+-        }
+-        for (int i = 0; i < rows; ++i)
++        a[i][0] = _mm256_load_si256(reinterpret_cast<const __m256i*>(acc + i * 16));
++        a[i][1] = _mm256_load_si256(reinterpret_cast<const __m256i*>(acc + i * 16 + 8));
++    }
++    #pragma GCC unroll 8
++    for (int p = 0; p < 8; ++p)
++    {
++        const __m256i s_lo = _mm256_load_si256(reinterpret_cast<const __m256i*>(sums + p * 32));
++        const __m256i s_hi = _mm256_load_si256(reinterpret_cast<const __m256i*>(sums + p * 32 + 16));
++        #pragma GCC unroll 4
++        for (int i = 0; i < R; ++i)
+         {
+-            const float scale = mul1_k_inv() * in.q[i];
+-            const __m256 corr = _mm256_set1_ps(-510.0f * static_cast<float>(in.sum_x8[i]) * scale);
+-            float* outA = tout + static_cast<size_t>(i) * mat.n + pair * 16;
+-            float* outB = outA + 16;
+-            _mm256_storeu_ps(outA, _mm256_fmadd_ps(_mm256_cvtepi32_ps(accA[i][0]), _mm256_set1_ps(scale), corr));
+-            _mm256_storeu_ps(outA + 8, _mm256_fmadd_ps(_mm256_cvtepi32_ps(accA[i][1]), _mm256_set1_ps(scale), corr));
+-            _mm256_storeu_ps(outB, _mm256_fmadd_ps(_mm256_cvtepi32_ps(accB[i][0]), _mm256_set1_ps(scale), corr));
+-            _mm256_storeu_ps(outB + 8, _mm256_fmadd_ps(_mm256_cvtepi32_ps(accB[i][1]), _mm256_set1_ps(scale), corr));
++            const __m256i xs = _mm256_set1_epi32(px[static_cast<size_t>(i) * kh + p]);
++            avx2_madd_acc(a[i][0], s_lo, xs);
++            avx2_madd_acc(a[i][1], s_hi, xs);
+         }
+     }
++    #pragma GCC unroll 4
++    for (int i = 0; i < R; ++i)
++    {
++        _mm256_store_si256(reinterpret_cast<__m256i*>(acc + i * 16), a[i][0]);
++        _mm256_store_si256(reinterpret_cast<__m256i*>(acc + i * 16 + 8), a[i][1]);
++    }
+ }
+ 
+-// Paired-row variant of avx2_swz2 on the same band-2 + planar layout, the AVX2 tier's kernel
+-// whenever the caller prepared the paired activations (PreparedIn::splat_pair). Tile rows 2p and
+-// 2p+1 share one register, each 8-lane half-row's 16-bit state in the low (row 2p) or high
+-// (2p+1) half of each dword, and are hashed with 16-bit multiplies. Same integer sums, so the
+-// outputs match avx2_swz2 bitwise.
+-
+-struct Avx2PairConsts
+-{
+-    __m256i c1, c2, one8;
+-};
+-
+-// Bytesum of the mul1 hash of 16 16-bit states, one per i16 lane
++// All m rows (3 .. CHUNK_MAX_M) over one tile's bytesums: 3, 4, 3+2, 3+3, 4+3 or 4+4
+ M1_TARGET_AVX2
+-M1_ALWAYS_INLINE __m256i avx2_bytesum16(__m256i st, const Avx2PairConsts& C)
++M1_ALWAYS_INLINE void avx2_accum_tile(const int16_t* sums, const int32_t* px, int kh, int32_t* acc, int m)
+ {
+-    const __m256i lo = _mm256_mullo_epi16(st, C.c1);
+-    const __m256i hi = _mm256_add_epi16(_mm256_mulhi_epu16(st, C.c1), _mm256_mullo_epi16(st, C.c2));
+-    return _mm256_add_epi16(_mm256_maddubs_epi16(lo, C.one8), _mm256_maddubs_epi16(hi, C.one8));
++    const int first = m == 3 || m == 5 || m == 6 ? 3 : 4;
++    if (first == 3) avx2_accum_rows<3>(sums, px, kh, acc);
++    else            avx2_accum_rows<4>(sums, px, kh, acc);
++    const int32_t* px2 = px + static_cast<size_t>(first) * kh;
++    int32_t* acc2 = acc + first * 16;
++    switch (m - first)
++    {
++        case 2: avx2_accum_rows<2>(sums, px2, kh, acc2); break;
++        case 3: avx2_accum_rows<3>(sums, px2, kh, acc2); break;
++        case 4: avx2_accum_rows<4>(sums, px2, kh, acc2); break;
++        default: break;
++    }
+ }
+ 
+-// splat_pair: this tile's 8 pairs of the first token row, rows kh apart
+-template <int bits, int Rows, bool hb = false, int p = 0>
+ M1_TARGET_AVX2
+-M1_ALWAYS_INLINE void avx2_pair_rows_accum(const __m256i (&preg)[avx2_planar_regs(bits, hb)],
+-    const int32_t* splat_pair, int kh, __m256i (&acc)[Rows][2], const Avx2PairConsts& C)
++M1_ALWAYS_INLINE void avx2_scale_out(const int32_t* acc, __m256 scale, __m256 corr, float* out)
+ {
+-    if constexpr (p < 8)
+-    {
+-        // Clang's _mm256_blend_epi16 is a macro: the template argument commas would split its
+-        // arguments, so the halves are named first
+-        const __m256i lo_even = avx2_half_state_planar<bits, 2 * p, 0, false, hb>(preg);
+-        const __m256i lo_odd = avx2_half_state_planar<bits, 2 * p + 1, 0, true, hb>(preg);
+-        const __m256i hi_even = avx2_half_state_planar<bits, 2 * p, 1, false, hb>(preg);
+-        const __m256i hi_odd = avx2_half_state_planar<bits, 2 * p + 1, 1, true, hb>(preg);
+-        const __m256i st_lo = _mm256_blend_epi16(lo_even, lo_odd, 0xAA);
+-        const __m256i st_hi = _mm256_blend_epi16(hi_even, hi_odd, 0xAA);
+-        const __m256i s_lo = avx2_bytesum16(st_lo, C);
+-        const __m256i s_hi = avx2_bytesum16(st_hi, C);
+-        #pragma GCC unroll 4
+-        for (int i = 0; i < Rows; ++i)
+-        {
+-            const __m256i xs = _mm256_set1_epi32(splat_pair[static_cast<size_t>(i) * kh + p]);
+-            acc[i][0] = _mm256_add_epi32(acc[i][0], _mm256_madd_epi16(s_lo, xs));
+-            acc[i][1] = _mm256_add_epi32(acc[i][1], _mm256_madd_epi16(s_hi, xs));
+-        }
+-        avx2_pair_rows_accum<bits, Rows, hb, p + 1>(preg, splat_pair, kh, acc, C);
+-    }
++    for (int h = 0; h < 16; h += 8)
++        _mm256_storeu_ps(out + h, _mm256_fmadd_ps(_mm256_cvtepi32_ps(
++            _mm256_load_si256(reinterpret_cast<const __m256i*>(acc + h))), scale, corr));
+ }
+ 
+-template <int bits, int Rows, bool hb = false>
++// The tiles of a band are adjacent in memory at every k-step, so the band is read as one run per
++// step:
++//   - packed (swz) layouts: band-2 with tile (kt, nt) at (nt / 2, kt, nt % 2), the whole k-column
++//     of a band is sequential and the hardware prefetcher follows it. Integer rates are also
++//     planar-repacked by dwords (native dword w at 8 * (w % bits) + w / bits), fractional ones by
++//     chronological halfwords (see Avx2HbTile), which reduces a half-row's gather to one
++//     register;
++//   - native layout: the 8 tiles of a work group are adjacent, then the next k-step is a whole tile
++//     row away (tens of KB, a new page every step, and often the same few L1 sets). Taking the
++//     group together touches each of those pages and lines once instead of once per tile. The
++//     hardware prefetcher does not follow the jump, so later steps are prefetched here.
++//
++// tn0 / tn1 fall on 8-tile group boundaries (assign_gemvs, decode_phase). Rows == 0: m is
++// 3 .. CHUNK_MAX_M, otherwise m == Rows.
++template <int bits, bool hb, bool swz, int Rows>
+ M1_TARGET_AVX2
+-void avx2_swz2_pair(const MoeCpuMatrix& mat, const PreparedIn& in, float* tout, int tn0, int tn1,
+-                    const KSlice* ks = nullptr)
++void avx2_tiles(const MoeCpuMatrix& mat, const PreparedIn& in, const int32_t* splat_pair, float* tout, int m,
++                int tn0, int tn1, const KSlice* ks)
+ {
++    constexpr int band = swz ? 2 : 8;
++    constexpr int packed_size = tile_u16(bits, hb);
++    constexpr int pf_lines = (packed_size * 2 + 63) / 64;
++    constexpr int pf_dist = 2;   // k-steps; 1 to 4 measured alike from RAM (Zen 5)
++    const int rows = Rows ? Rows : m;
+     const int tiles_k = mat.k / 16;
+     const int kh = mat.k / 2;
+     const int kt0 = ks ? ks->kt0 : 0;
+     const int kt1 = ks ? ks->kt1 : tiles_k;
+-    constexpr int packed_size = tile_u16(bits, hb);
++    // From one tile's k-step to the next
++    const size_t step = static_cast<size_t>(swz ? band : mat.n / 16) * packed_size;
+     const Avx2PairConsts C {
+         _mm256_set1_epi16(static_cast<short>(MUL1_MULT & 0xffff)),
+         _mm256_set1_epi16(static_cast<short>(MUL1_MULT >> 16)),
+         _mm256_set1_epi8(1)
+     };
+-    const size_t step = static_cast<size_t>(2) * packed_size;
++    alignas(32) int32_t acc[band][CHUNK_MAX_M * 16];
++    alignas(32) int16_t sums[Rows ? 1 : 16 * 16];
+ 
+-    for (int pair = tn0; pair < tn1; pair += 2)
++    for (int tn = tn0; tn < tn1; tn += band)
+     {
+-        const uint16_t* pA0 = mat.trellis
+-            + static_cast<size_t>(pair >> 1) * tiles_k * 2 * packed_size
+-            + static_cast<size_t>(kt0) * step;
+-        const uint16_t* pB0 = pA0 + packed_size;
+-        if constexpr (Rows <= 2)
++        const int width = std::min(band, tn1 - tn);
++        for (int t = 0; t < width; ++t)
++            std::memset(acc[t], 0, static_cast<size_t>(rows) * 16 * sizeof(int32_t));
++
++        const uint16_t* base = mat.trellis
++            + (swz ? static_cast<size_t>(tn / band) * tiles_k * step : static_cast<size_t>(tn) * packed_size);
++        for (int tile_k = kt0; tile_k < kt1; ++tile_k)
+         {
+-            __m256i accA[Rows][2], accB[Rows][2];
+-            for (int i = 0; i < Rows; ++i)
+-            {
+-                accA[i][0] = _mm256_setzero_si256(); accA[i][1] = _mm256_setzero_si256();
+-                accB[i][0] = _mm256_setzero_si256(); accB[i][1] = _mm256_setzero_si256();
+-            }
+-            const uint16_t* pA = pA0;
+-            const uint16_t* pB = pB0;
+-            for (int tile_k = kt0; tile_k < kt1; ++tile_k, pA += step, pB += step)
+-            {
+-                const int32_t* px = in.splat_pair + tile_k * 8;
+-                __m256i preg[avx2_planar_regs(bits, hb)];
+-                avx2_load_planar<bits, hb>(pA, preg);
+-                avx2_pair_rows_accum<bits, Rows, hb>(preg, px, kh, accA, C);
+-                avx2_load_planar<bits, hb>(pB, preg);
+-                avx2_pair_rows_accum<bits, Rows, hb>(preg, px, kh, accB, C);
+-            }
+-            if (ks)
++            const uint16_t* packed = base + static_cast<size_t>(tile_k) * step;
++            const int32_t* px = splat_pair + tile_k * 8;
++            for (int t = 0; t < width; ++t)
+             {
+-                for (int i = 0; i < Rows; ++i)
++                const uint16_t* tile = packed + t * packed_size;
++                if constexpr (!swz)
+                 {
+-                    int32_t* dst = ks->raw + i * 128 + (pair - ks->n_base) * 16;
+-                    _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + 0), accA[i][0]);
+-                    _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + 8), accA[i][1]);
+-                    _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + 16), accB[i][0]);
+-                    _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + 24), accB[i][1]);
++                    if (tile_k + pf_dist < kt1)
++                    {
++                        const char* pf = reinterpret_cast<const char*>(tile + step * pf_dist);
++                        #pragma GCC unroll 4
++                        for (int l = 0; l < pf_lines; ++l) _mm_prefetch(pf + l * 64, _MM_HINT_T0);
++                    }
+                 }
+-            }
+-            else
+-            {
+-                for (int i = 0; i < Rows; ++i)
++                if constexpr (Rows != 0)
++                {
++                    Avx2Sink<Rows> sink;
++                    sink.px = px;
++                    sink.kh = kh;
++                    #pragma GCC unroll 2
++                    for (int i = 0; i < Rows; ++i)
++                    {
++                        sink.acc[i][0] = _mm256_load_si256(reinterpret_cast<const __m256i*>(acc[t] + i * 16));
++                        sink.acc[i][1] = _mm256_load_si256(reinterpret_cast<const __m256i*>(acc[t] + i * 16 + 8));
++                    }
++                    avx2_decode_tile<bits, hb, swz, Rows>(tile, sink, C);
++                    #pragma GCC unroll 2
++                    for (int i = 0; i < Rows; ++i)
++                    {
++                        _mm256_store_si256(reinterpret_cast<__m256i*>(acc[t] + i * 16), sink.acc[i][0]);
++                        _mm256_store_si256(reinterpret_cast<__m256i*>(acc[t] + i * 16 + 8), sink.acc[i][1]);
++                    }
++                }
++                else
+                 {
+-                    const float scale = mul1_k_inv() * in.q[i];
+-                    const __m256 vscale = _mm256_set1_ps(scale);
+-                    const __m256 corr = _mm256_set1_ps(-510.0f * static_cast<float>(in.sum_x8[i]) * scale);
+-                    float* outA = tout + static_cast<size_t>(i) * mat.n + pair * 16;
+-                    float* outB = outA + 16;
+-                    _mm256_storeu_ps(outA, _mm256_fmadd_ps(_mm256_cvtepi32_ps(accA[i][0]), vscale, corr));
+-                    _mm256_storeu_ps(outA + 8, _mm256_fmadd_ps(_mm256_cvtepi32_ps(accA[i][1]), vscale, corr));
+-                    _mm256_storeu_ps(outB, _mm256_fmadd_ps(_mm256_cvtepi32_ps(accB[i][0]), vscale, corr));
+-                    _mm256_storeu_ps(outB + 8, _mm256_fmadd_ps(_mm256_cvtepi32_ps(accB[i][1]), vscale, corr));
++                    Avx2Sink<0> sink { sums };
++                    avx2_decode_tile<bits, hb, swz, 0>(tile, sink, C);
++                    avx2_accum_tile(sums, px, kh, acc[t], rows);
+                 }
+             }
+         }
+-        else
++
++        for (int i = 0; i < rows; ++i)
+         {
+-            // Rows >= 3: single-column pass avoids 16-YMM accumulator spilling; second pass hits L1/L2.
+-            // Split-K partials only ever carry Rows <= 2 (ch.m == 1).
+-            for (int col = 0; col < 2; ++col)
++            if (ks)
+             {
+-                __m256i acc[Rows][2];
+-                for (int i = 0; i < Rows; ++i)
+-                {
+-                    acc[i][0] = _mm256_setzero_si256();
+-                    acc[i][1] = _mm256_setzero_si256();
+-                }
+-                const uint16_t* p = col == 0 ? pA0 : pB0;
+-                for (int tile_k = kt0; tile_k < kt1; ++tile_k, p += step)
+-                {
+-                    const int32_t* px = in.splat_pair + tile_k * 8;
+-                    __m256i preg[avx2_planar_regs(bits, hb)];
+-                    avx2_load_planar<bits, hb>(p, preg);
+-                    avx2_pair_rows_accum<bits, Rows, hb>(preg, px, kh, acc, C);
+-                }
+-                for (int i = 0; i < Rows; ++i)
+-                {
+-                    const float scale = mul1_k_inv() * in.q[i];
+-                    const __m256 vscale = _mm256_set1_ps(scale);
+-                    const __m256 corr = _mm256_set1_ps(-510.0f * static_cast<float>(in.sum_x8[i]) * scale);
+-                    float* out = tout + static_cast<size_t>(i) * mat.n + (pair + col) * 16;
+-                    _mm256_storeu_ps(out, _mm256_fmadd_ps(_mm256_cvtepi32_ps(acc[i][0]), vscale, corr));
+-                    _mm256_storeu_ps(out + 8, _mm256_fmadd_ps(_mm256_cvtepi32_ps(acc[i][1]), vscale, corr));
+-                }
++                for (int t = 0; t < width; ++t)
++                    std::memcpy(ks->raw + i * 128 + (tn + t - ks->n_base) * 16, acc[t] + i * 16, 16 * sizeof(int32_t));
++                continue;
+             }
++            const float scale = mul1_k_inv() * in.q[i];
++            const __m256 vscale = _mm256_set1_ps(scale);
++            const __m256 corr = _mm256_set1_ps(-510.0f * static_cast<float>(in.sum_x8[i]) * scale);
++            for (int t = 0; t < width; ++t)
++                avx2_scale_out(acc[t] + i * 16, vscale, corr, tout + static_cast<size_t>(i) * mat.n + (tn + t) * 16);
+         }
+     }
+ }
+ 
+-// Without splat_pair, use the unpaired kernel for the same packed fractional layout.
+-template <int bits, int Rows>
+-void avx2_swz2_half_tiles(const MoeCpuMatrix& mat, const PreparedIn& in, float* tout, int tn0, int tn1)
++template <int bits, bool hb>
++void avx2_dispatch(const MoeCpuMatrix& mat, const PreparedIn& in, const int32_t* splat_pair, float* tout, int m,
++                   int tn0, int tn1, const KSlice* ks)
+ {
+-    if (in.splat_pair)
+-        avx2_swz2_pair<bits, Rows, true>(mat, in, tout, tn0, tn1);
+-    else
+-        avx2_swz2<bits, Rows, true>(mat, in, tout, Rows, tn0, tn1);
++    #define AVX2_ROWS(SWZ) \
++        switch (m) { \
++            case 1:  avx2_tiles<bits, hb, SWZ, 1>(mat, in, splat_pair, tout, m, tn0, tn1, ks); return; \
++            case 2:  avx2_tiles<bits, hb, SWZ, 2>(mat, in, splat_pair, tout, m, tn0, tn1, ks); return; \
++            default: avx2_tiles<bits, hb, SWZ, 0>(mat, in, splat_pair, tout, m, tn0, tn1, ks); return; }
++    if (mat.swz) AVX2_ROWS(true)
++    AVX2_ROWS(false)
++    #undef AVX2_ROWS
+ }
+ 
+ } // namespace
+ 
++// The slices are 2 x 128 int32 apart (decode_phase sizes them for the GEMV rows of one token), so
++// this and the ks path of run_tiles_avx2 take at most two rows, not CHUNK_MAX_M: more would
++// overlap the next slice
+ M1_TARGET_AVX2
+ void finish_partials_avx2(const int32_t* raw, int parts, const PreparedIn& in, float* tout, int n, int n_base)
+ {
+@@ -568,110 +344,31 @@ void finish_partials_avx2(const int32_t* raw, int parts, const PreparedIn& in, f
+     }
+ }
+ 
++// m: 1 .. CHUNK_MAX_M GEMV rows
+ void run_tiles_avx2(const MoeCpuMatrix& mat, const PreparedIn& in, float* tout, int m, int tn0, int tn1,
+                     const KSlice* ks)
+ {
+-    // The shared selectors couple group-2 with planar packing. Fractional planes
+-    // contain halfwords, not dwords: dispatch them before any integer swz branch.
+-    if (mat.hb && mat.swz)
+-    {
+-        #define AVX2_HB_SWZ2_ROWS(B) \
+-            switch (m) { \
+-                case 1: avx2_swz2_half_tiles<B, 1>(mat, in, tout, tn0, tn1); return; \
+-                case 2: avx2_swz2_half_tiles<B, 2>(mat, in, tout, tn0, tn1); return; \
+-                case 3: avx2_swz2_half_tiles<B, 3>(mat, in, tout, tn0, tn1); return; \
+-                default: avx2_swz2_half_tiles<B, 4>(mat, in, tout, tn0, tn1); return; }
+-        switch (mat.bits)
+-        {
+-            case 1: AVX2_HB_SWZ2_ROWS(1)
+-            case 2: AVX2_HB_SWZ2_ROWS(2)
+-            default: AVX2_HB_SWZ2_ROWS(3)
+-        }
+-        #undef AVX2_HB_SWZ2_ROWS
+-    }
+-    if (mat.swz && in.splat_pair)
+-    {
+-        #define AVX2_SWZ2P_ROWS(B) \
+-            switch (m) { \
+-                case 1: avx2_swz2_pair<B, 1>(mat, in, tout, tn0, tn1, ks); return; \
+-                case 2: avx2_swz2_pair<B, 2>(mat, in, tout, tn0, tn1, ks); return; \
+-                case 3: avx2_swz2_pair<B, 3>(mat, in, tout, tn0, tn1, ks); return; \
+-                default: avx2_swz2_pair<B, 4>(mat, in, tout, tn0, tn1, ks); return; }
+-        switch (mat.bits)
+-        {
+-            case 1: AVX2_SWZ2P_ROWS(1)
+-            case 2: AVX2_SWZ2P_ROWS(2)
+-            case 3: AVX2_SWZ2P_ROWS(3)
+-            case 4: AVX2_SWZ2P_ROWS(4)
+-            case 5: AVX2_SWZ2P_ROWS(5)
+-            case 6: AVX2_SWZ2P_ROWS(6)
+-            case 7: AVX2_SWZ2P_ROWS(7)
+-            default: AVX2_SWZ2P_ROWS(8)
+-        }
+-        #undef AVX2_SWZ2P_ROWS
+-    }
+-    if (mat.swz)
+-    {
+-        // Compile-time row count for two and three rows (two tokens, or one token split
+-        // into a wide pair), which lets the row guards and accumulator extent fold away.
+-        // Four rows keep the runtime bound, where the fully unrolled accumulators spill.
+-        // One row: GCC already folds the runtime guards into its best code and loses a
+-        // little to the constant; Clang needs it (its single-row runtime code keeps the
+-        // accumulators in memory)
+-        #if defined(__clang__)
+-        #define AVX2_SWZ2_ROW1(B) case 1: avx2_swz2<B, 1>(mat, in, tout, m, tn0, tn1); return;
+-        #else
+-        #define AVX2_SWZ2_ROW1(B)
+-        #endif
+-        #define AVX2_SWZ2_ROWS(B) \
+-            switch (m) { \
+-                AVX2_SWZ2_ROW1(B) \
+-                case 2: avx2_swz2<B, 2>(mat, in, tout, m, tn0, tn1); return; \
+-                case 3: avx2_swz2<B, 3>(mat, in, tout, m, tn0, tn1); return; \
+-                default: avx2_swz2<B>(mat, in, tout, m, tn0, tn1); return; }
+-        switch (mat.bits)
+-        {
+-            case 1: AVX2_SWZ2_ROWS(1)
+-            case 2: AVX2_SWZ2_ROWS(2)
+-            case 3: AVX2_SWZ2_ROWS(3)
+-            case 4: AVX2_SWZ2_ROWS(4)
+-            case 5: AVX2_SWZ2_ROWS(5)
+-            case 6: AVX2_SWZ2_ROWS(6)
+-            case 7: AVX2_SWZ2_ROWS(7)
+-            default: AVX2_SWZ2_ROWS(8)
+-        }
+-        #undef AVX2_SWZ2_ROWS
+-        #undef AVX2_SWZ2_ROW1
+-    }
++    assert(in.splat_pair != nullptr);
++    const int32_t* pair = in.splat_pair;
+     if (mat.hb)
+     {
+-        // Specialize up to three prepared rows (including wide tokens' high/low pairs);
+-        // four-row passes keep the runtime bound.
+-        #define AVX2_HB_ROWS(B) \
+-            switch (m) { \
+-                case 1: avx2_tiles<B, true, 1>(mat, in, tout, m, tn0, tn1); return; \
+-                case 2: avx2_tiles<B, true, 2>(mat, in, tout, m, tn0, tn1); return; \
+-                case 3: avx2_tiles<B, true, 3>(mat, in, tout, m, tn0, tn1); return; \
+-                default: avx2_tiles<B, true>(mat, in, tout, m, tn0, tn1); return; }
+         switch (mat.bits)
+         {
+-            case 1: AVX2_HB_ROWS(1)
+-            case 2: AVX2_HB_ROWS(2)
+-            case 3: AVX2_HB_ROWS(3)
++            case 1:  avx2_dispatch<1, true>(mat, in, pair, tout, m, tn0, tn1, ks); return;
++            case 2:  avx2_dispatch<2, true>(mat, in, pair, tout, m, tn0, tn1, ks); return;
++            default: avx2_dispatch<3, true>(mat, in, pair, tout, m, tn0, tn1, ks); return;
+         }
+-        #undef AVX2_HB_ROWS
+-        return;
+     }
+     switch (mat.bits)
+     {
+-        case 1: avx2_tiles<1, false>(mat, in, tout, m, tn0, tn1); return;
+-        case 2: avx2_tiles<2, false>(mat, in, tout, m, tn0, tn1); return;
+-        case 3: avx2_tiles<3, false>(mat, in, tout, m, tn0, tn1); return;
+-        case 4: avx2_tiles<4, false>(mat, in, tout, m, tn0, tn1); return;
+-        case 5: avx2_tiles<5, false>(mat, in, tout, m, tn0, tn1); return;
+-        case 6: avx2_tiles<6, false>(mat, in, tout, m, tn0, tn1); return;
+-        case 7: avx2_tiles<7, false>(mat, in, tout, m, tn0, tn1); return;
+-        default: avx2_tiles<8, false>(mat, in, tout, m, tn0, tn1); return;
++        case 1:  avx2_dispatch<1, false>(mat, in, pair, tout, m, tn0, tn1, ks); return;
++        case 2:  avx2_dispatch<2, false>(mat, in, pair, tout, m, tn0, tn1, ks); return;
++        case 3:  avx2_dispatch<3, false>(mat, in, pair, tout, m, tn0, tn1, ks); return;
++        case 4:  avx2_dispatch<4, false>(mat, in, pair, tout, m, tn0, tn1, ks); return;
++        case 5:  avx2_dispatch<5, false>(mat, in, pair, tout, m, tn0, tn1, ks); return;
++        case 6:  avx2_dispatch<6, false>(mat, in, pair, tout, m, tn0, tn1, ks); return;
++        case 7:  avx2_dispatch<7, false>(mat, in, pair, tout, m, tn0, tn1, ks); return;
++        default: avx2_dispatch<8, false>(mat, in, pair, tout, m, tn0, tn1, ks); return;
+     }
+ }
+ 
+diff --git a/exllamav3/exllamav3_ext/cpu/moe_mul1_avx2_planar.h b/exllamav3/exllamav3_ext/cpu/moe_mul1_avx2_planar.h
+index ab0688b4..55985819 100644
+--- a/exllamav3/exllamav3_ext/cpu/moe_mul1_avx2_planar.h
++++ b/exllamav3/exllamav3_ext/cpu/moe_mul1_avx2_planar.h
+@@ -9,95 +9,14 @@ namespace exl3_moe_cpu {
+ // Shared AVX2 planar-tile load and state extraction helpers used by both moe_mul1_avx2.cpp
+ // and moe_mul1_avx_vnni.cpp.
+ 
+-// Integer planes contain eight dwords; fractional planes contain eight chronological
+-// halfwords, widened once on load. Neither representation changes the tile byte count.
+-constexpr int avx2_planar_regs(int bits, bool hb) { return hb ? rate_k2(bits, true) : bits; }
+-
+-template <int bits, bool hb>
+-M1_TARGET_AVX2
+-M1_ALWAYS_INLINE void avx2_load_planar(const uint16_t* packed,
+-    __m256i (&preg)[avx2_planar_regs(bits, hb)])
+-{
+-    static_assert(!hb || (bits >= 1 && bits <= 3), "fractional planar rate");
+-    static_assert(tile_u16(bits, hb) == avx2_planar_regs(bits, hb) * (hb ? 8 : 16),
+-                  "planar loads exactly cover the tile");
+-    for (int i = 0; i < avx2_planar_regs(bits, hb); ++i)
+-    {
+-        if constexpr (hb)
+-            preg[i] = _mm256_cvtepu16_epi32(_mm_loadu_si128(
+-                reinterpret_cast<const __m128i*>(packed + i * 8)));
+-        else
+-            preg[i] = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(packed + i * 16));
+-    }
+-}
+-
+-template <int bits, int row, bool second_word, int half>
+-constexpr std::array<int32_t, 8> make_halfword_indices()
+-{
+-    constexpr auto inv = make_tc_perm_inv();
+-    std::array<int32_t, 8> idx{};
+-    for (int c = 0; c < 8; ++c)
+-    {
+-        const int end = state_end(bits, true, inv[row * 16 + half * 8 + c]);
+-        idx[c] = ((end - (second_word ? 1 : 16)) / 16) % tile_u16(bits, true);
+-    }
+-    return idx;
+-}
+-
+-template <int bits, int row, int half>
+-constexpr bool halfword_planar_ok()
+-{
+-    constexpr int q = rate_k2(bits, true);
+-    constexpr int count = tile_u16(bits, true);
+-    constexpr auto inv = make_tc_perm_inv();
+-    constexpr auto a = make_halfword_indices<bits, row, false, half>();
+-    constexpr auto b = make_halfword_indices<bits, row, true, half>();
+-    constexpr int shift = row_shift<bits, true, row>(half * 8) % 16;
+-    for (int c = 0; c < 8; ++c)
+-    {
+-        const int end = state_end(bits, true, inv[row * 16 + half * 8 + c]);
+-        if (a[c] < 0 || a[c] >= count || b[c] < 0 || b[c] >= count) return false;
+-        if (a[c] % q != a[0] % q || b[c] % q != b[0] % q) return false;
+-        if (a[c] / q != (a[0] / q + c) % 8 || b[c] / q != (b[0] / q + c) % 8) return false;
+-        if ((16 - end % 16) % 16 != shift ||
+-            row_shift<bits, true, row>(half * 8 + c) % 16 != shift) return false;
+-        if (a[c] != (b[c] + count - (shift != 0)) % count) return false;
+-    }
+-    return true;
+-}
+-
+-// The loader stores packed[8*(j%Q)+j/Q] = native[j xor 1]. The xor corrects
+-// little-endian dword halfword order; the bytes within each halfword are unchanged.
+-template <int bits, int row, bool second_word, int half>
++// Integer planes contain eight dwords; tile byte count is unchanged.
++template <int bits>
+ M1_TARGET_AVX2
+-M1_ALWAYS_INLINE __m256i avx2_gather_halfword_planar(const __m256i (&preg)[2 * bits + 1])
++M1_ALWAYS_INLINE void avx2_load_planar(const uint16_t* packed, __m256i (&preg)[bits])
+ {
+-    static_assert(bits >= 1 && bits <= 3 && row >= 0 && row < 16 && half >= 0 && half < 2,
+-                  "fractional half-row bounds");
+-    static_assert(halfword_planar_ok<bits, row, half>(), "fractional plane, lane or shift mismatch");
+-    constexpr int q = rate_k2(bits, true);
+-    constexpr auto idx = make_halfword_indices<bits, row, second_word, half>();
+-    if constexpr (idx[0] / q == 0) return preg[idx[0] % q];
+-    const __m256i lane = _mm256_setr_epi32(idx[0] / q, idx[1] / q, idx[2] / q, idx[3] / q,
+-                                         idx[4] / q, idx[5] / q, idx[6] / q, idx[7] / q);
+-    return _mm256_permutevar8x32_epi32(preg[idx[0] % q], lane);
+-}
+-
+-// Only the selected 16-bit half is meaningful, as in avx2_half_state_planar.
+-template <int bits, int row, int half, bool high>
+-M1_TARGET_AVX2
+-M1_ALWAYS_INLINE __m256i avx2_half_state_halfword(const __m256i (&preg)[2 * bits + 1])
+-{
+-    constexpr int shift = row_shift<bits, true, row>(half * 8) % 16;
+-    const __m256i b = avx2_gather_halfword_planar<bits, row, true, half>(preg);
+-    __m256i state = b;
+-    if constexpr (shift != 0)
+-    {
+-        const __m256i a = avx2_gather_halfword_planar<bits, row, false, half>(preg);
+-        state = _mm256_or_si256(_mm256_slli_epi32(a, 16 - shift), _mm256_srli_epi32(b, shift));
+-    }
+-    if constexpr (high) return _mm256_slli_epi32(state, 16);
+-    else return state;
++    static_assert(tile_u16(bits, false) == bits * 16, "planar loads exactly cover the tile");
++    for (int i = 0; i < bits; ++i)
++        preg[i] = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(packed + i * 16));
+ }
+ 
+ // Register holding a half-row's source dwords under the planar order: the half-row's dword
+@@ -125,8 +44,8 @@ constexpr bool planar_identity()
+     return true;
+ }
+ 
+-// One vpermd replaces avx2_gather_half's register walk: native dword w of the tile lives at
+-// planar position 8 * (w % bits) + w / bits, i.e. in register w % bits at lane w / bits
++// One vpermd per half-row: native dword w of the tile lives at planar position
++// 8 * (w % bits) + w / bits, i.e. in register w % bits at lane w / bits
+ template <int bits, int row, bool second_word, int half>
+ M1_TARGET_AVX2
+ M1_ALWAYS_INLINE __m256i avx2_gather_half_planar(const __m256i (&preg)[bits])
+@@ -159,20 +78,267 @@ M1_ALWAYS_INLINE __m256i avx2_funnel_hi(__m256i a, __m256i b)   // state in bits
+     else return _mm256_or_si256(_mm256_srli_epi32(b, s - 16), _mm256_slli_epi32(a, 48 - s));
+ }
+ 
+-template <int bits, int row, int half, bool high, bool hb = false>
++template <int bits, int row, int half, bool high>
++M1_TARGET_AVX2
++M1_ALWAYS_INLINE __m256i avx2_half_state_planar(const __m256i (&preg)[bits])
++{
++    constexpr int sft = row_shift<bits, false, row>(half * 8);
++    const __m256i b = avx2_gather_half_planar<bits, row, true, half>(preg);
++    __m256i a = b;
++    if constexpr (sft > 16) a = avx2_gather_half_planar<bits, row, false, half>(preg);
++    if constexpr (high) return avx2_funnel_hi<sft>(a, b);
++    else return avx2_funnel_lo<sft>(a, b);
++}
++
++// -------------------------------------------------------------------------------------------
++//   Fractional rates: both rows of a pair from one dword window
++//
++//   With Q = 2 * bits + 1, column c of a tile holds Q chronological halfwords, hw[Q * c ...], and
++//   16 row pairs' halves. Slot j of them (rows 2p and 2p + 1, p = j / 4 + 4 * (j % 2), column half
++//   (j / 2) % 2) ends its even state at bit j * Q + bits of the column and its odd state bits + 1
++//   later. The two states together span 17 + bits <= 20 bits, so the dword made of two consecutive
++//   halfwords usually covers both: two shifts and a blend, no variable shifts and no masking.
++//   The slots in j order walk the windows front to back, so only one or two are live at a time
++// -------------------------------------------------------------------------------------------
++
++constexpr int hb_slot_pair(int j) { return j / 4 + 4 * (j % 2); }
++constexpr int hb_slot_half(int j) { return (j / 2) % 2; }
++// End of slot j's even / odd state, in bits from the start of its column
++constexpr int hb_even_end(int bits, int j) { return j * rate_k2(bits, true) + bits; }
++constexpr int hb_odd_end(int bits, int j) { return (j + 1) * rate_k2(bits, true); }
++// Window w holds hw[Q * c + w - 1] in the high and hw[Q * c + w] in the low half of lane c (ring
++// order, so lane 0 of window 0 starts at the tile's last halfword)
++constexpr int hb_slot_window(int bits, int j) { return hb_even_end(bits, j) / 16; }
++constexpr bool hb_slot_straddles(int bits, int j)
++{
++    return hb_odd_end(bits, j) > 16 * (hb_slot_window(bits, j) + 1);
++}
++
++template <int bits>
++constexpr bool hb_slots_ok()
++{
++    constexpr auto inv = make_tc_perm_inv();
++    constexpr int col_bits = 16 * rate_k2(bits, true);
++    for (int j = 0; j < 16; ++j)
++        for (int c = 0; c < 8; ++c)
++        {
++            const int row = 2 * hb_slot_pair(j);
++            const int col = 8 * hb_slot_half(j) + c;
++            const int base = col_bits * 8 + col_bits * c;   // state_end is biased by one ring length
++            if (state_end(bits, true, inv[row * 16 + col]) != base + hb_even_end(bits, j)) return false;
++            if (state_end(bits, true, inv[(row + 1) * 16 + col]) != base + hb_odd_end(bits, j)) return false;
++        }
++    return true;
++}
++
++// Byte shuffle for one register of a native-order tile: lane half h (0 / 1) was loaded from u16
++// index start[h], and dword d of it becomes window win[d] of column col[d] + 4 * h. Native u32
++// words are big-endian in stream order: chronological halfword i is stored at u16 index i ^ 1
++template <int bits>
++constexpr std::array<int8_t, 32> make_hb_native_shuffle(std::array<int, 2> start, std::array<int, 4> col,
++                                                       std::array<int, 4> win)
++{
++    std::array<int8_t, 32> v{};
++    for (int h = 0; h < 2; ++h)
++        for (int d = 0; d < 4; ++d)
++        {
++            const int i = rate_k2(bits, true) * (col[d] + 4 * h) + win[d];
++            const int lo = (i ^ 1) - start[h], hi = ((i - 1) ^ 1) - start[h];
++            v[h * 16 + d * 4 + 0] = static_cast<int8_t>(lo * 2);
++            v[h * 16 + d * 4 + 1] = static_cast<int8_t>(lo * 2 + 1);
++            v[h * 16 + d * 4 + 2] = static_cast<int8_t>(hi * 2);
++            v[h * 16 + d * 4 + 3] = static_cast<int8_t>(hi * 2 + 1);
++        }
++    return v;
++}
++
++template <size_t N>
++constexpr bool hb_shuffle_ok(const std::array<int8_t, N>& v)
++{
++    for (int8_t b : v) if (b < 0 || b > 15) return false;
++    return true;
++}
++
++// First u16 of the 16-byte load covering column c, kept inside the tile (which may be the last of
++// the allocation)
++constexpr int hb_native_start(int bits, int c)
++{
++    const int s = (rate_k2(bits, true) * c) & ~1;
++    const int last = tile_u16(bits, true) - 8;
++    return s < last ? s : last;
++}
++
++// Columns c.. and c + 4.. of a native tile, shuffled into windows
++template <int bits, int c, int c1, int c2, int c3, int w0, int w1, int w2, int w3>
+ M1_TARGET_AVX2
+-M1_ALWAYS_INLINE __m256i avx2_half_state_planar(const __m256i (&preg)[avx2_planar_regs(bits, hb)])
++M1_ALWAYS_INLINE __m256i avx2_hb_native_cols(const uint16_t* packed)
+ {
+-    if constexpr (hb)
+-        return avx2_half_state_halfword<bits, row, half, high>(preg);
++    constexpr int s0 = hb_native_start(bits, c);
++    constexpr int s1 = hb_native_start(bits, c + 4);
++    alignas(32) static constexpr auto sh = make_hb_native_shuffle<bits>({ s0, s1 }, { c, c1, c2, c3 }, { w0, w1, w2, w3 });
++    static_assert(hb_shuffle_ok(sh), "fractional column outside its load");
++    const __m256i v = _mm256_inserti128_si256(
++        _mm256_castsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i*>(packed + s0))),
++        _mm_loadu_si128(reinterpret_cast<const __m128i*>(packed + s1)), 1);
++    return _mm256_shuffle_epi8(v, _mm256_load_si256(reinterpret_cast<const __m256i*>(sh.data())));
++}
++
++// (low half of a's lanes, high half of b's lanes): the window between a and b
++M1_TARGET_AVX2
++M1_ALWAYS_INLINE __m256i avx2_hb_between(__m256i a, __m256i b)
++{
++    const __m256i hi = _mm256_slli_epi32(a, 16);
++    const __m256i lo = _mm256_srli_epi32(b, 16);
++    return _mm256_blend_epi16(lo, hi, 0xAA);
++}
++
++// The windows of one tile. Packed layout: each comes straight from two adjacent halfword planes in
++// memory, so nothing but the current window occupies a register. Native layout: the columns are
++// transposed once, and the windows that transpose does not produce derive from their neighbours
++template <int bits, bool swz> struct Avx2HbTile;
++
++template <int bits>
++struct Avx2HbTile<bits, true>
++{
++    const uint16_t* packed;
++
++    M1_TARGET_AVX2
++    M1_ALWAYS_INLINE explicit Avx2HbTile(const uint16_t* p) : packed(p) {}
++
++    template <int w>
++    M1_TARGET_AVX2
++    M1_ALWAYS_INLINE __m256i window() const
++    {
++        constexpr int q = rate_k2(bits, true);
++        static_assert(w >= 0 && w < q, "fractional window");
++        __m256i v;
++        if constexpr (w == 0)
++        {
++            const __m128i last = _mm_loadu_si128(reinterpret_cast<const __m128i*>(packed + (q - 1) * 8));
++            v = _mm256_inserti128_si256(_mm256_castsi128_si256(_mm_alignr_epi8(last, last, 14)),
++                                        _mm_loadu_si128(reinterpret_cast<const __m128i*>(packed)), 1);
++        }
++        else
++            v = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(packed + (w - 1) * 8));
++        const __m256i sh = _mm256_setr_epi8(8, 9, 0, 1, 10, 11, 2, 3, 12, 13, 4, 5, 14, 15, 6, 7,
++                                            8, 9, 0, 1, 10, 11, 2, 3, 12, 13, 4, 5, 14, 15, 6, 7);
++        return _mm256_shuffle_epi8(_mm256_permute4x64_epi64(v, 0xD8), sh);
++    }
++};
++
++template <int bits>
++struct Avx2HbTile<bits, false>
++{
++    static constexpr int q = rate_k2(bits, true);
++    // Windows 1, 2 (1.5 bpw), 1..4 (2.5 bpw) or 1, 3, 5, 6 (3.5 bpw)
++    __m256i t[bits == 1 ? 2 : 4];
++
++    M1_TARGET_AVX2
++    M1_ALWAYS_INLINE explicit Avx2HbTile(const uint16_t* p)
++    {
++        if constexpr (bits == 1)
++        {
++            const __m256i a = avx2_hb_native_cols<bits, 0, 1, 0, 1, 1, 1, 2, 2>(p);
++            const __m256i b = avx2_hb_native_cols<bits, 2, 3, 2, 3, 1, 1, 2, 2>(p);
++            t[0] = _mm256_unpacklo_epi64(a, b);
++            t[1] = _mm256_unpackhi_epi64(a, b);
++        }
++        else
++        {
++            constexpr int w1 = bits == 2 ? 2 : 3, w2 = bits == 2 ? 3 : 5, w3 = q - 1;
++            const __m256i a = avx2_hb_native_cols<bits, 0, 0, 0, 0, 1, w1, w2, w3>(p);
++            const __m256i b = avx2_hb_native_cols<bits, 1, 1, 1, 1, 1, w1, w2, w3>(p);
++            const __m256i c = avx2_hb_native_cols<bits, 2, 2, 2, 2, 1, w1, w2, w3>(p);
++            const __m256i d = avx2_hb_native_cols<bits, 3, 3, 3, 3, 1, w1, w2, w3>(p);
++            const __m256i ab_lo = _mm256_unpacklo_epi32(a, b), ab_hi = _mm256_unpackhi_epi32(a, b);
++            const __m256i cd_lo = _mm256_unpacklo_epi32(c, d), cd_hi = _mm256_unpackhi_epi32(c, d);
++            t[0] = _mm256_unpacklo_epi64(ab_lo, cd_lo);
++            t[1] = _mm256_unpackhi_epi64(ab_lo, cd_lo);
++            t[2] = _mm256_unpacklo_epi64(ab_hi, cd_hi);
++            t[3] = _mm256_unpackhi_epi64(ab_hi, cd_hi);
++        }
++    }
++
++    template <int w>
++    M1_TARGET_AVX2
++    M1_ALWAYS_INLINE __m256i window() const
++    {
++        static_assert(w >= 0 && w < q, "fractional window");
++        if constexpr (w == 0)
++            return avx2_hb_between(_mm256_permutevar8x32_epi32(t[bits == 1 ? 1 : 3],
++                                       _mm256_setr_epi32(7, 0, 1, 2, 3, 4, 5, 6)), t[0]);
++        else if constexpr (bits < 3) return t[w - 1];
++        else if constexpr (w == 6) return t[3];
++        else if constexpr (w % 2) return t[w / 2];
++        else return avx2_hb_between(t[w / 2 - 1], t[w / 2]);
++    }
++};
++
++// Slot j's paired states: row 2p in the low, row 2p + 1 in the high half of each dword. cur / next
++// carry the windows from slot to slot; call with j = 0..15 in order
++template <int bits, bool swz, int j>
++M1_TARGET_AVX2
++M1_ALWAYS_INLINE __m256i avx2_hb_slot_states(const Avx2HbTile<bits, swz>& tile, __m256i& cur, __m256i& next)
++{
++    static_assert(hb_slots_ok<bits>(), "fractional slot order");
++    constexpr int w = hb_slot_window(bits, j);
++    constexpr bool straddles = hb_slot_straddles(bits, j);
++    if constexpr (j == 0) cur = tile.template window<w>();
++    else if constexpr (w != hb_slot_window(bits, j - 1))
++    {
++        if constexpr (hb_slot_straddles(bits, j - 1)) cur = next;
++        else cur = tile.template window<w>();
++    }
++    if constexpr (straddles) next = tile.template window<w + 1>();
++
++    constexpr int se = 16 * (w + 1) - hb_even_end(bits, j);
++    constexpr int so = 16 * (w + 1 + straddles) - hb_odd_end(bits, j);
++    static_assert(se >= 1 && se <= 16 && so >= 0 && so <= 15, "fractional state outside its window");
++    const __m256i even = _mm256_srli_epi32(cur, se);
++    const __m256i odd = _mm256_slli_epi32(straddles ? next : cur, 16 - so);
++    return _mm256_blend_epi16(even, odd, 0xAA);
++}
++
++// -------------------------------------------------------------------------------------------
++//   Integer rates in native tile order: the planar registers by permute and blend
++// -------------------------------------------------------------------------------------------
++
++template <int bits, int plane, int reg>
++constexpr int native_plane_mask()
++{
++    int m = 0;
++    for (int l = 0; l < 8; ++l) if ((plane + bits * l) / 8 == reg) m |= 1 << l;
++    return m;
++}
++
++// Lane l of plane r is native dword r + bits * l
++template <int bits, int plane, int reg = bits - 1>
++M1_TARGET_AVX2
++M1_ALWAYS_INLINE __m256i avx2_native_plane(const __m256i (&words)[bits], __m256i lanes)
++{
++    const __m256i cur = _mm256_permutevar8x32_epi32(words[reg], lanes);
++    if constexpr (reg == 0) return cur;
+     else
+     {
+-        constexpr int sft = row_shift<bits, false, row>(half * 8);
+-        const __m256i b = avx2_gather_half_planar<bits, row, true, half>(preg);
+-        __m256i a = b;
+-        if constexpr (sft > 16) a = avx2_gather_half_planar<bits, row, false, half>(preg);
+-        if constexpr (high) return avx2_funnel_hi<sft>(a, b);
+-        else return avx2_funnel_lo<sft>(a, b);
++        const __m256i rest = avx2_native_plane<bits, plane, reg - 1>(words, lanes);
++        constexpr int mask = native_plane_mask<bits, plane, reg>();
++        if constexpr (mask == 0) return rest;
++        else return _mm256_blend_epi32(rest, cur, mask);
++    }
++}
++
++template <int bits, int plane = 0>
++M1_TARGET_AVX2
++M1_ALWAYS_INLINE void avx2_native_planes(const __m256i (&words)[bits], __m256i (&preg)[bits])
++{
++    if constexpr (bits == 1) preg[0] = words[0];
++    else if constexpr (plane < bits)
++    {
++        const __m256i lanes = _mm256_setr_epi32(plane % 8, (plane + bits) % 8, (plane + 2 * bits) % 8,
++            (plane + 3 * bits) % 8, (plane + 4 * bits) % 8, (plane + 5 * bits) % 8, (plane + 6 * bits) % 8,
++            (plane + 7 * bits) % 8);
++        preg[plane] = avx2_native_plane<bits, plane>(words, lanes);
++        avx2_native_planes<bits, plane + 1>(words, preg);
+     }
+ }
+ 
+diff --git a/exllamav3/exllamav3_ext/cpu/moe_mul1_avx_vnni.cpp b/exllamav3/exllamav3_ext/cpu/moe_mul1_avx_vnni.cpp
+index a5ef29cc..57df0f61 100644
+--- a/exllamav3/exllamav3_ext/cpu/moe_mul1_avx_vnni.cpp
++++ b/exllamav3/exllamav3_ext/cpu/moe_mul1_avx_vnni.cpp
+@@ -9,168 +9,572 @@ namespace exl3_moe_cpu {
+ namespace {
+ 
+ // -------------------------------------------------------------------------------------------
+-//   256-bit VEX AVX-VNNI (Alder/Raptor/Meteor Lake, Zen 5): native vpdpbusd on band-2 planar
+-//   layout. Bit-identical to avx2_swz2 / avx2_swz2_pair (same exact integer dot product).
++//   256-bit VEX AVX-VNNI (Alder/Raptor/Meteor Lake, Zen 5): native vpdpbusd on three layouts,
++//     - integer rates on the band-2 planar layout (group-2 tiles, planar dwords),
++//     - half-integer rates on the band-2 fractional layout (group-2 tiles, halfword planes),
++//     - half-integer rates on the native layout.
++//   All read PreparedIn::splat32 and form the same exact integer sums as the AVX2 / VBMI kernels,
++//   so the outputs match bitwise. Every kernel takes 1..CHUNK_MAX_M rows and decodes a tile once
++//   for all of them.
+ // -------------------------------------------------------------------------------------------
+ 
+-template <int bits, int Rows, int row = 0>
++enum class Layout { IntPlanar, HalfPlanar, HalfNative };
++
++struct VnniConsts
++{
++    __m256i mult, mask16;
++};
++
+ M1_TARGET_AVX_VNNI
+-M1_ALWAYS_INLINE void avx_vnni_rows_accum(
+-    const __m256i (&preg)[bits], const int32_t* splat32, int k, __m256i (&acc)[Rows][2],
+-    const __m256i& mult, const __m256i& mask16)
++M1_ALWAYS_INLINE VnniConsts vnni_consts()
++{
++    return { _mm256_set1_epi32(static_cast<int32_t>(MUL1_MULT)), _mm256_set1_epi32(0xffff) };
++}
++
++// More rows than this do not fit the 16 ymm registers next to the decode: the hashed products go
++// through a small L1 buffer and the remaining rows accumulate from there
++constexpr int REG_ROWS = 4;
++// k-tiles per buffered block, 32 products (1 KB) each for either column of a pair
++constexpr int PROD_BLOCK = 4;
++constexpr int PRODS_PER_TILE = 32;
++
++M1_TARGET_AVX_VNNI
++M1_ALWAYS_INLINE __m256i dpbusd_vex(__m256i acc, __m256i u8, __m256i s8)
+ {
+-    if constexpr (row < 16)
+-    {
+-        const __m256i st_lo = avx2_half_state_planar<bits, row, 0, false, false>(preg);
+-        const __m256i st_hi = avx2_half_state_planar<bits, row, 1, false, false>(preg);
+-        __m256i codes_lo = st_lo;
+-        if constexpr (row_shift<bits, false, row>(0) != 16) codes_lo = _mm256_and_si256(st_lo, mask16);
+-        __m256i codes_hi = st_hi;
+-        if constexpr (row_shift<bits, false, row>(8) != 16) codes_hi = _mm256_and_si256(st_hi, mask16);
+-        const __m256i prod_lo = _mm256_mullo_epi32(codes_lo, mult);
+-        const __m256i prod_hi = _mm256_mullo_epi32(codes_hi, mult);
+-        #pragma GCC unroll 4
+-        for (int i = 0; i < Rows; ++i)
+-        {
+-            const __m256i xs = _mm256_set1_epi32(splat32[static_cast<size_t>(i) * k + row]);
+ #if defined(_MSC_VER) && !defined(__clang__)
+-            // MSVC requires the _avx_ intrinsic to emit VEX-encoded AVX-VNNI instead of EVEX AVX-512VL+VNNI
+-            acc[i][0] = _mm256_dpbusd_avx_epi32(acc[i][0], prod_lo, xs);
+-            acc[i][1] = _mm256_dpbusd_avx_epi32(acc[i][1], prod_hi, xs);
++    // MSVC requires the _avx_ intrinsic to emit VEX-encoded AVX-VNNI instead of EVEX AVX-512VL+VNNI
++    return _mm256_dpbusd_avx_epi32(acc, u8, s8);
+ #else
+-            acc[i][0] = _mm256_dpbusd_epi32(acc[i][0], prod_lo, xs);
+-            acc[i][1] = _mm256_dpbusd_epi32(acc[i][1], prod_hi, xs);
++    return _mm256_dpbusd_epi32(acc, u8, s8);
+ #endif
++}
++
++// One tile row's products into token rows i .. Rows - 1. Recursive rather than a loop: GCC unrolls
++// loops too late to move the accumulator array into registers
++template <int Rows, int i = 0>
++M1_TARGET_AVX_VNNI
++M1_ALWAYS_INLINE void vnni_accum(const __m256i& prod_lo, const __m256i& prod_hi, const int32_t* splat32, int k,
++                                 __m256i (&acc)[Rows][2])
++{
++    if constexpr (i < Rows)
++    {
++        const __m256i xs = _mm256_set1_epi32(splat32[static_cast<size_t>(i) * k]);
++        acc[i][0] = dpbusd_vex(acc[i][0], prod_lo, xs);
++        acc[i][1] = dpbusd_vex(acc[i][1], prod_hi, xs);
++#if defined(__GNUC__) || defined(__clang__)
++        // Keep accumulators in registers in program order (prevents Clang from spilling acc on stack)
++        asm("" : "+x"(acc[i][0]));
++        asm("" : "+x"(acc[i][1]));
++#endif
++        vnni_accum<Rows, i + 1>(prod_lo, prod_hi, splat32, k, acc);
++    }
++}
++
++// Hash one tile row's 16 states and accumulate it into Rows token rows. With Store the products
++// are kept in prod[2 * row], prod[2 * row + 1] for the rows past REG_ROWS
++template <int Rows, bool Store, int row>
++M1_TARGET_AVX_VNNI
++M1_ALWAYS_INLINE void vnni_accum_row(__m256i codes_lo, __m256i codes_hi, const int32_t* splat32, int k,
++                                     __m256i (&acc)[Rows][2], const VnniConsts& C, __m256i* prod)
++{
++    const __m256i prod_lo = _mm256_mullo_epi32(codes_lo, C.mult);
++    const __m256i prod_hi = _mm256_mullo_epi32(codes_hi, C.mult);
++    if constexpr (Store)
++    {
++        _mm256_store_si256(prod + 2 * row, prod_lo);
++        _mm256_store_si256(prod + 2 * row + 1, prod_hi);
++    }
++    vnni_accum<Rows>(prod_lo, prod_hi, splat32 + row, k, acc);
++}
++
++// Rows past REG_ROWS: one tile row's stored products
++template <int Rows>
++M1_TARGET_AVX_VNNI
++M1_ALWAYS_INLINE void vnni_accum_stored(const __m256i* prod, const int32_t* splat32, int k, __m256i (&acc)[Rows][2])
++{
++    vnni_accum<Rows>(_mm256_load_si256(prod), _mm256_load_si256(prod + 1), splat32, k, acc);
++}
++
++// -------------------------------------------------------------------------------------------
++//   Integer rates
++// -------------------------------------------------------------------------------------------
++
++template <int bits, int Rows, bool Store, int row = 0>
++M1_TARGET_AVX_VNNI
++M1_ALWAYS_INLINE void vnni_int_rows(const __m256i (&preg)[bits], const int32_t* splat32, int k,
++                                    __m256i (&acc)[Rows][2], const VnniConsts& C, __m256i* prod)
++{
++    if constexpr (row < 16)
++    {
++        __m256i codes_lo = avx2_half_state_planar<bits, row, 0, false>(preg);
++        __m256i codes_hi = avx2_half_state_planar<bits, row, 1, false>(preg);
++        if constexpr (row_shift<bits, false, row>(0) != 16) codes_lo = _mm256_and_si256(codes_lo, C.mask16);
++        if constexpr (row_shift<bits, false, row>(8) != 16) codes_hi = _mm256_and_si256(codes_hi, C.mask16);
++        vnni_accum_row<Rows, Store, row>(codes_lo, codes_hi, splat32, k, acc, C, prod);
++        vnni_int_rows<bits, Rows, Store, row + 1>(preg, splat32, k, acc, C, prod);
++    }
++}
++
++// -------------------------------------------------------------------------------------------
++//   Half-integer rates
++//
++//   Number a tile's halfwords in bit order, H(j) = native[j ^ 1], and let Q = 2 * bits + 1. The 8
++//   columns of a half-row sit Q halfwords apart, so with the windows
++//       V(e)[c] = H(Q * c + e - 1) << 16 | H(Q * c + e),    e = 0 .. Q - 1 (H(-1) wraps around)
++//   every half-row's states are one V(e) shifted right by 0..15 and masked, with no permute.
++//   A V(e) serves 32 / Q half-rows on average. The rows run in bit order rather than row order
++//   (the sums are exact, so the order is free): the windows are then built on demand and only the
++//   last few are live, where all Q at once would spill at 3.5 bits.
++// -------------------------------------------------------------------------------------------
++
++// Tile row at step p of the bit order. Its half 0 column 0 is state hb_t0(p), half 1 is 4 further on
++constexpr int hb_t0(int p) { return (p / 4) * 8 + p % 4; }
++constexpr int hb_row(int p) { return make_tc_perm()[hb_t0(p)] / 16; }
++constexpr int hb_end(int bits, int t) { return ((t + 1) * rate_k2(bits, true)) >> 1; }
++constexpr int hb_window(int bits, int t) { return (hb_end(bits, t) + 15) / 16 - 1; }
++constexpr int hb_shift(int bits, int t) { return 16 * (hb_window(bits, t) + 1) - hb_end(bits, t); }
++
++constexpr bool hb_order_ok(int bits)
++{
++    const auto perm = make_tc_perm();
++    int seen = 0;
++    for (int p = 0; p < 16; ++p)
++    {
++        const int t = hb_t0(p), row = hb_row(p);
++        seen |= 1 << row;
++        for (int c = 0; c < 8; ++c)
++        {
++            if (perm[t + 32 * c] != row * 16 + c || perm[t + 4 + 32 * c] != row * 16 + 8 + c) return false;
++            // state t + 32 c ends Q halfwords per column later: same shift, lane c of the same window
++            if (hb_end(bits, t + 32 * c) != hb_end(bits, t) + 16 * rate_k2(bits, true) * c) return false;
+         }
+-        avx_vnni_rows_accum<bits, Rows, row + 1>(preg, splat32, k, acc, mult, mask16);
++        if (hb_window(bits, t + 4) >= rate_k2(bits, true)) return false;
+     }
++    return seen == 0xffff;
++}
++
++// Native layout, windows 4 * g .. 4 * g + 3: lane c takes them from the 16 bytes at dword
++// hb_chunk(bits, g, c). Dword -1 is the ring's last one; the clamp keeps the load inside the tile
++constexpr int hb_chunk(int bits, int g, int c)
++{
++    const int q = rate_k2(bits, true);
++    const int first = q * c + 4 * g - 1;                // halfword H(first) opens the chunk
++    const int dword = (first + 2) / 2 - 1;              // floor(first / 2) for first >= -1
++    return dword < 4 * q - 4 ? dword : 4 * q - 4;
+ }
+ 
+-template <int bits, int Rows>
++// Byte shuffle for lanes c and c + 4, building each lane's windows as four dwords
++template <int bits, int g, int c>
++constexpr std::array<int8_t, 32> make_hb_shuffle()
++{
++    std::array<int8_t, 32> s{};
++    constexpr int q = rate_k2(bits, true);
++    for (int half = 0; half < 2; ++half)
++        for (int j = 0; j < 4; ++j)
++        {
++            const int col = c + 4 * half, e = 4 * g + j;
++            for (int b = 0; b < 4; ++b)
++            {
++                int src = -128;
++                if (e < q)
++                {
++                    const int h = q * col + e - (b >= 2 ? 1 : 0);
++                    const int native = h >= 0 ? (h ^ 1) : -2;       // H(-1) opens dword -1
++                    src = 2 * native + (b & 1) - 4 * hb_chunk(bits, g, col);
++                    if (src < 0 || src > 15) src = 127;             // rejected below
++                }
++                s[half * 16 + j * 4 + b] = static_cast<int8_t>(src);
++            }
++        }
++    return s;
++}
++
++template <int bits, int g, int c>
++constexpr bool hb_shuffle_ok()
++{
++    constexpr auto s = make_hb_shuffle<bits, g, c>();
++    for (int i = 0; i < 32; ++i)
++        if (s[i] == 127) return false;
++    return hb_chunk(bits, g, c) >= (c == 0 && g == 0 ? -1 : 0) && hb_chunk(bits, g, c + 4) >= 0;
++}
++
++template <int bits, int g, int c>
+ M1_TARGET_AVX_VNNI
+-void avx_vnni_swz2(const MoeCpuMatrix& mat, const PreparedIn& in, float* tout, int tn0, int tn1,
+-                   const KSlice* ks = nullptr)
++M1_ALWAYS_INLINE __m256i hb_native_lanes(const uint16_t* packed)
+ {
+-    const int tiles_k = mat.k / 16;
++    static_assert(hb_shuffle_ok<bits, g, c>(), "native half-rate window outside its 16-byte chunk");
++    alignas(32) static constexpr auto shuf = make_hb_shuffle<bits, g, c>();
++    constexpr int d0 = hb_chunk(bits, g, c), d1 = hb_chunk(bits, g, c + 4);
++    __m128i lo;
++    if constexpr (d0 < 0)
++        lo = _mm_alignr_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(packed)),
++                             _mm_loadu_si128(reinterpret_cast<const __m128i*>(packed + tile_u16(bits, true) - 8)), 12);
++    else
++        lo = _mm_loadu_si128(reinterpret_cast<const __m128i*>(packed + 2 * d0));
++    const __m256i x = _mm256_inserti128_si256(_mm256_castsi128_si256(lo),
++        _mm_loadu_si128(reinterpret_cast<const __m128i*>(packed + 2 * d1)), 1);
++    return _mm256_shuffle_epi8(x, _mm256_load_si256(reinterpret_cast<const __m256i*>(shuf.data())));
++}
++
++// Windows in place after a refill that started with Have of them
++template <int bits, bool swz>
++constexpr int hb_refill(int have)
++{
++    const int next = have + (swz ? 1 : 4);
++    return next < rate_k2(bits, true) ? next : rate_k2(bits, true);
++}
++
++// Builds the next window(s) from Have on: one halfword plane at a time on the planar layout (h
++// carries the previous plane), a 4 x 4 dword transpose per four windows on the native one
++template <int bits, bool swz, int Have>
++M1_TARGET_AVX_VNNI
++M1_ALWAYS_INLINE void hb_load_windows(const uint16_t* packed, __m256i (&v)[2 * bits + 1], __m256i& h)
++{
++    constexpr int q = rate_k2(bits, true);
++    if constexpr (swz)
++    {
++        if constexpr (Have == 0)
++        {
++            // H(Q * c - 1) is the last plane, one lane on
++            const __m128i last = _mm_loadu_si128(reinterpret_cast<const __m128i*>(packed + (q - 1) * 8));
++            h = _mm256_cvtepu16_epi32(_mm_alignr_epi8(last, last, 14));
++        }
++        const __m256i cur = _mm256_cvtepu16_epi32(
++            _mm_loadu_si128(reinterpret_cast<const __m128i*>(packed + Have * 8)));
++        v[Have] = _mm256_or_si256(_mm256_slli_epi32(h, 16), cur);
++        h = cur;
++    }
++    else
++    {
++        constexpr int g = Have / 4;
++        const __m256i y0 = hb_native_lanes<bits, g, 0>(packed);
++        const __m256i y1 = hb_native_lanes<bits, g, 1>(packed);
++        const __m256i y2 = hb_native_lanes<bits, g, 2>(packed);
++        const __m256i y3 = hb_native_lanes<bits, g, 3>(packed);
++        const __m256i lo01 = _mm256_unpacklo_epi32(y0, y1), lo23 = _mm256_unpacklo_epi32(y2, y3);
++        v[Have] = _mm256_unpacklo_epi64(lo01, lo23);
++        if constexpr (Have + 1 < q) v[Have + 1] = _mm256_unpackhi_epi64(lo01, lo23);
++        if constexpr (Have + 2 < q)
++        {
++            const __m256i hi01 = _mm256_unpackhi_epi32(y0, y1), hi23 = _mm256_unpackhi_epi32(y2, y3);
++            v[Have + 2] = _mm256_unpacklo_epi64(hi01, hi23);
++            if constexpr (Have + 3 < q) v[Have + 3] = _mm256_unpackhi_epi64(hi01, hi23);
++        }
++    }
++}
++
++template <int bits, bool swz, int Rows, bool Store, int p = 0, int Have = 0>
++M1_TARGET_AVX_VNNI
++M1_ALWAYS_INLINE void vnni_half_rows(const uint16_t* packed, __m256i (&v)[2 * bits + 1], __m256i& h,
++                                     const int32_t* splat32, int k, __m256i (&acc)[Rows][2],
++                                     const VnniConsts& C, __m256i* prod)
++{
++    static_assert(hb_order_ok(bits), "half-integer rate: bit order does not match the tile permutation");
++    if constexpr (p < 16)
++    {
++        constexpr int t = hb_t0(p);
++        constexpr int e_lo = hb_window(bits, t), e_hi = hb_window(bits, t + 4);
++        if constexpr (Have <= e_hi)
++        {
++            hb_load_windows<bits, swz, Have>(packed, v, h);
++            vnni_half_rows<bits, swz, Rows, Store, p, hb_refill<bits, swz>(Have)>(
++                packed, v, h, splat32, k, acc, C, prod);
++        }
++        else
++        {
++            const __m256i codes_lo = _mm256_and_si256(_mm256_srli_epi32(v[e_lo], hb_shift(bits, t)), C.mask16);
++            const __m256i codes_hi = _mm256_and_si256(_mm256_srli_epi32(v[e_hi], hb_shift(bits, t + 4)), C.mask16);
++            vnni_accum_row<Rows, Store, hb_row(p)>(codes_lo, codes_hi, splat32, k, acc, C, prod);
++            vnni_half_rows<bits, swz, Rows, Store, p + 1, Have>(packed, v, h, splat32, k, acc, C, prod);
++        }
++    }
++}
++
++// -------------------------------------------------------------------------------------------
++//   Tile traversal
++// -------------------------------------------------------------------------------------------
++
++template <Layout L, int bits, int Rows, bool Store = false>
++M1_TARGET_AVX_VNNI
++M1_ALWAYS_INLINE void vnni_tile(const uint16_t* packed, const int32_t* splat32, int k,
++                                __m256i (&acc)[Rows][2], const VnniConsts& C, __m256i* prod = nullptr)
++{
++    if constexpr (L == Layout::IntPlanar)
++    {
++        __m256i preg[bits];
++        avx2_load_planar<bits>(packed, preg);
++        vnni_int_rows<bits, Rows, Store>(preg, splat32, k, acc, C, prod);
++    }
++    else
++    {
++        __m256i v[2 * bits + 1], h;
++        vnni_half_rows<bits, L == Layout::HalfPlanar, Rows, Store>(packed, v, h, splat32, k, acc, C, prod);
++    }
++}
++
++template <int Rows, int i = 0>
++M1_TARGET_AVX_VNNI
++M1_ALWAYS_INLINE void vnni_zero(__m256i (&acc)[Rows][2])
++{
++    if constexpr (i < Rows)
++    {
++        acc[i][0] = _mm256_setzero_si256();
++        acc[i][1] = _mm256_setzero_si256();
++        vnni_zero<Rows, i + 1>(acc);
++    }
++}
++
++// One tile column's accumulators for token rows row0 .. row0 + Rows - 1: scaled into tout, or raw
++// into a split-K slice's partials. Those hold two GEMV rows (one token, see forward_layer_raw)
++template <int Rows>
++M1_TARGET_AVX_VNNI
++M1_ALWAYS_INLINE void vnni_finish(const __m256i (&acc)[Rows][2], const PreparedIn& in, float* tout, int n,
++                                  int tile_n, int row0, const KSlice* ks)
++{
++    #pragma GCC unroll 4
++    for (int i = 0; i < Rows; ++i)
++    {
++        if (ks)
++        {
++            int32_t* dst = ks->raw + (row0 + i) * 128 + (tile_n - ks->n_base) * 16;
++            _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst), acc[i][0]);
++            _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + 8), acc[i][1]);
++            continue;
++        }
++        const float scale = mul1_k_inv() * in.q[row0 + i];
++        const __m256 vscale = _mm256_set1_ps(scale);
++        const __m256 corr = _mm256_set1_ps(-510.0f * static_cast<float>(in.sum_x8[row0 + i]) * scale);
++        float* out = tout + static_cast<size_t>(row0 + i) * n + tile_n * 16;
++        _mm256_storeu_ps(out, _mm256_fmadd_ps(_mm256_cvtepi32_ps(acc[i][0]), vscale, corr));
++        _mm256_storeu_ps(out + 8, _mm256_fmadd_ps(_mm256_cvtepi32_ps(acc[i][1]), vscale, corr));
++    }
++}
++
++// The native k-stream strides a whole tile row per step, past what the HW prefetcher tracks (see
++// avx2_tiles): fetch both columns of the pair four steps ahead. The banded layouts are sequential
++template <Layout L, int bits>
++M1_TARGET_AVX_VNNI
++M1_ALWAYS_INLINE void vnni_prefetch(const uint16_t* packed, size_t step)
++{
++    if constexpr (L == Layout::HalfNative)
++    {
++        constexpr int bytes = 2 * 2 * tile_u16(bits, true);
++        const char* pf = reinterpret_cast<const char*>(packed + 4 * step);
++        #pragma GCC unroll 4
++        for (int l = 0; l < (bytes + 63) / 64; ++l) _mm_prefetch(pf + l * 64, _MM_HINT_T0);
++    }
++}
++
++// The block passes are out of line, on local copies of the accumulators: inlined next to each other
++// GCC runs out of registers and keeps some of the accumulators on the stack
++template <int Rows, int i = 0>
++M1_TARGET_AVX_VNNI
++M1_ALWAYS_INLINE void vnni_copy(__m256i (&dst)[Rows][2], const __m256i (&src)[Rows][2])
++{
++    if constexpr (i < Rows)
++    {
++        dst[i][0] = src[i][0];
++        dst[i][1] = src[i][1];
++        vnni_copy<Rows, i + 1>(dst, src);
++    }
++}
++
++template <Layout L, int bits, bool Prefetch>
++M1_TARGET_AVX_VNNI
++M1_NOINLINE void vnni_block_decode(const uint16_t* packed, size_t step, int tiles, int rem_tiles,
++                                   const int32_t* splat32, int k, __m256i (&acc)[REG_ROWS][2], __m256i* prod)
++{
++    const VnniConsts C = vnni_consts();
++    __m256i a[REG_ROWS][2];
++    vnni_copy(a, acc);
++    for (int i = 0; i < tiles; ++i)
++    {
++        const uint16_t* p = packed + static_cast<size_t>(i) * step;
++        if constexpr (Prefetch)
++            if (i + 4 < rem_tiles) vnni_prefetch<L, bits>(p, step);
++        vnni_tile<L, bits, REG_ROWS, true>(p, splat32 + i * 16, k, a, C, prod + i * PRODS_PER_TILE);
++    }
++    vnni_copy(acc, a);
++}
++
++template <int Rows>
++M1_TARGET_AVX_VNNI
++M1_NOINLINE void vnni_block_stored(const __m256i* prod, int tiles, const int32_t* splat32, int k,
++                                   __m256i (&acc)[Rows][2])
++{
++    __m256i a[Rows][2];
++    vnni_copy(a, acc);
++    for (int row = 0; row < tiles * 16; ++row) vnni_accum_stored(prod + 2 * row, splat32 + row, k, a);
++    vnni_copy(acc, a);
++}
++
++template <int Rows>
++M1_TARGET_AVX_VNNI
++M1_NOINLINE void vnni_block_stored_pair(const __m256i* prodA, const __m256i* prodB, int tiles,
++                                        const int32_t* splat32, int k, __m256i (&accA)[Rows][2],
++                                        __m256i (&accB)[Rows][2])
++{
++    __m256i a[Rows][2], b[Rows][2];
++    vnni_copy(a, accA);
++    vnni_copy(b, accB);
++    for (int row = 0; row < tiles * 16; ++row)
++    {
++        vnni_accum_stored(prodA + 2 * row, splat32 + row, k, a);
++        vnni_accum_stored(prodB + 2 * row, splat32 + row, k, b);
++    }
++    vnni_copy(accA, a);
++    vnni_copy(accB, b);
++}
++
++// Two adjacent tile columns per step of the outer loop. tn0 and tn1 are even: every caller splits
++// the output in 8-tile groups
++template <Layout L, int bits, int Rows>
++M1_TARGET_AVX_VNNI
++void vnni_tiles(const MoeCpuMatrix& mat, const PreparedIn& in, float* tout, int tn0, int tn1, const KSlice* ks)
++{
++    static_assert(Rows >= 1 && Rows <= CHUNK_MAX_M && CHUNK_MAX_M <= 2 * REG_ROWS, "AVX-VNNI row extent");
++    constexpr int packed_size = tile_u16(bits, L != Layout::IntPlanar);
++    const int k = mat.k;
++    const int tiles_k = k / 16;
+     const int kt0 = ks ? ks->kt0 : 0;
+     const int kt1 = ks ? ks->kt1 : tiles_k;
+-    constexpr int packed_size = tile_u16(bits, false);
+-    const __m256i mult = _mm256_set1_epi32(static_cast<int32_t>(MUL1_MULT));
+-    const __m256i mask16 = _mm256_set1_epi32(0xffff);
+-    const size_t step = static_cast<size_t>(2) * packed_size;
++    // u16 per k-step, and from one column pair to the next
++    const size_t step = static_cast<size_t>(L == Layout::HalfNative ? mat.n / 16 : 2) * packed_size;
++    const size_t pair_step = static_cast<size_t>(L == Layout::HalfNative ? 1 : tiles_k) * 2 * packed_size;
++    const VnniConsts C = vnni_consts();
+ 
+     for (int pair = tn0; pair < tn1; pair += 2)
+     {
+-        const uint16_t* pA0 = mat.trellis
+-            + static_cast<size_t>(pair >> 1) * tiles_k * 2 * packed_size
+-            + static_cast<size_t>(kt0) * step;
+-        const uint16_t* pB0 = pA0 + packed_size;
++        const uint16_t* pair_base = mat.trellis + static_cast<size_t>(pair >> 1) * pair_step;
+         if constexpr (Rows <= 2)
+         {
+             __m256i accA[Rows][2], accB[Rows][2];
+-            for (int i = 0; i < Rows; ++i)
+-            {
+-                accA[i][0] = _mm256_setzero_si256(); accA[i][1] = _mm256_setzero_si256();
+-                accB[i][0] = _mm256_setzero_si256(); accB[i][1] = _mm256_setzero_si256();
+-            }
+-            const uint16_t* pA = pA0;
+-            const uint16_t* pB = pB0;
+-            for (int tile_k = kt0; tile_k < kt1; ++tile_k, pA += step, pB += step)
++            vnni_zero(accA);
++            vnni_zero(accB);
++            for (int tile_k = kt0; tile_k < kt1; ++tile_k)
+             {
++                const uint16_t* packed = pair_base + static_cast<size_t>(tile_k) * step;
+                 const int32_t* sp = in.splat32 + tile_k * 16;
+-                __m256i preg[bits];
+-                avx2_load_planar<bits, false>(pA, preg);
+-                avx_vnni_rows_accum<bits, Rows>(preg, sp, mat.k, accA, mult, mask16);
+-                avx2_load_planar<bits, false>(pB, preg);
+-                avx_vnni_rows_accum<bits, Rows>(preg, sp, mat.k, accB, mult, mask16);
+-            }
+-            if (ks)
+-            {
+-                for (int i = 0; i < Rows; ++i)
+-                {
+-                    int32_t* dst = ks->raw + i * 128 + (pair - ks->n_base) * 16;
+-                    _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + 0), accA[i][0]);
+-                    _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + 8), accA[i][1]);
+-                    _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + 16), accB[i][0]);
+-                    _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + 24), accB[i][1]);
+-                }
++                if (tile_k + 4 < kt1) vnni_prefetch<L, bits>(packed, step);
++                vnni_tile<L, bits, Rows>(packed, sp, k, accA, C);
++                vnni_tile<L, bits, Rows>(packed + packed_size, sp, k, accB, C);
+             }
+-            else
++            vnni_finish(accA, in, tout, mat.n, pair, 0, ks);
++            vnni_finish(accB, in, tout, mat.n, pair + 1, 0, ks);
++        }
++        else if constexpr (Rows <= REG_ROWS)
++        {
++            // One column per pass, which is as many accumulators as fit; the second pass finds its
++            // tiles in L1/L2. Split-K never gets here: its partials hold two rows
++            for (int col = 0; col < 2; ++col)
+             {
+-                for (int i = 0; i < Rows; ++i)
++                __m256i acc[Rows][2];
++                vnni_zero(acc);
++                for (int tile_k = kt0; tile_k < kt1; ++tile_k)
+                 {
+-                    const float scale = mul1_k_inv() * in.q[i];
+-                    const __m256 vscale = _mm256_set1_ps(scale);
+-                    const __m256 corr = _mm256_set1_ps(-510.0f * static_cast<float>(in.sum_x8[i]) * scale);
+-                    float* outA = tout + static_cast<size_t>(i) * mat.n + pair * 16;
+-                    float* outB = outA + 16;
+-                    _mm256_storeu_ps(outA, _mm256_fmadd_ps(_mm256_cvtepi32_ps(accA[i][0]), vscale, corr));
+-                    _mm256_storeu_ps(outA + 8, _mm256_fmadd_ps(_mm256_cvtepi32_ps(accA[i][1]), vscale, corr));
+-                    _mm256_storeu_ps(outB, _mm256_fmadd_ps(_mm256_cvtepi32_ps(accB[i][0]), vscale, corr));
+-                    _mm256_storeu_ps(outB + 8, _mm256_fmadd_ps(_mm256_cvtepi32_ps(accB[i][1]), vscale, corr));
++                    const uint16_t* packed = pair_base + static_cast<size_t>(tile_k) * step + col * packed_size;
++                    if (col == 0 && tile_k + 4 < kt1) vnni_prefetch<L, bits>(packed, step);
++                    vnni_tile<L, bits, Rows>(packed, in.splat32 + tile_k * 16, k, acc, C);
+                 }
++                vnni_finish(acc, in, tout, mat.n, pair + col, 0, nullptr);
+             }
+         }
+         else
+         {
+-            // Rows >= 3: single-column pass avoids 16-YMM accumulator spilling; second pass hits L1/L2
++            // Decode a block of k-tiles into the first REG_ROWS rows, one column at a time, then add
++            // the other rows from its stored products. Up to two of those run both columns in one
++            // pass: a single column would leave the vpdpbusd chains bound by their latency
++            constexpr int Rest = Rows - REG_ROWS;
++            alignas(32) __m256i prod[2][PROD_BLOCK * PRODS_PER_TILE];
++            __m256i acc[2][REG_ROWS][2], rest[2][Rest][2];
+             for (int col = 0; col < 2; ++col)
+             {
+-                __m256i acc[Rows][2];
+-                for (int i = 0; i < Rows; ++i)
+-                {
+-                    acc[i][0] = _mm256_setzero_si256();
+-                    acc[i][1] = _mm256_setzero_si256();
+-                }
+-                const uint16_t* p = col == 0 ? pA0 : pB0;
+-                for (int tile_k = kt0; tile_k < kt1; ++tile_k, p += step)
+-                {
+-                    const int32_t* sp = in.splat32 + tile_k * 16;
+-                    __m256i preg[bits];
+-                    avx2_load_planar<bits, false>(p, preg);
+-                    avx_vnni_rows_accum<bits, Rows>(preg, sp, mat.k, acc, mult, mask16);
+-                }
+-                for (int i = 0; i < Rows; ++i)
++                vnni_zero(acc[col]);
++                vnni_zero(rest[col]);
++            }
++            for (int block = kt0; block < kt1; block += PROD_BLOCK)
++            {
++                const int rem = kt1 - block;
++                const int tiles = std::min(PROD_BLOCK, rem);
++                const uint16_t* packed = pair_base + static_cast<size_t>(block) * step;
++                const int32_t* splat = in.splat32 + block * 16;
++                const int32_t* splat_rest = splat + static_cast<size_t>(REG_ROWS) * k;
++                vnni_block_decode<L, bits, true>(packed, step, tiles, rem, splat, k, acc[0], prod[0]);
++                vnni_block_decode<L, bits, false>(packed + packed_size, step, tiles, rem, splat, k, acc[1], prod[1]);
++                if constexpr (Rest <= 2)
++                    vnni_block_stored_pair<Rest>(prod[0], prod[1], tiles, splat_rest, k, rest[0], rest[1]);
++                else
+                 {
+-                    const float scale = mul1_k_inv() * in.q[i];
+-                    const __m256 vscale = _mm256_set1_ps(scale);
+-                    const __m256 corr = _mm256_set1_ps(-510.0f * static_cast<float>(in.sum_x8[i]) * scale);
+-                    float* out = tout + static_cast<size_t>(i) * mat.n + (pair + col) * 16;
+-                    _mm256_storeu_ps(out, _mm256_fmadd_ps(_mm256_cvtepi32_ps(acc[i][0]), vscale, corr));
+-                    _mm256_storeu_ps(out + 8, _mm256_fmadd_ps(_mm256_cvtepi32_ps(acc[i][1]), vscale, corr));
++                    vnni_block_stored<Rest>(prod[0], tiles, splat_rest, k, rest[0]);
++                    vnni_block_stored<Rest>(prod[1], tiles, splat_rest, k, rest[1]);
+                 }
+             }
++            for (int col = 0; col < 2; ++col)
++            {
++                vnni_finish(acc[col], in, tout, mat.n, pair + col, 0, nullptr);
++                vnni_finish(rest[col], in, tout, mat.n, pair + col, REG_ROWS, nullptr);
++            }
+         }
+     }
+ }
+ 
++template <Layout L, int bits>
++void vnni_dispatch_rows(const MoeCpuMatrix& mat, const PreparedIn& in, float* tout, int m, int tn0, int tn1,
++                        const KSlice* ks)
++{
++    switch (m)
++    {
++        case 1: vnni_tiles<L, bits, 1>(mat, in, tout, tn0, tn1, ks); return;
++        case 2: vnni_tiles<L, bits, 2>(mat, in, tout, tn0, tn1, ks); return;
++        case 3: vnni_tiles<L, bits, 3>(mat, in, tout, tn0, tn1, ks); return;
++        case 4: vnni_tiles<L, bits, 4>(mat, in, tout, tn0, tn1, ks); return;
++        case 5: vnni_tiles<L, bits, 5>(mat, in, tout, tn0, tn1, ks); return;
++        case 6: vnni_tiles<L, bits, 6>(mat, in, tout, tn0, tn1, ks); return;
++        case 7: vnni_tiles<L, bits, 7>(mat, in, tout, tn0, tn1, ks); return;
++        default: vnni_tiles<L, bits, 8>(mat, in, tout, tn0, tn1, ks); return;
++    }
++}
++
++template <Layout L>
++void vnni_dispatch_half(const MoeCpuMatrix& mat, const PreparedIn& in, float* tout, int m, int tn0, int tn1,
++                        const KSlice* ks)
++{
++    switch (mat.bits)
++    {
++        case 1: vnni_dispatch_rows<L, 1>(mat, in, tout, m, tn0, tn1, ks); return;
++        case 2: vnni_dispatch_rows<L, 2>(mat, in, tout, m, tn0, tn1, ks); return;
++        default: vnni_dispatch_rows<L, 3>(mat, in, tout, m, tn0, tn1, ks); return;
++    }
++}
++
+ } // namespace
+ 
++// Needs splat32 filled for every half-integer matrix as well as the swizzled integer ones
+ void run_tiles_avx_vnni(const MoeCpuMatrix& mat, const PreparedIn& in, float* tout, int m, int tn0, int tn1,
+                         const KSlice* ks)
+ {
+-    if (mat.swz && !mat.hb)
++    if (mat.hb)
++    {
++        if (mat.swz) vnni_dispatch_half<Layout::HalfPlanar>(mat, in, tout, m, tn0, tn1, ks);
++        else         vnni_dispatch_half<Layout::HalfNative>(mat, in, tout, m, tn0, tn1, ks);
++        return;
++    }
++    if (mat.swz)
+     {
+-        #define AVX_VNNI_SWZ2_ROWS(B) \
+-            switch (m) { \
+-                case 1: avx_vnni_swz2<B, 1>(mat, in, tout, tn0, tn1, ks); return; \
+-                case 2: avx_vnni_swz2<B, 2>(mat, in, tout, tn0, tn1, ks); return; \
+-                case 3: avx_vnni_swz2<B, 3>(mat, in, tout, tn0, tn1, ks); return; \
+-                default: avx_vnni_swz2<B, 4>(mat, in, tout, tn0, tn1, ks); return; }
++        constexpr Layout L = Layout::IntPlanar;
+         switch (mat.bits)
+         {
+-            case 1: AVX_VNNI_SWZ2_ROWS(1)
+-            case 2: AVX_VNNI_SWZ2_ROWS(2)
+-            case 3: AVX_VNNI_SWZ2_ROWS(3)
+-            case 4: AVX_VNNI_SWZ2_ROWS(4)
+-            case 5: AVX_VNNI_SWZ2_ROWS(5)
+-            case 6: AVX_VNNI_SWZ2_ROWS(6)
+-            case 7: AVX_VNNI_SWZ2_ROWS(7)
+-            default: AVX_VNNI_SWZ2_ROWS(8)
++            case 1: vnni_dispatch_rows<L, 1>(mat, in, tout, m, tn0, tn1, ks); return;
++            case 2: vnni_dispatch_rows<L, 2>(mat, in, tout, m, tn0, tn1, ks); return;
++            case 3: vnni_dispatch_rows<L, 3>(mat, in, tout, m, tn0, tn1, ks); return;
++            case 4: vnni_dispatch_rows<L, 4>(mat, in, tout, m, tn0, tn1, ks); return;
++            case 5: vnni_dispatch_rows<L, 5>(mat, in, tout, m, tn0, tn1, ks); return;
++            case 6: vnni_dispatch_rows<L, 6>(mat, in, tout, m, tn0, tn1, ks); return;
++            case 7: vnni_dispatch_rows<L, 7>(mat, in, tout, m, tn0, tn1, ks); return;
++            default: vnni_dispatch_rows<L, 8>(mat, in, tout, m, tn0, tn1, ks); return;
+         }
+-        #undef AVX_VNNI_SWZ2_ROWS
+     }
+-    // Unswizzled or fractional matrices fall back to the AVX2 kernels on the same layout rules
++    // Unswizzled integer matrices run the unified 8-row AVX2 kernel directly (no split-K, ks is null)
+     run_tiles_avx2(mat, in, tout, m, tn0, tn1, ks);
+ }
+ 
+diff --git a/exllamav3/exllamav3_ext/cpu/moe_mul1_bw.cpp b/exllamav3/exllamav3_ext/cpu/moe_mul1_bw.cpp
+index faf8b3f9..49bab220 100644
+--- a/exllamav3/exllamav3_ext/cpu/moe_mul1_bw.cpp
++++ b/exllamav3/exllamav3_ext/cpu/moe_mul1_bw.cpp
+@@ -170,7 +170,7 @@ void bw_tiles(const MoeCpuMatrix& mat, const PreparedIn& in, float* tout, int tn
+     }
+ }
+ 
+-// Paired-row variant of the BW kernel, the AVX-512 counterpart of avx2_swz2_pair on the same
++// Paired-row variant of the BW kernel, the AVX-512 counterpart of avx2_tiles on the same
+ // layouts: tile rows 2p and 2p+1 share one register, row 2p's 16-bit state in the low and row
+ // 2p+1's in the high half of each column's dword, hashed with 16-bit multiplies into per-row
+ // bytesums (i16), and one vpmaddwd per token row against splat_pair's (x[2p], x[2p+1]) covers
+diff --git a/exllamav3/exllamav3_ext/cpu/moe_mul1_common.h b/exllamav3/exllamav3_ext/cpu/moe_mul1_common.h
+index e3e05cdb..d1d1fb2a 100644
+--- a/exllamav3/exllamav3_ext/cpu/moe_mul1_common.h
++++ b/exllamav3/exllamav3_ext/cpu/moe_mul1_common.h
+@@ -64,9 +64,9 @@ namespace exl3_moe_cpu {
+ constexpr uint32_t MUL1_MULT = 0x83DCD12Du;
+ constexpr float HAD_SCALE = 0.088388347648f;
+ constexpr int MAX_M = 4;
+-// Wider chunk bound for tiers that keep up to 8 rows in registers (AVX-512 VBMI): eliminates
+-// redundant weight reads and trellis decodes on experts hit by 5..8 tokens (multi-row verify,
+-// bs2+, and prefill tails). Legacy tiers keep max_m == MAX_M (4) so their kernels stay untouched.
++// Wider chunk bound for tiers that decode a tile once for up to 8 rows (AVX-512 VBMI, AVX2,
++// AVX-VNNI): eliminates redundant weight reads and trellis decodes on experts hit by 5..8 tokens
++// (multi-row verify, bs2+, and prefill tails). Remaining tiers keep max_m == MAX_M (4).
+ constexpr int CHUNK_MAX_M = 8;
+ 
+ // int8 activations resolve a row in steps of 1/127 of its largest element. A row that is a few large
+@@ -287,8 +287,7 @@ struct TierDesc
+     const char* name;           // canonical short name: scalar, avx2, avx2_sk, avx_vnni, avx_vnni_sk, bw, vnni, vbmi
+     const char* display_name;   // human-readable: scalar, avx2, avx2-splitk, avx-vnni, avx-vnni-splitk, avx512-*
+     bool uses_avx2_prep;
+-    bool uses_avx2_swz_int;     // uses band-2 + planar integer swizzle (may skip redundant splat buffers)
+-    bool uses_vnni256_swz_int;  // reads splat32 (not splat_pair/dup) on swizzled integer matrices
++    bool uses_vnni256;          // reads splat32 (not splat_pair) on swizzled or half-rate matrices
+     bool needs_splat32;
+     bool needs_splat_dup;
+     bool needs_splat_pair;
+@@ -321,11 +320,11 @@ struct PreparedIn
+ {
+     float* tin;         // m x k, transformed fp32 (scalar kernel)
+     int32_t* splat32;   // m x k, int8 activation replicated x4
+-    // m x k, x8 (two's-complement, read as i16) in BOTH 16-bit slots of the dword. AVX2 / BW
++    // m x k, x8 (two's-complement, read as i16) in BOTH 16-bit slots of the dword. BW
+     // bytesum-first accumulate: the product-byte pair sums (b0+b1, b2+b3, each <= 510) are
+     // formed once per k-row with x OUTSIDE the pair (so no saturation at full +-127), then a
+     // single vpmaddwd per token row against this pattern returns bytesum*x as one i32.
+-    // VNNI/VBMI ignore.
++    // AVX2/VNNI/VBMI ignore.
+     int32_t* splat_dup;
+     float q[CHUNK_MAX_SLOTS];
+     int32_t sum_x8[CHUNK_MAX_SLOTS];
+@@ -333,9 +332,9 @@ struct PreparedIn
+     int rows;
+     uint8_t slot[CHUNK_MAX_M];
+     uint8_t wide[CHUNK_MAX_M];
+-    // m x k/2, the paired kernels' layout (avx2_swz2_pair, bw_pair_tiles): x[2j] as i16 in the
+-    // low and x[2j+1] in the high 16 bits. Filled on the AVX2 and BW tiers when the caller
+-    // provides it
++    // m x k/2, the paired kernels' layout (avx2_tiles, bw_pair_tiles): x[2j] as i16 in the
++    // low and x[2j+1] in the high 16 bits. Filled on the AVX2, BW, and unswizzled-integer
++    // AVX-VNNI paths when the caller provides it
+     int32_t* splat_pair = nullptr;
+ };
+ 
+@@ -360,7 +359,7 @@ M1_TARGET_BW void hadamard_128_avx512(float* v);
+ M1_TARGET_AVX2 M1_NOINLINE void prepare_block_avx2(const void* srcv, bool f16, const at::Half* suh, float* dst, int k);
+ M1_TARGET_BW M1_NOINLINE void prepare_block_avx512(const void* srcv, bool f16, const at::Half* suh, float* dst, int k);
+ void prepare_block(const void* srcv, bool f16, const at::Half* suh, float* dst, int k);
+-int quantize_row(const float* dst, int k, PreparedIn& p, int r, int slot, bool swz_int = false);
++int quantize_row(const float* dst, int k, PreparedIn& p, int r, int slot, bool vnni256_mat = false);
+ void prepare_rows(const MoeCpuMatrix& mat, const at::Half* src_f16, const float* src_f32, int src_stride,
+                   const int* token_idx, int m, PreparedIn& p);
+ void transform_out(const MoeCpuMatrix& mat, float* tout, int m);
+diff --git a/exllamav3/exllamav3_ext/cpu/moe_mul1_prep.cpp b/exllamav3/exllamav3_ext/cpu/moe_mul1_prep.cpp
+index 2aebe0ed..cc619ef7 100644
+--- a/exllamav3/exllamav3_ext/cpu/moe_mul1_prep.cpp
++++ b/exllamav3/exllamav3_ext/cpu/moe_mul1_prep.cpp
+@@ -32,53 +32,69 @@ void hadamard_128_scalar(float* v)
+             }
+ }
+ 
++// Keeps GCC -Ofast from reassociating a sum across butterfly stages (which rounds differently
++// from the other tiers and builds); emits nothing. Available on GCC >= 12 (no-op on Clang /
++// older GCC / MSVC; Clang preserves the butterfly order at -O3 and -Ofast).
++#if defined(__has_builtin)
++#if __has_builtin(__builtin_assoc_barrier)
++#define M1_ASSOC_BARRIER(x) __builtin_assoc_barrier(x)
++#endif
++#endif
++#ifndef M1_ASSOC_BARRIER
++#define M1_ASSOC_BARRIER(x) (x)
++#endif
++
++// Two halves of 8 registers through width 32, then the width 64 butterflies straight from memory:
++// with all 16 registers live at once every butterfly would spill (16 ymm, one needed as scratch).
++// Same butterflies in the same order, so the result does not depend on the split
+ M1_TARGET_AVX2
+ void hadamard_128_avx2(float* v)
+ {
+-    __m256 r[16];
+-    #pragma unroll
+-    for (int i = 0; i < 16; ++i) r[i] = _mm256_loadu_ps(v + i * 8);
+-
+-    // width 1: butterfly within adjacent pairs
+-    #pragma unroll
+-    for (int i = 0; i < 16; ++i)
++    for (int half = 0; half < 128; half += 64)
+     {
+-        const __m256 t = _mm256_permute_ps(r[i], 0b10110001);
+-        r[i] = _mm256_blend_ps(_mm256_add_ps(r[i], t), _mm256_sub_ps(t, r[i]), 0b10101010);
+-    }
++        __m256 r[8];
++        #pragma GCC unroll 8
++        for (int i = 0; i < 8; ++i)
++        {
++            __m256 x = _mm256_loadu_ps(v + half + i * 8);
++            // width 1: butterfly within adjacent pairs
++            __m256 t = _mm256_permute_ps(x, 0b10110001);
++            x = _mm256_blend_ps(_mm256_add_ps(x, t), _mm256_sub_ps(t, x), 0b10101010);
++            // width 2: butterfly between 64-bit pairs
++            t = _mm256_permute_ps(x, 0b01001110);
++            x = _mm256_blend_ps(_mm256_add_ps(x, t), _mm256_sub_ps(t, x), 0b11001100);
++            // width 4: butterfly between 128-bit halves
++            t = _mm256_permute2f128_ps(x, x, 0x01);
++            r[i] = _mm256_blend_ps(_mm256_add_ps(x, t), _mm256_sub_ps(t, x), 0b11110000);
++        }
+ 
+-    // width 2: butterfly between 64-bit pairs
+-    #pragma unroll
+-    for (int i = 0; i < 16; ++i)
+-    {
+-        const __m256 t = _mm256_permute_ps(r[i], 0b01001110);
+-        r[i] = _mm256_blend_ps(_mm256_add_ps(r[i], t), _mm256_sub_ps(t, r[i]), 0b11001100);
++        // widths 8..32: whole-register butterflies
++        #pragma GCC unroll 3
++        for (int width = 1; width < 8; width *= 2)
++            #pragma GCC unroll 4
++            for (int base = 0; base < 8; base += 2 * width)
++                #pragma GCC unroll 4
++                for (int i = 0; i < width; ++i)
++                {
++                    const __m256 a = r[base + i];
++                    const __m256 b = r[base + width + i];
++                    r[base + i] = M1_ASSOC_BARRIER(_mm256_add_ps(a, b));
++                    r[base + width + i] = M1_ASSOC_BARRIER(_mm256_sub_ps(a, b));
++                }
++
++        #pragma GCC unroll 8
++        for (int i = 0; i < 8; ++i) _mm256_storeu_ps(v + half + i * 8, r[i]);
+     }
+ 
+-    // width 4: butterfly between 128-bit halves
+-    #pragma unroll
+-    for (int i = 0; i < 16; ++i)
++    // width 64
++    #pragma GCC unroll 8
++    for (int i = 0; i < 64; i += 8)
+     {
+-        const __m256 t = _mm256_permute2f128_ps(r[i], r[i], 0x01);
+-        r[i] = _mm256_blend_ps(_mm256_add_ps(r[i], t), _mm256_sub_ps(t, r[i]), 0b11110000);
++        const __m256 a = _mm256_loadu_ps(v + i);
++        const __m256 b = _mm256_loadu_ps(v + 64 + i);
++        _mm256_storeu_ps(v + i, _mm256_add_ps(a, b));
++        _mm256_storeu_ps(v + 64 + i, _mm256_sub_ps(a, b));
+     }
+-
+-    // widths 8..64: whole-register butterflies
+-    #pragma unroll
+-    for (int width = 1; width < 16; width *= 2)
+-        #pragma unroll
+-        for (int base = 0; base < 16; base += 2 * width)
+-            #pragma unroll
+-            for (int i = 0; i < width; ++i)
+-            {
+-                const __m256 a = r[base + i];
+-                const __m256 b = r[base + width + i];
+-                r[base + i] = _mm256_add_ps(a, b);
+-                r[base + width + i] = _mm256_sub_ps(a, b);
+-            }
+-
+-    #pragma unroll
+-    for (int i = 0; i < 16; ++i) _mm256_storeu_ps(v + i * 8, r[i]);
+ }
+ 
+ M1_TARGET_BW
+@@ -150,10 +166,17 @@ inline void hadamard_128(float* v)
+ M1_TARGET_AVX2
+ float row_absmax_avx2(const float* dst, int k)
+ {
+-    __m256 vmax = _mm256_setzero_ps();
++    // Four chains, so the loop is not bound by the latency of one max (k is a multiple of 128)
++    __m256 m0 = _mm256_setzero_ps(), m1 = m0, m2 = m0, m3 = m0;
+     const __m256 sign = _mm256_set1_ps(-0.0f);
+-    for (int i = 0; i < k; i += 8)
+-        vmax = _mm256_max_ps(vmax, _mm256_andnot_ps(sign, _mm256_loadu_ps(dst + i)));
++    for (int i = 0; i < k; i += 32)
++    {
++        m0 = _mm256_max_ps(m0, _mm256_andnot_ps(sign, _mm256_loadu_ps(dst + i)));
++        m1 = _mm256_max_ps(m1, _mm256_andnot_ps(sign, _mm256_loadu_ps(dst + i + 8)));
++        m2 = _mm256_max_ps(m2, _mm256_andnot_ps(sign, _mm256_loadu_ps(dst + i + 16)));
++        m3 = _mm256_max_ps(m3, _mm256_andnot_ps(sign, _mm256_loadu_ps(dst + i + 24)));
++    }
++    const __m256 vmax = _mm256_max_ps(_mm256_max_ps(m0, m1), _mm256_max_ps(m2, m3));
+     alignas(32) float mx[8];
+     _mm256_store_ps(mx, vmax);
+     float amax = 0.0f;
+@@ -249,25 +272,25 @@ M1_ALWAYS_INLINE void store_x8_avx2(__m256i v, int32_t* splat, int32_t* splat_du
+ {
+     if (splat_pair)
+     {
+-        // Per qword (x[2j], x[2j+1]): the odd dword's low 16 bits shifted down next to the even
+-        // one's, then the even dwords compacted into the low 128 bits
+-        const __m256i low16 = _mm256_and_si256(v, _mm256_set1_epi32(0xffff));
+-        const __m256i pairs = _mm256_or_si256(low16, _mm256_srli_epi64(low16, 16));
+-        const __m256i packed = _mm256_permutevar8x32_epi32(pairs, _mm256_setr_epi32(0, 2, 4, 6, 0, 2, 4, 6));
+-        _mm_storeu_si128(reinterpret_cast<__m128i*>(splat_pair), _mm256_castsi256_si128(packed));
++        // The 8 values narrowed to i16 in order (|v| < 2^15, so the pack never saturates):
++        // each dword is one (x[2j], x[2j+1]) pair
++        _mm_storeu_si128(reinterpret_cast<__m128i*>(splat_pair),
++            _mm_packs_epi32(_mm256_castsi256_si128(v), _mm256_extracti128_si256(v, 1)));
+     }
+     if (splat)
+     {
+-        const __m256i b = _mm256_and_si256(v, _mm256_set1_epi32(0xff));
+-        _mm256_storeu_si256(reinterpret_cast<__m256i*>(splat), _mm256_mullo_epi32(b, _mm256_set1_epi32(0x01010101)));
++        // Low byte of each dword into all four
++        const __m256i rep = _mm256_setr_epi8(0, 0, 0, 0, 4, 4, 4, 4, 8, 8, 8, 8, 12, 12, 12, 12,
++                                             0, 0, 0, 0, 4, 4, 4, 4, 8, 8, 8, 8, 12, 12, 12, 12);
++        _mm256_storeu_si256(reinterpret_cast<__m256i*>(splat), _mm256_shuffle_epi8(v, rep));
+     }
+     // x in both 16-bit slots: the low 16 bits of v are already the two's-complement i16
+     // activation; replicate into the high slot
+     if (splat_dup)
+     {
+-        const __m256i low16 = _mm256_and_si256(v, _mm256_set1_epi32(0xffff));
+-        _mm256_storeu_si256(reinterpret_cast<__m256i*>(splat_dup),
+-            _mm256_or_si256(low16, _mm256_slli_epi32(low16, 16)));
++        const __m256i rep = _mm256_setr_epi8(0, 1, 0, 1, 4, 5, 4, 5, 8, 9, 8, 9, 12, 13, 12, 13,
++                                             0, 1, 0, 1, 4, 5, 4, 5, 8, 9, 8, 9, 12, 13, 12, 13);
++        _mm256_storeu_si256(reinterpret_cast<__m256i*>(splat_dup), _mm256_shuffle_epi8(v, rep));
+     }
+ }
+ 
+@@ -441,14 +464,13 @@ void prepare_block(const void* srcv, bool f16, const at::Half* suh, float* dst,
+ 
+ // int8 quantization of token row r (transformed, in dst) into GEMV row `slot`, one scale per
+ // GEMV row; two rows for a token that goes wide. Returns the next free slot.
+-// swz_int: matrix uses swizzled integer layout (allows skipping unused splat buffers on AVX2/AVX-VNNI)
+-int quantize_row(const float* dst, int k, PreparedIn& p, int r, int slot, bool swz_int)
++// vnni256_mat: matrix uses a native VEX AVX-VNNI path (swizzled integer or any half-rate)
++int quantize_row(const float* dst, int k, PreparedIn& p, int r, int slot, bool vnni256_mat)
+ {
+     const TierDesc& td = active_tier_desc();
+-    const bool avx2_swz_int = swz_int && td.uses_avx2_swz_int;
+-    const bool use_vnni256 = avx2_swz_int && td.uses_vnni256_swz_int;
++    const bool use_vnni256 = vnni256_mat && td.uses_vnni256;
+     const bool need_s32 = td.needs_splat32 || use_vnni256;
+-    const bool need_dup = !avx2_swz_int && td.needs_splat_dup;
++    const bool need_dup = td.needs_splat_dup;
+     const bool need_pair = !use_vnni256 && td.needs_splat_pair;
+     int32_t* splat = (p.splat32 && need_s32) ? p.splat32 + static_cast<size_t>(slot) * k : nullptr;
+     int32_t* splat_dup = (p.splat_dup && need_dup) ? p.splat_dup + static_cast<size_t>(slot) * k : nullptr;
+@@ -540,7 +562,7 @@ void prepare_rows
+             }
+         }
+ 
+-        slot = quantize_row(dst, k, p, r, slot, mat.swz && !mat.hb);
++        slot = quantize_row(dst, k, p, r, slot, mat.swz || mat.hb);
+     }
+     p.rows = slot;
+ }
+diff --git a/tests/moe_cpu/test_avx2_optimizations.py b/tests/moe_cpu/test_avx2_optimizations.py
+new file mode 100644
+index 00000000..c11060e6
+--- /dev/null
++++ b/tests/moe_cpu/test_avx2_optimizations.py
+@@ -0,0 +1,381 @@
++"""
++AVX2 / AVX-VNNI kernels of the CPU MoE experts (cpu/moe_mul1.cpp) against the AVX-512 VBMI tier:
++  - parity of avx2, avx2_sk, avx_vnni and avx_vnni_sk at the half-integer rates (and K 3 / 4), native
++    (EXL3_MOE_CPU_FRACTIONAL_SWIZZLE=0) and band-2 planar (=1), over 1 to 13 rows around the 8-row chunk
++    bound, with wide rows (two int8 rows per token) that push a chunk past 8 GEMV rows, and with every row wide
++  - split-K: jobs small enough that decode_phase slices a tile group along k and sums the partials
++  - clamped_relu2: against the scalar tier, the closed form and the AVX-512 version
++
++Reference: the vbmi tier on native tensors with one thread (avx2 on CPUs without VBMI). The integer sums are exact
++and the float steps around them are the same operations in every tier, so gated SiLU has to agree bit for bit.
++clamped_relu2 is separate code in the AVX2 and AVX-512 tiers and may differ by a few ulp. That can move an
++element of the down projection's input across an int8 rounding boundary, which costs the row about 1 / 127 of one
++element, far more than the ulp itself. Those comparisons bound the typical row tightly and every row loosely; the
++strict accuracy check (test_clamped_relu2_exact) uses inputs that int8 holds exactly.
++
++The fractional layout switch is read once at static init, so each setting runs in a child process, which goes
++through the tiers with exl3_moe_cpu_select_tier.
++"""
++
++import pytest
++import torch
++
++from testlib.isolated import run_isolated
++from testlib.moe_cpu import swizzle
++
++pytestmark = [pytest.mark.nogpu, pytest.mark.cpu_flags("avx2")]
++
++AVX2_FAMILY = ("avx2", "avx2_sk", "avx_vnni", "avx_vnni_sk")
++SPLIT_K = ("avx2_sk", "avx_vnni_sk")
++HALF_RATES = (1.5, 2.5, 3.5)
++RATES = HALF_RATES + (3, 4)
++SILU, RELU2, CLAMPED_RELU2 = 0, 2, 6
++ACTS = {"silu": SILU, "clamped_relu2": CLAMPED_RELU2}
++LIMIT = 7.0
++THREADS = (1, 7)
++
++ROW_TOL = 1e-5      # rel. L2 of a row, clamped_relu2 in two implementations
++FLIP_TOL = 2e-3     # the same for a row with int8 activations that rounded the other way
++SCALAR_TOL = 0.05   # rel. L2 int8 activations vs the scalar tier's fp32 activations
++
++# Tokens per call -> wide tokens. "all" makes 16 GEMV rows of an 8-token chunk
++ROWS = {str(m): tuple(r for r in (0, 5) if r < m) for m in (1, 2, 3, 4, 5, 6, 7, 8, 9, 13)}
++ROWS |= {"1 plain": (), "8 plain": (), "8 all": tuple(range(8))}
++
++
++def _env(frac):
++    return {
++        "EXL3_MOE_CPU_TIER": "heuristic", "EXL3_MOE_CPU_MAX_ISA": "", "EXL3_MOE_CPU_SWIZZLE": "1",
++        "EXL3_MOE_CPU_FRACTIONAL_SWIZZLE": str(frac), "EXL3_MOE_CPU_WIDE": "1", "EXL3_MOE_CPU_SMALL_WORKERS": "0",
++    }
++
++
++def _tiers():
++    """(tiers under test, reference tier) on this CPU"""
++    from exllamav3.ext import exllamav3_ext as ext
++    supported = ext.exl3_moe_cpu_supported_tiers()
++    tiers = [t for t in AVX2_FAMILY + ("vbmi",) if t in supported]
++    return tiers, "vbmi" if "vbmi" in tiers else "avx2"
++
++
++def _experts(E, H, I, K, gated, gen):
++    """{"g" | "u" | "d": (trellis, suh, svh) lists}, scales as in real checkpoints: suh ~0.015, svh ~1"""
++    def scale(n, mag, dev):
++        sign = torch.randint(0, 2, (n,), generator = gen).float() * 2 - 1
++        return (sign * (mag + dev * torch.randn(n, generator = gen))).half().contiguous()
++
++    def matrices(k, n):
++        words = int(16 * K)
++        return ([torch.randint(-32768, 32768, (k // 16, n // 16, words), dtype = torch.int16, generator = gen)
++                 for _ in range(E)],
++                [scale(k, 0.015, 0.002) for _ in range(E)], [scale(n, 1.0, 0.1) for _ in range(E)])
++
++    return {"g": matrices(H, I) if gated else ([], [], []), "u": matrices(H, I), "d": matrices(I, H)}
++
++
++def _packed(ex):
++    """The experts in the active tier's layout"""
++    return {p: ([swizzle(t) for t in ts], su, sv) for p, (ts, su, sv) in ex.items()}
++
++
++def _make_layer(ex, act, limit, packed, up_bias = ()):
++    from exllamav3.ext import exllamav3_ext as ext
++    return ext.exl3_moe_cpu_make_layer(*ex["g"], *ex["u"], *ex["d"], [], list(up_bias), [], act, limit, 0.0, int(packed))
++
++
++def _forward(handle, x, sel, w, threads):
++    from exllamav3.ext import exllamav3_ext as ext
++    out = torch.full(x.shape, float("nan"), dtype = torch.float32)
++    ext.exl3_moe_cpu_forward(handle, x, sel, w, out, threads)
++    return out
++
++
++def _goes_wide(x, suh):
++    """Per row: do the kernels carry it as two int8 rows (quantize_row in moe_mul1_prep.cpp)"""
++    from exllamav3.util.hadamard import get_hadamard_dt
++    had = get_hadamard_dt(128, "cpu", torch.float32, 128 ** -0.5)
++    v = ((x.float() * suh.float()).view(x.shape[0], -1, 128) @ had).flatten(1).abs()
++    zeros = (v < v.amax(dim = 1, keepdim = True) / 127 * 0.5).sum(dim = 1)
++    return (zeros * 16 > v.shape[1]).tolist()
++
++
++def _inputs(m, H, wide, gen):
++    """Token rows; one large element in the `wide` ones leaves most of the others below the int8 step"""
++    x = torch.randn((m, H), generator = gen) * 0.5
++    for r in wide:
++        x[r, (r * 131 + 7) % H] = 512.0
++    return x.half()
++
++
++def _run_tiers(ex, act, limit, cases):
++    """{(case, tier, threads): output} plus (case, "ref") for cases {name: (x, sel, w)}"""
++    from exllamav3.ext import exllamav3_ext as ext
++    tiers, ref_tier = _tiers()
++    outs, by_layout = {}, {}
++
++    def run(experts, packed, threads, key):
++        handle = _make_layer(experts, act, limit, packed)
++        try:
++            for name, case in cases.items():
++                for th in threads:
++                    outs[key(name, th)] = _forward(handle, *case, th)
++        finally:
++            ext.exl3_moe_cpu_free_layer(handle)
++
++    ext.exl3_moe_cpu_select_tier(ref_tier)
++    run(ex, False, (1,), lambda name, th: (name, "ref"))
++    for tier in tiers:
++        ext.exl3_moe_cpu_select_tier(tier)
++        assert ext.exl3_moe_cpu_active_tier() == tier
++        K = ex["u"][0][0].shape[-1] / 16
++        layout = ext.exl3_moe_cpu_swizzle_group(K), ext.exl3_moe_cpu_planar_layout(K)
++        if layout not in by_layout:
++            by_layout[layout] = _packed(ex)
++        run(by_layout[layout], True, THREADS, lambda name, th: (name, tier, th))
++    return outs
++
++
++def _check_layouts(frac):
++    """The switch under test decides the layout of the half-integer rates on the AVX2 tiers"""
++    from exllamav3.ext import exllamav3_ext as ext
++    for tier in _tiers()[0]:
++        if tier not in AVX2_FAMILY:
++            continue
++        ext.exl3_moe_cpu_select_tier(tier)
++        for K in RATES:
++            packed = frac or K not in HALF_RATES
++            got = ext.exl3_moe_cpu_swizzle_group(K), ext.exl3_moe_cpu_planar_layout(K)
++            assert got == ((2, 1) if packed else (0, 0)), (tier, K, frac, got)
++
++
++def _row_errors(out, ref):
++    return (out - ref).norm(dim = 1) / ref.norm(dim = 1).clamp_min(1e-12)
++
++
++def _check_parity(outs, act, label):
++    """Every (case, tier, threads) output of _run_tiers against the reference"""
++    errors = []
++    cases = [k[0] for k in outs if k[1] == "ref"]
++    for key, out in outs.items():
++        if key[1] == "ref":
++            continue
++        name, tier, _ = key
++        ref = outs[(name, "ref")]
++        assert torch.isfinite(out).all() and ref.norm(dim = 1).min() > 0, (label, key)
++        if act == SILU or tier not in AVX2_FAMILY:
++            assert torch.equal(out, ref), f"{label} {key}: max row error {_row_errors(out, ref).max():.3e}"
++        else:
++            # One activation function within the family: exact there, close to the AVX-512 one
++            base = outs[(name, "avx2", 1)]
++            assert torch.equal(out, base), f"{label} {key} vs avx2: max row error {_row_errors(out, base).max():.3e}"
++            err = _row_errors(out, ref)
++            assert err.max() < FLIP_TOL, f"{label} {key}: row error {err.max():.3e}"
++            errors.append(err)
++    assert cases
++    if errors:
++        err = torch.cat(errors)
++        assert err.quantile(0.75) < ROW_TOL, f"{label}: 75th percentile of the row errors {err.quantile(0.75):.3e}"
++
++
++# Half-integer and integer rates over chunk sizes
++
++def _parity_outputs(frac):
++    _check_layouts(frac)
++    H, I, E = 512, 384, 2
++    res = {}
++    rates = HALF_RATES if frac else RATES
++    for K in rates:
++        for name, act in ACTS.items():
++            gen = torch.Generator().manual_seed(int(K * 10) + act * 1000)
++            ex = _experts(E, H, I, K, act == SILU, gen)
++            cases = {}
++            for case, wide in ROWS.items():
++                m = int(case.split()[0])
++                x = _inputs(m, H, wide, gen)
++                for suh in ex["g"][1] + ex["u"][1]:
++                    assert _goes_wide(x, suh) == [r in wide for r in range(m)], (K, name, case)
++                sel = torch.tensor([[0, 1]] * m, dtype = torch.long)
++                w = (torch.rand((m, 2), generator = gen) * 0.5 + 0.25).half()
++                cases[case] = (x, sel, w)
++            res[(K, name)] = _run_tiers(ex, act, LIMIT if act else 0.0, cases)
++    return res
++
++
++@pytest.fixture(scope = "module")
++def parity_outputs_by_frac():
++    return {frac: run_isolated(_parity_outputs, frac, env = _env(frac)) for frac in (0, 1)}
++
++
++@pytest.mark.parametrize("act", ACTS)
++@pytest.mark.parametrize(
++    ("frac", "K"),
++    [(0, K) for K in RATES] + [(1, K) for K in HALF_RATES],
++    ids = [f"{'native' if K in HALF_RATES else 'planar'}-K{K}" for K in RATES] + [f"planar-K{K}" for K in HALF_RATES],
++)
++def test_rows_match_vbmi(parity_outputs_by_frac, frac, K, act):
++    outs = parity_outputs_by_frac[frac][(K, act)]
++    assert {k[0] for k in outs} == set(ROWS)
++    _check_parity(outs, ACTS[act], f"frac {frac} K {K} {act}")
++
++
++# Split-K partials
++
++SPLIT_SHAPES = ((2048, 512), (768, 4096))
++
++
++def _decode_parts(groups, workers):
++    """decode_parts in moe_mul1.cpp: k slices per tile group"""
++    return min((1, 2, 4), key = lambda p: -(-groups * p // workers) * (1.0 / p + 0.03))
++
++
++def _split_outputs(frac):
++    _check_layouts(frac)
++    res = {}
++    for K in HALF_RATES:
++        for H, I in SPLIT_SHAPES:
++            for name, act in ACTS.items():
++                gen = torch.Generator().manual_seed(int(K * 10) + H + act * 1000)
++                ex = _experts(2, H, I, K, act == SILU, gen)
++                # Slices need chunks of one token: one or two experts for a single token, or two tokens on
++                # different experts. Two tokens on one expert take the unsplit path
++                sels = {"1 token": [[0]], "1 token, 2 experts": [[0, 1]], "2 tokens apart": [[0], [1]],
++                        "2 tokens together": [[1], [1]]}
++                cases = {}
++                for case, sel in sels.items():
++                    sel = torch.tensor(sel, dtype = torch.long)
++                    for wide in (False, True):
++                        x = _inputs(sel.shape[0], H, range(sel.shape[0]) if wide else (), gen)
++                        for suh in ex["g"][1] + ex["u"][1]:
++                            assert _goes_wide(x, suh) == [wide] * sel.shape[0], (K, H, name, case)
++                        cases[case + (", wide" if wide else "")] = (x, sel, torch.full(sel.shape, 0.5).half())
++                res[(K, (H, I), name)] = _run_tiers(ex, act, LIMIT if act else 0.0, cases)
++    return res
++
++
++@pytest.fixture(scope = "module", params = (0, 1), ids = ("native", "planar"))
++def split_outputs(request):
++    return run_isolated(_split_outputs, request.param, env = _env(request.param))
++
++
++@pytest.mark.parametrize("act", ACTS)
++@pytest.mark.parametrize("shape", SPLIT_SHAPES, ids = lambda s: f"{s[0]}x{s[1]}")
++@pytest.mark.parametrize("K", HALF_RATES)
++def test_split_k_half_rates(split_outputs, K, shape, act):
++    H, I = shape
++    gu = 2 if ACTS[act] == SILU else 1
++    # Both phases are split by some case (one or two experts per call)
++    assert max(_decode_parts(nc * gu * I // 128, max(THREADS)) for nc in (1, 2)) > 1
++    assert max(_decode_parts(nc * H // 128, max(THREADS)) for nc in (1, 2)) > 1
++    outs = split_outputs[(K, shape, act)]
++    assert any(k[1] in SPLIT_K for k in outs)
++    _check_parity(outs, ACTS[act], f"K {K} {H}x{I} {act}")
++
++
++# clamped_relu2
++
++def _exact_values():
++    """fp16 pre-activations from far below the limit to far above it"""
++    special = torch.tensor([1e-4, 1e-3, 0.5, 6.99, 7.0, 7.01, 20.0, 69.0, 70.0, 71.0, 100.0, 1000.0])
++    return torch.cat((special, torch.logspace(-4, 2.5, 84))).half()
++
++
++def _exact_outputs():
++    """
++    {(tier, act): one output row per value of _exact_values, then one for an expert with no positive value}
++
++    With a zero input the up projection returns its bias, which puts chosen values into the activation. One
++    positive value per 128-block, the same in each, leaves the down projection an input of constant magnitude
++    after the Hadamard transform. Every element is then +-127 in int8, without rounding error, and all tiers
++    (also the scalar one with its fp32 activations) compute the same product up to fp32 rounding.
++    """
++    from exllamav3.ext import exllamav3_ext as ext
++    values = _exact_values()
++    E, H, I = len(values) + 1, 128, 256
++    gen = torch.Generator().manual_seed(11)
++    ex = _experts(E, H, I, 2.5, False, gen)
++    ex["d"] = (ex["d"][0], [torch.full((I,), 0.015).half() for _ in range(E)], ex["d"][2])
++    biases = []
++    for e in range(E):
++        b = -torch.rand(I, generator = gen) * 10.0 ** (e % 4 - 1)
++        b[::9] = 0.0
++        if e < len(values):
++            b[e % 128 :: 128] = values[e].float()   # (every lane of a vector in turn)
++        biases.append(b.half())
++    x = torch.zeros((E, H), dtype = torch.half)
++    sel = torch.arange(E).view(E, 1)
++    w = torch.ones((E, 1), dtype = torch.half)
++    res = {}
++    for tier in ["scalar"] + _tiers()[0]:
++        ext.exl3_moe_cpu_select_tier(tier)
++        packed = _packed(ex)
++        for act in (RELU2, CLAMPED_RELU2):
++            handle = _make_layer(packed, act, LIMIT if act == CLAMPED_RELU2 else 0.0, True, biases)
++            try:
++                res[(tier, act)] = _forward(handle, x, sel, w, 4)
++            finally:
++                ext.exl3_moe_cpu_free_layer(handle)
++    return res
++
++
++def test_clamped_relu2_exact():
++    """(c * tanh(u / c))^2 per value, to the scalar tier's std::tanh and to fp64 (through the ratio to relu2)"""
++    res = run_isolated(_exact_outputs, env = _env(1))
++    values = _exact_values().double()
++    expect = (LIMIT * torch.tanh(values / LIMIT)) ** 2 / values ** 2
++    scalar = res[("scalar", CLAMPED_RELU2)]
++    for (tier, act), out in res.items():
++        assert torch.isfinite(out).all(), (tier, act)
++        # No positive pre-activation: exactly zero
++        assert (out[-1] == 0).all(), (tier, act)
++        if act != CLAMPED_RELU2:
++            continue
++        rows, relu2 = out[:-1], res[(tier, RELU2)][:-1].double()
++        assert rows.norm(dim = 1).min() > 0
++        err = _row_errors(rows, scalar[:-1])
++        assert err.max() < ROW_TOL, f"{tier} vs scalar at u = {values[err.argmax()]:.4g}: {err.max():.3e}"
++        err = _row_errors(rows.double(), relu2 * expect[:, None])
++        assert err.max() < ROW_TOL, f"{tier} vs fp64 at u = {values[err.argmax()]:.4g}: {err.max():.3e}"
++
++
++REGIMES = ("tiny", "moderate", "large", "huge", "mixed", "negative")
++
++
++def _regime_outputs():
++    """{(tier, regime): outputs} for dense random pre-activations of every magnitude"""
++    from exllamav3.ext import exllamav3_ext as ext
++    H, I, K, T = 256, 512, 2.5, 8
++    gen = torch.Generator().manual_seed(99)
++    ex = _experts(2, H, I, K, False, gen)
++    noise = torch.randn((T, H), generator = gen)
++    scales = {"tiny": 1e-4, "moderate": 0.5, "large": 20.0, "huge": 100.0, "negative": 0.5,
++              "mixed": torch.tensor([1e-4, 0.5, 20.0, 100.0] * (T // 4)).view(T, 1)}
++    # The second expert's bias puts every pre-activation far below zero
++    biases = [torch.zeros(I).half(), torch.full((I,), -1000.0).half()]
++    w = torch.ones((T, 1), dtype = torch.half)
++    res = {}
++    for tier in ["scalar"] + _tiers()[0]:
++        ext.exl3_moe_cpu_select_tier(tier)
++        handle = _make_layer(_packed(ex), CLAMPED_RELU2, LIMIT, True, biases)
++        try:
++            for regime in REGIMES:
++                sel = torch.full((T, 1), int(regime == "negative"), dtype = torch.long)
++                res[(tier, regime)] = _forward(handle, (noise * scales[regime]).half(), sel, w, 4)
++        finally:
++            ext.exl3_moe_cpu_free_layer(handle)
++    return res
++
++
++def test_clamped_relu2_regimes():
++    res = run_isolated(_regime_outputs, env = _env(1))
++    ref_tier = "vbmi" if ("vbmi", "tiny") in res else "avx2"
++    for (tier, regime), out in res.items():
++        assert torch.isfinite(out).all(), (tier, regime)
++        if regime == "negative":
++            assert (out == 0).all(), (tier, regime)
++        elif tier == "scalar":
++            err = _row_errors(res[("avx2", regime)], out)
++            assert err.max() < SCALAR_TOL, f"avx2 vs scalar, {regime}: {err.max():.3e}"
++        else:
++            err = _row_errors(out, res[(ref_tier, regime)])
++            assert err.median() < ROW_TOL, f"{tier} vs {ref_tier}, {regime}: median row error {err.median():.3e}"
++            assert err.max() < FLIP_TOL, f"{tier} vs {ref_tier}, {regime}: row error {err.max():.3e}"

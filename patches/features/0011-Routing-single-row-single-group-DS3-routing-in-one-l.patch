@@ -1,7 +1,7 @@
 From 652ecdc19f336e6a9db7f3ec49e398556225a81f Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 00:17:39 +0530
-Subject: [PATCH 11/45] Routing: single-row single-group DS3 routing in one
+Subject: [PATCH 11/46] Routing: single-row single-group DS3 routing in one
  launch
 
 Single-row DS3 routing ran two launches per MoE layer per decode step:

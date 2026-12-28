@@ -1,7 +1,7 @@
 From 9b53b091a06516ab5a4db854063eb4d2572fd2aa Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 20:24:14 +0530
-Subject: [PATCH 34/45] Recurrent checkpoints: pre-reserve staging buffers at
+Subject: [PATCH 34/46] Recurrent checkpoints: pre-reserve staging buffers at
  generator startup
 
 Reserve page-locked checkpoint staging when the Generator is constructed rather

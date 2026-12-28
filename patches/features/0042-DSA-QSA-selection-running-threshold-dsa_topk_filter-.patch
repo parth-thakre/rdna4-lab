@@ -1,7 +1,7 @@
 From 8c751c6d31ec32e23e1fa468f47f1063858a5f2d Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 20:59:54 +0530
-Subject: [PATCH 42/45] DSA/QSA selection: running-threshold dsa_topk_filter
+Subject: [PATCH 42/46] DSA/QSA selection: running-threshold dsa_topk_filter
  for tiled top-k
 
 Keep one candidate buffer per row and append entries above a running threshold
