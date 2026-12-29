@@ -18,11 +18,19 @@ class AgentTests(unittest.TestCase):
         self.sent = []
         self.cancelled = threading.Event()
         self.answer = "tools"
+        self.script = None
+        self.vision = True
         test = self
 
         class Chat(http.server.BaseHTTPRequestHandler):
             def log_message(self, *args):
                 pass
+
+            def do_GET(self):
+                test.card_key = self.headers.get("Authorization")
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps(dict(parameters=dict(use_vision=test.vision))).encode())
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -32,12 +40,20 @@ class AgentTests(unittest.TestCase):
                     self.end_headers()
                     self.wfile.write(b'{"detail":"secret prompt"}')
                     return
+                if self.path == "/v1/token/encode":
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b'{"length":17}')
+                    return
+                script = test.script
+                if body["messages"][-1]["role"] == "tool":
+                    script = [dict(content="answer")]
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream" if body["stream"] else "application/json")
                 self.end_headers()
                 usage = {"prompt_tokens": 42, "completion_tokens": 8}
                 if not body["stream"]:
-                    choice = {"message": {"content": "answer"}, "finish_reason": "stop"}
+                    choice = {"message": script[0] if script else {"content": "answer"}, "finish_reason": "stop"}
                     self.wfile.write(json.dumps({"choices": [choice], "usage": usage}).encode())
                     return
 
@@ -45,6 +61,12 @@ class AgentTests(unittest.TestCase):
                     data = {"choices": [{"delta": delta, "finish_reason": reason}]}
                     self.wfile.write(b"data: " + json.dumps(data).encode() + b"\r\n\r\n")
 
+                if script:
+                    for delta in script:
+                        send(delta)
+                    send({}, "stop")
+                    self.wfile.write(b"data: " + json.dumps({"choices": [], "usage": usage}).encode() + b"\n\ndata: [DONE]\n\n")
+                    return
                 send({"reasoning_content": "hidden"})
                 send({"content": "checking"})
                 if test.answer == "wait":
@@ -149,10 +171,131 @@ class AgentTests(unittest.TestCase):
             dict(type="tool_result", tool_use_id="call1", content="failure", is_error=True),
             dict(type="text", text="continue")])]
         body["stream"] = False
+        body["tool_choice"] = {"type": "auto"}
         self.assertEqual(self.post(path, body, **headers)["stop_reason"], "end_turn")
         messages = self.sent[-1][2]["messages"]
         self.assertEqual([m["content"] for m in messages[-3:]], ["result", "Error: failure", "continue"])
         self.assertEqual(messages[-2]["tool_call_id"], "call1")
+
+    def test_vision_and_token_counts(self):
+        image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        body = dict(model="m", input=[dict(role="user", content=[dict(type="input_image", image_url=image),
+                                                                   dict(type="input_text", text="color")])])
+        path = "/v1/responses"
+        auth = {"Authorization": "Bearer caller"}
+        self.vision = False
+        self.assertEqual(http_req(self.port, "POST", path, auth, body)[0], 400)
+        self.vision = True
+        self.post(path, body, **auth)
+        parts = self.sent[-1][2]["messages"][0]["content"]
+        self.assertEqual(parts, [dict(type="image_url", image_url={"url": image}), dict(type="text", text="color")])
+        self.assertEqual(self.card_key, "Bearer caller")
+        self.assertEqual(self.post(path + "/input_tokens", body, **auth), dict(input_tokens=17, object="response.input_tokens"))
+        self.assertEqual(self.sent[-1][0], "/v1/token/encode")
+        body["input"][0]["content"][0]["image_url"] = "http://127.0.0.1/private"
+        self.assertEqual(http_req(self.port, "POST", path, auth, body)[0], 400)
+        result = dict(type="tool_result", tool_use_id="c", content=[dict(type="image", source=dict(
+            type="base64", media_type="image/png", data=image.split(",")[1]))])
+        msg = dict(model="m", messages=[dict(role="user", content=[result])])
+        self.assertEqual(self.post("/v1/messages/count_tokens", msg, **auth), {"input_tokens": 17})
+        self.assertEqual(self.sent[-1][2]["text"][0], dict(role="tool", tool_call_id="c", content=parts[:1]))
+        self.assertNotIn("iVBOR", Path(self.state.log_file).read_text())
+
+    def test_schema_thinking_and_continuation(self):
+        path = "/v1/responses"
+        auth = {"Authorization": "Bearer caller"}
+        fmt = {"type": "json_schema", "name": "result", "strict": True, "schema": {
+            "type": "object", "properties": {"n": {"$ref": "#/$defs/N"}}, "required": ["n"],
+            "$defs": {"N": {"type": "integer", "minimum": 1}}, "additionalProperties": False}}
+        body = dict(model="m", input="secret prompt", instructions="one turn", store=True, stream=True,
+                    text={"format": fmt}, reasoning={"effort": "low"})
+        self.script = [dict(reasoning_content="local thought"), dict(content='{"n":'), dict(content='3}')]
+        events = self.post(path, body, **auth)
+        result = events[-1]["response"]
+        self.assertIn("response.reasoning_text.delta", [e["type"] for e in events])
+        self.assertEqual(result["output"][0]["content"][0]["text"], "local thought")
+        self.assertEqual(self.sent[-1][2]["response_format"]["json_schema"]["schema"], fmt["schema"])
+        follow = dict(model="m", previous_response_id=result["id"], input="again")
+        self.assertEqual(http_req(self.port, "POST", path, {"Authorization": "Bearer other"}, follow)[0], 400)
+        self.script = None
+        second = self.post(path, follow, **auth)
+        self.assertEqual(self.sent[-1][2]["messages"], [dict(role="user", content="secret prompt"),
+            dict(role="assistant", content='{"n":3}', reasoning_content="local thought"), dict(role="user", content="again")])
+        follow["previous_response_id"] = second["id"]
+        self.assertEqual(http_req(self.port, "POST", path, auth, follow)[0], 400)
+        self.script = [dict(content='{"n":false}')]
+        events = self.post(path, body, **auth)
+        self.assertEqual(events[-1]["type"], "response.failed")
+        self.assertNotIn("response.output_text.delta", [e["type"] for e in events])
+        fmt["schema"]["properties"]["n"]["$ref"] = "https://example.org/schema"
+        self.assertEqual(http_req(self.port, "POST", path, auth, body)[0], 400)
+        self.assertNotRegex(Path(self.state.log_file).read_text(), "secret|local thought")
+
+    def test_messages_thinking(self):
+        auth = {"X-Api-Key": "caller"}
+        self.script = [dict(reasoning_content="local thought", content='{"n":3}')]
+        body = dict(model="m", messages=[dict(role="user", content="go")], max_tokens=2048,
+                    thinking=dict(type="enabled", budget_tokens=1024),
+                    output_config=dict(effort="low", format=dict(type="json_schema", schema=dict(type="object"))))
+        result = self.post("/v1/messages", body, **auth)
+        self.assertEqual(result["content"][0], dict(type="thinking", thinking="local thought", signature=""))
+        self.assertEqual(self.sent[-1][2]["reasoning_budget_tokens"], 1024)
+        body["messages"] += [dict(role="assistant", content=result["content"]), dict(role="user", content="again")]
+        body.update(thinking=dict(type="adaptive", display="omitted"), stream=True)
+        events = self.post("/v1/messages", body, **auth)
+        self.assertNotIn("local thought", str(events))
+        self.assertEqual(self.sent[-1][2]["messages"][-2]["reasoning_content"], "local thought")
+        self.script = [dict(content="wrong")]
+        self.assertEqual(http_req(self.port, "POST", "/v1/messages", auth, {**body, "stream": False})[0], 502)
+
+    def test_server_search_permission_and_replay(self):
+        queries = []
+
+        class Search(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                queries.append((self.path, str(self.headers)))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"results":[{"title":"Test","url":"https://example.org","content":"blue"}]}')
+
+        url = f"http://127.0.0.1:{self.enterContext(serve_http(Search, threaded=True))}"
+        self.state.apps.searxng.save(external_url=url, connected=True)
+        path = "/v1/responses"
+        auth = {"Authorization": "Bearer caller"}
+        request = dict(model="m", input="secret prompt", tools=[dict(type="web_search")], stream=True, max_output_tokens=30)
+        self.assertEqual(http_req(self.port, "POST", path, auth, request)[0], 400)
+        control = "/api/apps/searxng/agent_search"
+        enable = dict(enabled=True, url=url)
+        self.assertEqual(http_req(self.port, "POST", control, auth, enable)[0], 401)
+        key = {"X-EXL3-Token": self.state.store.token}
+        self.assertEqual(http_req(self.port, "POST", control, key, enable)[0], 200)
+        denied = {**request, "tools": [dict(type="web_search", external_web_access=False)]}
+        self.assertEqual(http_req(self.port, "POST", path, auth, denied)[0], 400)
+        self.script = [dict(tool_calls=[dict(id="c", function=dict(name="web_search", arguments='{"query":"test"}'))])]
+        events = self.post(path, request, **auth)
+        result = events[-1]["response"]
+        self.assertEqual([e["type"].split(".")[-1] for e in events if "web_search_call" in e["type"]],
+                         ["in_progress", "searching", "completed"])
+        self.assertEqual(result["output"][0]["results"][0]["snippet"], "blue")
+        self.assertEqual(result["usage"]["total_tokens"], 100)
+        self.assertEqual(self.sent[-1][2]["max_tokens"], 22)
+        self.assertNotRegex(str(queries), "secret|caller|Authorization|X-Api-Key")
+        self.assertEqual(queries[0][0], "/search?format=json&q=test")
+        messages = [dict(role="user", content="search")]
+        body = dict(model="m", max_tokens=30, messages=messages,
+                    tools=[dict(type="web_search_20250305", name="web_search", max_uses=1)])
+        blocks = self.post("/v1/messages", body, **auth)["content"]
+        self.assertEqual([b["type"] for b in blocks], ["server_tool_use", "web_search_tool_result", "text"])
+        self.script = None
+        messages.extend([dict(role="assistant", content=blocks), dict(role="user", content="again")])
+        self.post("/v1/messages", body, **auth)
+        self.assertIn("blue", self.sent[-1][2]["messages"][-3]["content"])
+        self.assertEqual(http_req(self.port, "POST", control, key, dict(enabled=False))[0], 200)
+        self.assertEqual(http_req(self.port, "POST", path, auth, request)[0], 400)
+        self.assertEqual(len(queries), 2)
 
     def test_failures(self):
         body = dict(model="exl3-local", input="secret prompt", stream=True)

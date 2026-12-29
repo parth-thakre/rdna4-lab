@@ -2837,7 +2837,8 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
       label: `${p.model} ${p.context_label} · RX 9070 XT`,
       ctx,
       maxOut,
-      vision: !!p.vision,
+      vision: managed && !setup.profileId && session.active?.state === 'ready'
+        ? session.active.vision ?? !!p.vision : !!p.vision,
       tools: !!p.tools,
       reasoning: !!fam.reasoning,
       effort,
@@ -2999,7 +3000,9 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
           notes: [
             'Codex may warn about missing model metadata. Keep the context window in sync with the running model.',
             ...(c.effort && !eff ? [`Codex cannot send \`${c.effort}\`. It accepts ${CODEX_EFFORTS.join(', ')}.`] : []),
-            'Use text and function tools. Hosted search, images and stored responses are unavailable.',
+            c.vision ? 'Attach a screenshot with `codex exec -p rdna4 -i screenshot.png -- "Describe this screen"` using this profile.' : 'Select a vision profile for screenshots.',
+            'For JSON, use `codex exec -p rdna4 --output-schema schema.json "Return the result"`. History stays in Codex by default.',
+            'Web search starts disabled. To send queries to search engines, enable agent search under Apps → SearXNG and set `web_search = "live"`.',
           ],
         };
       },
@@ -3029,7 +3032,8 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
         notes: [
           'Paste the command in a shell or save it and run \`bash rdna4-claude.sh\`. The settings apply only to that process.',
           'Claude Code sends its system prompt and tool schemas every turn. Keep the context limit in sync with the model.',
-          'Claude uses the local model’s default reasoning effort. This adapter supports text and function tools, without images, cache controls or extended thinking.',
+          c.vision ? 'Claude can read screenshots with its Read tool. Only inline images go to the model.' : 'Choose a vision profile before reading screenshots.',
+          'The Messages API accepts JSON schemas and thinking budgets. Claude Code can request hidden thinking. Client tools still use Claude Code permissions.',
         ],
       }),
     },

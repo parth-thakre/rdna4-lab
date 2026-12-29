@@ -126,9 +126,65 @@ env -u ANTHROPIC_API_KEY \
 
 Both clients can warn about the unfamiliar model name. Copy the settings again after changing context size. If your server requires a key, select **Required** in Client setup. Use the model server’s API key in `TABBY_API_KEY`, never the Lab control token. The proxy passes caller credentials through. Client tools, including web tools, still run under the client’s permissions and may use the network.
 
-The proxy translates HTTP POST requests to Chat Completions. Both routes support text, JSON or streaming SSE replies, usage, function tools and tool results. Clients send full history each turn. Codex CLI 0.180.0 and Claude Code 2.1.358 each read a file and returned its contents using Muse-Glimmer 1.5 30B on TabbyAPI. Tool quality and tool-choice enforcement depend on the model and server.
+Both routes accept JSON or streaming SSE, report usage and translate client tools and their results to Chat Completions. A client function runs under that client’s permissions. A function named `web_search` is still a client function. Only the separately declared server tool below can ask Lab to search.
 
-This subset omits images, hosted tools, structured output, extended thinking blocks, cache controls and server-side conversations (including `previous_response_id`). Use `store: false` with Responses. Reasoning text stays out of replies. The proxy keeps its usual Activity metadata and saves no prompt or response text by default.
+- **Screenshots** work on a loaded vision profile. Try `codex exec -p rdna4 -i screenshot.png -- "Describe this screenshot"` or ask Claude Code to read a local PNG. The proxy accepts inline base64 PNG, JPEG, GIF and WebP in user messages and tool results. It rejects remote URLs and file IDs. The encoded limit is 28 MB per image and 64 MiB for the whole request.
+- **Structured replies** use `text.format` in Responses or `output_config.format` in Messages. Codex also accepts `codex exec -p rdna4 --output-schema schema.json "Return the result"`. See [local SDK examples](#local-sdk-examples).
+- **Thinking** uses the local model’s reasoning channel. Responses maps `reasoning.effort` to the template and emits `reasoning_text` in a reasoning item. Messages accepts `thinking.type` set to `adaptive`, `enabled` with a token budget, or `disabled`, and `output_config.effort`. Claude Code can request `display: "omitted"`. Without a request for visible reasoning, the proxy keeps it out of the reply. Effort names, budget enforcement and the ability to disable thinking depend on the backend and model. Local reasoning is plain text. There is no separate generated summary, provider encryption or signature. The required Messages signature field is empty.
+- **History** stays with the client by default. Replay Responses output items or Messages content blocks, including reasoning and tool results. For Responses, explicitly use `store=True` to keep a turn in proxy memory and pass its ID as `previous_response_id` on the next call. Repeat `store=True` on each turn you want to continue. Resend top-level instructions and tools. History expires after ten minutes or on restart, with earlier eviction above 128 entries or 32 MiB total and an 8 MiB limit per transcript. It is scoped to the requested model name and caller credentials. Clients without keys share one scope, so keep response IDs private. There is no persistent conversation or background job service.
+- **Counts and caching** use the local tokenizer via `POST /v1/responses/input_tokens` and `POST /v1/messages/count_tokens`. Template and generation markers can make counts differ from final usage. TabbyAPI receives a caller-scoped digest of `prompt_cache_key` as its cache salt. The backend manages prefix reuse. Messages accepts ephemeral cache hints without reserving breakpoints or guaranteeing a TTL. Usage reports cache reads when available. A zero in Responses reasoning or cache-write counts can mean the server omitted that detail.
+
+### Local SDK examples
+
+Use `openai` or `anthropic` with the companion. Replace `local` with the model server key if required. Neither SDK needs a cloud account.
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:8097/v1", api_key="local")
+schema = {
+    "type": "object", "properties": {"answer": {"type": "integer"}},
+    "required": ["answer"], "additionalProperties": False,
+}
+reply = client.responses.create(
+    model="exl3-local", input="Return 42 under the key answer.",
+    reasoning={"effort": "low"}, max_output_tokens=1024,
+    text={"format": {"type": "json_schema", "name": "result", "schema": schema, "strict": True}},
+)
+print(reply.output_text)
+```
+
+```python
+import base64
+from pathlib import Path
+from anthropic import Anthropic
+
+client = Anthropic(base_url="http://127.0.0.1:8097", api_key="local")
+image = base64.b64encode(Path("screenshot.png").read_bytes()).decode()
+with client.messages.stream(
+    model="exl3-local", max_tokens=2048, thinking={"type": "enabled", "budget_tokens": 1024},
+    messages=[{"role": "user", "content": [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": image}},
+        {"type": "text", "text": "What is on the screen?"},
+    ]}],
+) as stream:
+    for text in stream.text_stream:
+        print(text, end="")
+```
+
+For structured Messages output use `output_config={"format": {"type": "json_schema", "schema": schema}}`. The proxy requests grammar decoding and buffers structured text until the final validation. A mismatched answer fails with HTTP 502 or a stream error. Check the finish status before parsing a token-limited answer. Strict client function arguments are validated before release too.
+
+The local schema subset supports JSON types, objects (`properties`, `required`, `additionalProperties`), arrays (`items` and size limits), string lengths, numeric bounds, `enum`, `const`, `anyOf`, `oneOf`, `allOf` and nonrecursive local `$defs` references. Unsupported constraints such as `pattern`, `format` and external references fail before inference. The model server may have narrower grammar support.
+
+### Optional server web search
+
+1. In **Apps → SearXNG**, start the managed instance or connect one you trust with its JSON API enabled.
+2. Select **Enable agent search** and review the address. This lets local API clients send model-generated queries to that instance and its search engines until you disable it or quit Lab. Queries can contain sensitive context. Leave this off for private work.
+3. In the Codex profile change `web_search` to `"live"`, or pass `tools=[{"type": "web_search"}]` to Responses. For Messages pass `tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 1}]`.
+
+The proxy sends only the query and JSON format to SearXNG. It never forwards inference credentials, follows redirects or fetches result pages. It gives the model up to five titles, snippets and URLs per call, with a maximum of four sequential searches per request. Responses returns `web_search_call` items with sources. Messages returns `server_tool_use` and `web_search_tool_result` blocks with clear snippets and empty `encrypted_content`. Replay does not repeat the search. Cached-only search, domain and location filters, hosted code execution, file stores and other cloud tools are unavailable. The standalone collector has no search permission.
+
+Inspect `/api/status` for `agent_routes` and `agent_capabilities`. Activity records request metadata by default. Only the standalone collector’s explicit text logging option saves prompt and answer previews.
 
 ## Stop the server
 

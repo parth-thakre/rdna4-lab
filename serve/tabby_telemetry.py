@@ -1142,6 +1142,8 @@ class TelemetryState:
         self._open_requests: set[str] = set()
         self.last_kv: Optional[Dict[str, Any]] = None
         self.last_kv_mono = 0.0
+        self.agent_history = agent_api.History()
+        self.agent_search = None
         self.radiance = False
         self.last_series_mono = 0.0
 
@@ -2666,6 +2668,11 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
             "version": VERSION,
             "upstream": self.state.upstream,
             "agent_routes": agent_api.PATHS,
+            "agent_capabilities": {
+                "image_input": "inline_vision_only", "structured_output": "validated_json_schema",
+                "thinking": "model_dependent_unsigned", "web_search": bool(self.state.agent_search),
+                "storage": "opt_in_memory_600s", "token_counts": "model_tokenizer",
+            },
             "listen": self.state.listen,
             "started_at": self.state.started_at,
             "uptime_s": round(time.monotonic() - self.state.started_mono, 2),
@@ -3100,20 +3107,146 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
             self._record_bad_gateway("client disconnected", status=499)
             self.close_connection = True
             return
-        path = (self._open_record or {}).get("path")
-        if path in agent_api.PATHS:
-            self._agent_error(path, 502)
-            return
         self._record_bad_gateway(err_msg)
         self._send_json(502, {"error": {"message": err_msg}})
 
-    def _agent_error(self, path: str, status: int) -> None:
-        # Validation errors from model servers can quote entire prompts or tool arguments.
-        message = f"Model server returned HTTP {status}."
-        if status == 502:
-            message = "No valid Chat Completions response. Check that the model server is running."
-        self._record_bad_gateway(message, status)
-        self._send_json(status, agent_api.error(path, status, message))
+    def _serve_agent(self, path, body, client, ua, run_id, tag):
+        if self.headers.get_content_type() != "application/json":
+            self._send_json(415, agent_api.error(path, 415, "Send application/json."))
+            return
+        auth = self._extract_caller_upstream_auth() or {}
+        counting = path in agent_api.COUNTS
+        try:
+            def search_url():
+                resolve = self.state.agent_search
+                return resolve() if resolve and not self._client_gone() else None
+
+            chat, options = agent_api.translate(path, body, auth=auth, history=self.state.agent_history,
+                                                search_url=search_url)
+            card = {}
+            if (options.images or counting or options.schema is not None or options.thinking
+                    or "cache_salt" in chat or "tools" in chat or self.state.radiance):
+                # A card probe must never borrow the collector's privileged key.
+                code, info, _, _ = self.state.fetch_model({**auth, "Accept": "application/json"})
+                if code in (401, 403):
+                    self._send_json(code, agent_api.error(path, code, "Model access denied. Check the caller's API key."))
+                    return
+                if code == 200 and isinstance(info, dict):
+                    card = info
+                elif options.images:
+                    raise agent_api.InvalidRequest("Cannot verify vision support. Check the loaded model and API key.")
+            target, payload = agent_api.prepare(path, chat, options, card)
+        except agent_api.InvalidRequest as exc:
+            self._send_json(400, agent_api.error(path, 400, str(exc)))
+            return
+
+        stream = chat["stream"]
+        if stream:
+            chat["stream_options"] = {"include_usage": True}
+        started = time.monotonic()
+        if not counting:
+            now = time.time()
+            req_id = f"req-{uuid.uuid4().hex[:12]}"
+            self._open_record = dict(req_id=req_id, ts=utc_now_iso(now), ts_ms=int(now * 1000), client=client,
+                                     ua=ua, run_id=run_id, tag=tag, path=path, req_body=chat, stream=stream, t_start=started)
+            self.state.begin_request(req_id, utc_now_iso(now), client, chat["model"], run_id, tag)
+
+        headers = {**auth, "Content-Type": "application/json", "User-Agent": ua}
+        if self.headers.get("Origin"):
+            headers["Origin"] = self.headers["Origin"]
+        reply = None
+        sent = False
+        status = 502
+        message = "The model server returned an invalid or interrupted completion."
+        ttft = None
+        try:
+            while payload is not None:
+                if self._watch:
+                    self._watch.stop()
+                    gone = self._watch.gone
+                    self._watch = None
+                    if gone:
+                        raise BrokenPipeError
+                conn = make_upstream_connection(self.state.upstream_parsed, timeout=self.state.upstream_timeout)
+                try:
+                    conn.connect()
+                    set_tcp_nodelay(conn.sock)
+                    self._watch = HangupWatch(self.connection, conn.sock)
+                    conn.request("POST", target, body=json.dumps(payload).encode(), headers=headers)
+                    with conn.getresponse() as resp:
+                        if resp.status != 200:
+                            status = resp.status if resp.status >= 400 else 502
+                            message = f"Model server returned HTTP {status}."
+                            if counting and status in (404, 405):
+                                message = "The loaded server has no compatible token counting endpoint."
+                            elif status in (400, 422):
+                                message = "Model server rejected the request. Check context length, schema and model settings."
+                            raise ValueError
+                        if counting:
+                            self._send_json(200, agent_api.token_count(path, json.loads(resp.read())))
+                            return
+                        if stream != ("text/event-stream" in (resp.getheader("Content-Type") or "").lower()):
+                            raise ValueError
+                        if reply is None:
+                            if stream:
+                                self.send_response(200)
+                                self.send_header("Content-Type", "text/event-stream")
+                                self.send_header("Cache-Control", "no-store")
+                                self.send_header("X-EXL3-Collector", VERSION)
+                                self.send_header("Connection", "close")
+                                self.end_headers()
+                                self.close_connection = sent = True
+                            reply = agent_api.Reply(path, chat, options, self.wfile.write if stream else None)
+                        if stream:
+                            parser = StreamTelemetryParser(started)
+                            parser.reply = reply
+                            while not parser.done and (chunk := resp.read1(4096)):
+                                parser.feed(chunk, time.monotonic())
+                            parser.flush(time.monotonic())
+                            if not parser.done:
+                                raise ValueError
+                            ttft = ttft if ttft is not None else parser.ttft_ms
+                            reason, usage, model, timings = parser.finish_reason, parser.usage, parser.model, parser.timings
+                        else:
+                            data = json.loads(resp.read())
+                            choice = data["choices"][0]
+                            reply.feed(choice["message"])
+                            reason, usage, model, timings = (choice["finish_reason"], data.get("usage"),
+                                                             data.get("model"), data.get("timings"))
+                finally:
+                    _close_quiet(conn)
+                if self._client_gone():
+                    raise BrokenPipeError
+                payload = reply.advance(reason, usage or {})
+            result = reply.finish(reason)
+            if not stream:
+                self._send_json(200, result, {"X-EXL3-Collector": VERSION, "Cache-Control": "no-store"})
+        except (OSError, http.client.HTTPException, AttributeError, IndexError, KeyError, TypeError, ValueError, RecursionError) as exc:
+            if self._client_gone() or isinstance(exc, BrokenPipeError):
+                self._record_bad_gateway("client disconnected", 499)
+                self.close_connection = True
+                return
+            if isinstance(exc, agent_api.InvalidOutput):
+                message = str(exc)
+            self._record_bad_gateway(message, status)
+            if sent:
+                if reply is not None:
+                    reply.fail(message)
+            else:
+                self._send_json(status, agent_api.error(path, status, message))
+            return
+
+        # A hosted tool may have made several generations. Record one client request.
+        usage = dict(usage or {}, prompt_tokens=reply.usage["input_tokens"] + (reply.cached if reply.anthropic else 0),
+                     completion_tokens=reply.usage["output_tokens"], prompt_tokens_details={"cached_tokens": reply.cached})
+        usage.pop("total_tokens", None)
+        rec = self._open_record.copy()
+        rec.pop("t_start")
+        self.state.finish_request(build_completion_record(
+            **rec, status=200, duration_ms=(time.monotonic() - started) * 1000, resp_model=model,
+            finish_reason=reason, usage=usage, timings=timings, ttft_ms=ttft,
+            tool_calls_count=len(reply.calls) + (options.search.count if options.search else 0),
+            log_text=self.state.log_text, resp_text=reply.answer_text() if self.state.log_text else None))
 
     def _forward_request(self) -> None:
         parsed = urllib.parse.urlsplit(self.path)
@@ -3141,29 +3274,22 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
         run_id = (hdr_run_id.strip() if hdr_run_id and hdr_run_id.strip() else None) or path_run_id
         tag = hdr_tag.strip() if hdr_tag and hdr_tag.strip() else None
 
+        if self.command == "POST" and upstream_path in agent_api.PATHS:
+            try:
+                body = self._read_request_body(64 * 1024**2)
+            except BadRequestBody as exc:
+                self.close_connection = True
+                self._send_json(exc.status, agent_api.error(upstream_path, exc.status, str(exc)))
+                return
+            self._serve_agent(upstream_path, body, client, ua, run_id, tag)
+            return
+
         body_bytes = self._read_request_body()
 
-        agent = self.command == "POST" and upstream_path in agent_api.PATHS
-        is_completion = agent or (self.command == "POST" and upstream_path in COMPLETION_PATHS)
+        is_completion = (self.command == "POST") and (upstream_path in COMPLETION_PATHS)
         req_json: Dict[str, Any] = {}
         is_stream_req = False
-        namespaces = {}
-        if agent:
-            # Don't turn a simple cross-origin text/plain POST into a JSON inference request.
-            if self.headers.get_content_type() != "application/json":
-                self._send_json(415, agent_api.error(upstream_path, 415, "Send application/json."))
-                return
-            try:
-                req_json, namespaces = agent_api.translate(upstream_path, body_bytes)
-            except agent_api.InvalidRequest as exc:
-                self._send_json(400, agent_api.error(upstream_path, 400, str(exc)))
-                return
-            upstream_target = "/v1/chat/completions"
-            is_stream_req = req_json["stream"]
-            if is_stream_req:
-                req_json["stream_options"] = {"include_usage": True}
-            body_bytes = json.dumps(req_json).encode()
-        elif is_completion and body_bytes:
+        if is_completion and body_bytes:
             try:
                 parsed_body = json.loads(body_bytes.decode("utf-8"))
                 if isinstance(parsed_body, dict):
@@ -3190,11 +3316,7 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
             kl = k.lower()
             if kl in strip_set:
                 continue
-            if agent and kl not in ("authorization", "x-api-key", "user-agent", "origin"):
-                continue
             fwd_headers[k] = v
-        if agent:
-            fwd_headers["Content-Type"] = "application/json"
         netloc = self.state.upstream_parsed.netloc or "127.0.0.1:8096"
         fwd_headers["Host"] = netloc
         if body_bytes or self.command in ("POST", "PUT", "PATCH"):
@@ -3250,17 +3372,8 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
         ctype = (resp.getheader("Content-Type") or "").lower()
         is_sse = "text/event-stream" in ctype
 
-        if agent:
-            if resp.status != 200 or is_stream_req != is_sse:
-                resp.close()
-                _close_quiet(conn)
-                self._agent_error(upstream_path, resp.status if resp.status >= 400 else 502)
-                return
-            resp_headers = [(k, v) for k, v in resp_headers if k.lower().startswith("access-control-") or k.lower() == "x-exl3-collector"]
-            resp_headers.append(("Content-Type", "text/event-stream" if is_sse else "application/json"))
         if is_sse:
             self._stream_upstream_sse(
-                namespaces=namespaces,
                 conn=conn,
                 resp=resp,
                 resp_headers=resp_headers,
@@ -3292,28 +3405,16 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
 
         dur_ms = (time.monotonic() - t_start) * 1000.0
 
-        outgoing = resp_body
-        if agent:
-            try:
-                data = json.loads(resp_body)
-                choice = data["choices"][0]
-                reply = agent_api.Reply(upstream_path, req_json["model"], namespaces)
-                reply.feed(choice["message"])
-                outgoing = json.dumps(reply.finish(choice["finish_reason"], data.get("usage"))).encode()
-            except (AttributeError, IndexError, KeyError, TypeError, ValueError, RecursionError):
-                self._agent_error(upstream_path, 502)
-                return
-
         # Send response to client first
         client_disconnected = False
         try:
             self.send_response(resp.status, resp.reason)
             for k, v in resp_headers:
                 self.send_header(k, v)
-            self.send_header("Content-Length", str(len(outgoing)))
+            self.send_header("Content-Length", str(len(resp_body)))
             self.end_headers()
-            if self.command != "HEAD" and outgoing:
-                self.wfile.write(outgoing)
+            if self.command != "HEAD" and resp_body:
+                self.wfile.write(resp_body)
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, OSError):
             client_disconnected = True
@@ -3342,7 +3443,6 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
         conn: http.client.HTTPConnection,
         resp: http.client.HTTPResponse,
         resp_headers: List[Tuple[str, str]],
-        namespaces: dict,
         is_completion: bool,
         req_id: str,
         ts_iso: str,
@@ -3358,7 +3458,6 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
         parser = StreamTelemetryParser(t_start, capture_text=self.state.log_text) if is_completion else None
         disconnected = False
         stream_exc: Optional[str] = None
-        reply = None
 
         try:
             self.send_response(resp.status, resp.reason)
@@ -3368,19 +3467,10 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.close_connection = True
 
-            if parser and upstream_path in agent_api.PATHS:
-                # BaseHTTPRequestHandler's wfile is unbuffered. Reuse the telemetry SSE
-                # decoder so a split frame, usage-only tail and [DONE] are parsed once.
-                reply = parser.reply = agent_api.Reply(upstream_path, req_json["model"], namespaces, self.wfile.write)
             while True:
                 chunk = resp.read1(4096)
                 if not chunk:
                     break
-                if reply:
-                    parser.feed(chunk, time.monotonic())
-                    if parser.done:
-                        break
-                    continue
                 # Forward and flush IMMEDIATELY before parsing telemetry
                 try:
                     self.wfile.write(chunk)
@@ -3390,33 +3480,23 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
                     break
                 if parser is not None:
                     parser.feed(chunk, time.monotonic())
-            if reply:
-                parser.flush(time.monotonic())
-                if not parser.done:
-                    raise ValueError("Interrupted stream")
-                reply.finish(parser.finish_reason, parser.usage)
             # A client may hang up as soon as it has [DONE]
             disconnected = disconnected or (self._client_gone() and not (parser and parser.done))
+        except (BrokenPipeError, ConnectionResetError):
+            disconnected = True
         except Exception as exc:
-            disconnected = self._client_gone() or (not reply and isinstance(exc, (BrokenPipeError, ConnectionResetError)))
-            stream_exc = "Invalid or interrupted chat stream" if reply else str(exc)
-            if reply and not disconnected:
-                try:
-                    reply.fail()
-                except OSError:
-                    disconnected = True
+            disconnected = self._client_gone()
+            stream_exc = str(exc)
         finally:
-            resp.close()
             _close_quiet(conn)
 
         if is_completion and parser is not None:
             now_mono = time.monotonic()
-            if not reply:
-                parser.flush(now_mono)
+            parser.flush(now_mono)
             dur_ms = (now_mono - t_start) * 1000.0
             err: Optional[str] = None
             # Some clients (Hermes) hang up at the last chunk, before [DONE]: they have their answer
-            if disconnected and (not parser.finish_reason or (reply and not parser.done)):
+            if disconnected and not parser.finish_reason:
                 err = "client disconnected"
             elif parser.stream_error:
                 err = parser.stream_error

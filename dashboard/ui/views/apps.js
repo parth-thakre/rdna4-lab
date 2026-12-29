@@ -129,6 +129,8 @@ function appRow(app, s) {
     if (a === 'undo' && !config) return mutate('app-undo','Undo',id);
     return '';
   }).join('');
+  const search = id === 'searxng' && (state === 'running' || app.agent_search)
+    ? mutate('agent-search', app.agent_search ? 'Disable agent search' : 'Enable agent search', id) : '';
   const status = appStatus(app);
   const message = typeof notice === 'string' ? notice : notice?.message;
   return `<section class="app" aria-labelledby="app-${esc(id)}">
@@ -136,7 +138,7 @@ function appRow(app, s) {
       <div class="identity">${dot(status.tone, status.label)}<strong id="app-${esc(id)}">${esc(appName(app))}</strong></div>
       <span class="role">${esc(roles[id])}</span>
       <div class="tags">${tags(app, status)}</div>
-      <div class="actions">${controls}</div>
+      <div class="actions">${controls}${search}</div>
     </div>
     ${drawer ? `<div id="config-${esc(id)}" class="expander" ${expanded ? '' : 'inert'}>
       <div>${config ? configuration(app, s) : connection(app, s)}</div></div>` : ''}
