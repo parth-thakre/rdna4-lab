@@ -98,9 +98,9 @@ RDNA4 Lab watches requests sent to port 8097 for three kinds of loop. It ends on
 
 | Limit | Default | What it catches |
 |:---|---:|:---|
-| **Repeated output** | 7 | A streamed reply that ends in the same block of text 7 times in a row. Blocks under 120 characters need 12 repeats, and those from 4,097 to 32,768 characters need 4. These change in proportion to the limit. |
+| **Repeated output** | 7 | A streamed reply that ends in the same block of text 7 times in a row. Blocks under 120 characters need 12 repeats, and those from 4,097 to 32,768 characters need 4. These change in proportion to the limit. The repetition must also be at least 1,600 characters long. |
 | **Identical tool calls** | 6 | The same tool call with the same result 6 times in a row, with no user message in between. Memory addresses and durations in the results are ignored. |
-| **Empty replies** | 4 | 4 replies in a row with no text and no tool call. |
+| **Empty replies** | 4 | 4 replies in a row with no text and no tool call. Replies cut off by a `max_tokens` below 1,024 don’t count. |
 
 Change the limits under **Health → Loop protection**. They apply to the next request, with no restart, and 0 turns a check off. To stop a request yourself, use **Stop** next to it in the **GPU and activity** panel. This works while it's still reading the prompt, too.
 
@@ -112,7 +112,7 @@ The defaults come from the [OpenCode evaluation](../notes/opencode-eval.md#metho
 - Output that really does repeat, such as a long table of zeros, can be cut off. Raise **Repeated output** or turn it off for that work.
 - Repetition inside a tool call's arguments isn't checked, and neither is a reply that isn't streamed. You can still stop both by hand.
 - Requests sent straight to port 8096 aren't covered.
-- Clients leave empty replies out of the history they send. RDNA4 Lab remembers a salted hash of those conversations in memory for a minute, and never their text. It tells sessions apart by API key, client, run ID and session headers. If a client sends no session header, separate runs of an identical prompt within that minute can count together. Give each its own [run ID](../dashboard/README.md#measuring-agents-and-evals) to avoid that.
+- Clients leave empty replies out of the history they send. RDNA4 Lab remembers a salted hash of those conversations in memory for a minute, and never their text. It tells sessions apart by API key, client, run ID, session headers and the `user` field. If a client sends neither of the last two, separate runs of an identical prompt within that minute can count together. Give each its own [run ID](../dashboard/README.md#measuring-agents-and-evals) to avoid that.
 
 ## Stop the server
 

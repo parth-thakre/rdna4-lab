@@ -27,7 +27,6 @@ LIMITS: Dict[str, Tuple[int, int, int]] = {
 }
 DEFAULTS = {name: spec[0] for name, spec in LIMITS.items()}
 
-WINDOW = 196_608  # characters kept of each running reply
 CHECK_EVERY = 768  # characters between two checks
 MAX_BLOCK = 32_768
 MIN_SPAN = 1_600  # shorter repetition, such as a row of dashes or zeros, is normal output
@@ -51,6 +50,11 @@ def check_limits(values: Any, current: Mapping[str, int] = DEFAULTS) -> Dict[str
     return {**current, **values}
 
 
+def needed(limit: int, period: int) -> int:
+    """Repeats that make a loop of a block this long."""
+    return math.ceil(limit * (12 if period < 120 else 7 if period <= 4096 else 4) / 7)
+
+
 def repeated_block(text: str, limit: int) -> Optional[Tuple[int, int]]:
     """
     (block length, repeats) if text ends in one block over and over. limit is for blocks of 120 to 4,096 characters;
@@ -65,8 +69,7 @@ def repeated_block(text: str, limit: int) -> Optional[Tuple[int, int]]:
             return None
         period = size - 32 - found
         end = found + 31
-        repeats = math.ceil(limit * (12 if period < 120 else 7 if period <= 4096 else 4) / 7)
-        span = max(repeats * period, MIN_SPAN)
+        span = max(needed(limit, period) * period, MIN_SPAN)
         if span <= size and text[-span:-period] == text[-span + period:]:
             return period, span // period
     return None
@@ -77,6 +80,7 @@ class OutputWatch:
 
     def __init__(self, limit: int) -> None:
         self.limit = limit
+        self.window = needed(limit, MAX_BLOCK) * MAX_BLOCK  # characters kept: 131,072 by default
         self._tails: Dict[Tuple[Any, str], str] = {}
         self._new: Dict[Tuple[Any, str], List[str]] = {}
         self._size: Dict[Tuple[Any, str], int] = {}
@@ -88,7 +92,7 @@ class OutputWatch:
         self._size[key] = self._size.get(key, 0) + len(piece)
         if self._size[key] < CHECK_EVERY:
             return None
-        self._tails[key] = tail = (self._tails.get(key, "") + "".join(self._new.pop(key)))[-WINDOW:]
+        self._tails[key] = tail = (self._tails.get(key, "") + "".join(self._new.pop(key)))[-self.window:]
         self._size[key] = 0
         hit = repeated_block(tail, self.limit)
         return f"the same {hit[0]:,} characters repeated {hit[1]} times in a row" if hit else None
@@ -166,7 +170,8 @@ class EmptyReplies:
         now = time.monotonic()
         with self._lock:
             live = [c for c in self._chains if c[2] > now]
-            mine = min((c for c in live if c[0] in keys), key=lambda c: c[1], default=None)
+            # The nearest earlier conversation. Of two sessions there, the one with fewer empty replies.
+            mine = min((c for c in live if c[0] in keys), key=lambda c: (keys.index(c[0]), c[1]), default=None)
             if mine:
                 live.remove(mine)
             self._chains = collections.deque(live, maxlen=MAX_CHAINS)
@@ -208,11 +213,12 @@ class RequestGuard:
             raise Stopped("identical_tool_calls", f"the last {limit} tool calls were the same and got the same result. Send a new message to continue.")
         limit = limits["empty_replies"]
         if limit:
-            self._key, self._count = empties.start([*scope, body.get("model")], messages)
+            self._key, self._count = empties.start([*scope, body.get("model"), body.get("user")], messages)
             if self._count >= limit:
                 raise Stopped("empty_replies", f"the last {self._count} replies had no text and no tool call. Send a new message to continue.")
 
     def finished(self, finish_reason: Optional[str], visible: bool) -> None:
-        """Call it when the reply has ended by itself or was stopped for repetition."""
-        if self._key and finish_reason and not visible and not (self._short and finish_reason == "length"):
-            self._empties.empty(self._key, self._count + 1)
+        """The reply has ended by itself or was stopped for repetition. Call it before the client can know, as it may retry at once."""
+        key, self._key = self._key, None
+        if key and finish_reason and not visible and not (self._short and finish_reason == "length"):
+            self._empties.empty(key, self._count + 1)

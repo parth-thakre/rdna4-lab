@@ -33,9 +33,9 @@ function protection({limits: saved, ranges}, draft) {
   return `<form class="health protection" data-protection>
       <h2>Loop protection</h2>
       <p class="diagnostic-help">Ends only the request that is stuck. The model stays loaded. Set a limit to 0 to turn it off.</p>
-      ${Object.entries(limits).map(([name,[title,help]]) => `<label class="line row"><span>${title}<small>${help}</small></span>
+      ${Object.entries(limits).map(([name,[title,help]]) => `<label class="line row"><span>${title}<small>${help} ${ranges[name].min}–${ranges[name].max}, or 0.</small></span>
         <input class="field" type="number" name="${name}" min="0" max="${ranges[name].max}" required value="${esc(draft?.[name] ?? saved[name])}"></label>`).join('')}
-      ${draft ? `<div class="actions end">${button('protection-reset','Discard')}<button class="primary" data-action="protection" data-write disabled>Save</button></div>` : ''}
+      <div class="actions end" ${draft ? '' : 'hidden'}>${button('protection-reset','Discard')}<button class="primary" data-action="protection" data-write disabled>Save</button></div>
     </form>`;
 }
 export const healthTools = () => `<div class="actions">${mutate('diagnostics', 'Check setup', 'basic')}${mutate('diagnostics', 'Deep check', 'deep')}</div>`;

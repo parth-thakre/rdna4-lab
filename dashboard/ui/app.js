@@ -504,11 +504,14 @@ async function handle(action, id) {
       try { await post('requests/' + segment(id) + '/stop'); }
       catch (e) { if (e.status !== 404) throw e; }
       return feedback('Request stopped');
-    case 'protection':
-      s.protection = await post('protection', Object.fromEntries(Object.entries(s.limitDraft).map(([name, value]) => [name, Number(value)])));
-      s.limitDraft = null;
+    case 'protection': {
+      const draft = s.limitDraft;
+      if (!draft) return;
+      s.protection = await post('protection', Object.fromEntries(Object.entries(draft).map(([name, value]) => [name, Number(value)])));
+      if (s.limitDraft === draft) s.limitDraft = null;  // it may have been edited since
       render();
       return feedback('Loop protection saved');
+    }
     case 'protection-reset': s.limitDraft = null; render(); break;
     case 'cancel': return send(jobPath(id) + '/cancel');
     case 'dismiss': s.jobs.get(id).hidden = true; jobs(s); break;
@@ -615,13 +618,8 @@ async function act(el, write) {
 // Kept without rendering, so a refresh in between doesn't lose what is being typed.
 document.addEventListener('input', ({target}) => {
   if (target.closest('[data-protection]')) {
-    const first = !s.limitDraft;
     s.limitDraft = {...(s.limitDraft || s.protection.limits), [target.name]: target.value};
-    if (first) {  // show Save, and keep the cursor
-      target.form.querySelector('.end')?.remove();
-      render();
-      $(`[data-protection] [name="${target.name}"]`).focus();
-    }
+    target.form.querySelector('.end').hidden = false;
     return;
   }
   const id = target.form?.dataset.connect;

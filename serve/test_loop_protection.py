@@ -12,6 +12,7 @@ import http.client
 import http.server
 import json
 import os
+import socket
 import stat
 import sys
 import tempfile
@@ -20,6 +21,7 @@ import time
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -75,14 +77,22 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         if kind == "empty":
             self.wfile.write(chunk({"reasoning_content": "hm"}) + chunk({}, "stop") + b"data: [DONE]\r\n\r\n")
+            time.sleep(0.3)  # clients retry before the connection closes
         elif kind == "healthy":
             for part in HEALTHY:
                 self.wfile.write(part)
                 time.sleep(0.01)
+        elif kind == "two":  # the first choice ends, the second loops, in events of two lines
+            self.wfile.write(chunk({"content": "fine"}, "stop"))
+            while True:
+                self.wfile.write(b'data: {"choices": [{"index": 1, "delta":\ndata: {"content": ' + json.dumps(BLOCK).encode() + b"}}]}\n\n")
         else:  # runaway: a new number each time unless it loops, and pieces that end in the middle of an event
             n = 0
             while True:
                 n += 1
+                if kind == "flood":
+                    self.wfile.write(chunk({"content": " ".join(map(str, range(n * 20_000, (n + 1) * 20_000)))}))
+                    continue
                 data = chunk({"reasoning_content": BLOCK if kind == "loop" else f"step {n} of the plan. "})
                 self.wfile.write(data + data[:9])
                 time.sleep(0.002)
@@ -132,7 +142,7 @@ class ProxyTest(unittest.TestCase):
         """Of a reply that was cut off: every event before it is whole, and [DONE] follows."""
         *events, last, done = parse_sse_data_frames(raw)
         self.assertEqual(done, "[DONE]")
-        for event in events[:-1]:
+        for event in events:
             json.loads(event)
         return json.loads(last)["error"]
 
@@ -152,6 +162,32 @@ class ProxyTest(unittest.TestCase):
         self.assertEqual(self.state.running_requests(), [])
         self.assertEqual([p.name for p in self.dir.iterdir() if p.is_file() and SECRET in p.read_text()], [])
 
+    def test_a_finished_choice_does_not_hide_a_loop_in_another(self) -> None:
+        body = {"n": 2, "stream": True, "messages": [{"role": "user", "content": "two"}]}
+        self.assertEqual(self.error(http_req(self.port, "POST", "/v1/chat/completions", body=body)[2])["code"], "repeated_output")
+
+    def test_retry_before_the_connection_closes(self) -> None:
+        for want in (200, 200, 200, 200, 400):
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            self.addCleanup(conn.close)
+            conn.request("POST", "/v1/chat/completions", json.dumps({"stream": True, "messages": [{"role": "user", "content": "empty"}]}))
+            resp = conn.getresponse()
+            self.assertEqual(resp.status, want)
+            while want == 200 and b"[DONE]" not in resp.readline():
+                pass
+
+    def test_stop_when_the_client_no_longer_reads(self) -> None:
+        with mock.patch.object(tt, "STOP_GRACE_S", 0.2):
+            sock = socket.create_connection(("127.0.0.1", self.port))
+            self.addCleanup(sock.close)
+            body = json.dumps({"stream": True, "messages": [{"role": "user", "content": "flood"}]})
+            sock.sendall(f"POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {len(body)}\r\n\r\n{body}".encode())
+            running = self.wait(self.state.running_requests)
+            time.sleep(0.5)  # until the buffers are full
+            self.assertTrue(self.state.stop_request(running[0]["id"]))
+            self.wait(lambda: not self.state.running_requests())
+        self.assertIn("user", self.log())
+
     def test_stop_one_request(self) -> None:
         for text, stream in (("runaway", True), ("prefill streamed", True), ("prefill whole", False)):
             with self.subTest(text):
@@ -168,7 +204,7 @@ class ProxyTest(unittest.TestCase):
                 kept.join(5)
                 self.assertEqual(kept_out, [(200, b"".join(HEALTHY))])
                 self.assertEqual(http_req(self.port, "POST", f"/api/requests/{req_id}/stop", body={})[0], 404)
-        self.assertEqual((self.state._open_requests, self.state._upstream_socks, self.state._user_stopped), ({}, {}, set()))
+        self.assertEqual((self.state._open_requests, self.state._sockets, self.state._user_stopped), ({}, {}, set()))
 
     def test_empty_replies(self) -> None:
         nudge = {"role": "user", "content": "No visible output. Continue."}
@@ -213,6 +249,9 @@ class RulesTest(unittest.TestCase):
         for size, repeats in ((1024, 7), (4096, 7), (4097, 4), (32_768, 4)):
             self.assertEqual(lp.repeated_block("before" + block(size) * repeats + block(size)[:9], 7), (size, repeats))
             self.assertIsNone(lp.repeated_block(block(size) * (repeats - 1), 7))
+        for limit in (4, 11, 20):
+            watch, piece = lp.OutputWatch(limit), block(lp.MAX_BLOCK)
+            self.assertTrue(any(watch.add(0, "content", piece) for _ in range(limit)), limit)
         self.assertIsNone(lp.repeated_block("-" * 1000, 7))  # a separator
         self.assertIsNone(lp.repeated_block("".join(f"| row {i} | 0 | 0 | 0 |\n" for i in range(2000)), 7))
         self.assertIsNotNone(lp.repeated_block("\n" * 2000, 7))
@@ -239,6 +278,9 @@ class RulesTest(unittest.TestCase):
             self.assertEqual([count for _, count in started], [turn] * 3)
             for key, count in started:
                 empties.empty(key, count + 1)
+        empties.empty(empties.start([], messages)[0], 1)  # one that began later, and one further along
+        empties.empty(empties.start([], messages * 2)[0], 3)
+        self.assertEqual(empties.start([], messages * 3)[1], 3)
         for i in range(lp.MAX_CHAINS * 2):
             empties.empty(bytes([i % 256]), 1)
         self.assertEqual(len(empties._chains), lp.MAX_CHAINS)
