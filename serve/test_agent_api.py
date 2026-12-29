@@ -59,6 +59,7 @@ class AgentTests(unittest.TestCase):
                         "name": t["function"]["name"], "arguments": '{"n":'}} for i, t in enumerate(body["tools"])]})
                     for i in (1, 0):
                         send({"tool_calls": [{"index": i, "function": {"arguments": str(i) + "}"}}]})
+                        send({"content": "\n"})  # Qwen emits text separators between calls
                     send({}, "tool_calls")
                 else:
                     send({}, "length")
@@ -95,7 +96,8 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(sent["Authorization"], "Bearer caller")
         self.assertIsNone(sent.get("X-EXL3-Token"))
         self.assertNotIn("metadata", chat)
-        self.assertEqual([m["role"] for m in chat["messages"]], ["system", "system", "user"])
+        self.assertEqual(chat["messages"], [dict(role="system", content="secret prompt\n\nrules"),
+                                            dict(role="user", content="read")])
         self.assertTrue(chat["stream_options"]["include_usage"])
         self.assertEqual([e["sequence_number"] for e in events], list(range(len(events))))
         self.assertEqual(events[-1]["type"], "response.completed")
@@ -120,12 +122,14 @@ class AgentTests(unittest.TestCase):
     def test_claude(self):
         path = "/v1/messages?beta=true"
         body = dict(model="exl3-local", stream=True, system=[dict(type="text", text="rules")], max_tokens=80,
-                    messages=[dict(role="user", content="read")], tool_choice={"type": "any"},
+                    messages=[dict(role="user", content="read"), dict(role="system", content="environment")],
+                    tool_choice={"type": "any"},
                     tools=[dict(name=name, input_schema={"type": "object"}) for name in ("Read", "List")])
         headers = {"X-Api-Key": "caller", "User-Agent": "claude-cli/2.1.358"}
         events = self.post(path, body, **headers)
         target, sent, chat = self.sent[0]
         self.assertEqual((target, sent["X-Api-Key"], chat["tool_choice"]), ("/v1/chat/completions", "caller", "required"))
+        self.assertEqual(chat["messages"][0], dict(role="system", content="rules\n\nenvironment"))
         self.assertEqual(self.state.req_ring[-1]["client"], "claude-code")
         self.assertEqual((events[0]["type"], events[-1]["type"]), ("message_start", "message_stop"))
         self.assertEqual(events[-2]["delta"]["stop_reason"], "tool_use")
@@ -154,6 +158,7 @@ class AgentTests(unittest.TestCase):
         body = dict(model="exl3-local", input="secret prompt", stream=True)
         path = "/v1/responses"
         self.assertEqual(http_req(self.port, "POST", path, {"Origin": "https://other.example"}, body)[0], 403)
+        self.assertEqual(http_req(self.port, "POST", path, {"Content-Type": "text/plain"}, body)[0], 415)
         self.assertEqual(http_req(self.port, "POST", path, body={**body, "previous_response_id": "r"})[0], 400)
         self.assertFalse(self.sent)
         code, _, raw = http_req(self.port, "POST", path, body=body)
@@ -171,7 +176,7 @@ class AgentTests(unittest.TestCase):
         self.answer = "wait"
         with contextlib.closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=3)) as conn:
             conn.request("POST", "/v1/responses", json.dumps(dict(model="exl3-local", input="hello", stream=True)),
-                         {"Authorization": "Bearer caller"})
+                         {"Authorization": "Bearer caller", "Content-Type": "application/json"})
             with conn.getresponse() as response:
                 self.assertTrue(any(b"response.output_text.delta" in line for line in response))
         self.assertTrue(self.cancelled.wait(3))

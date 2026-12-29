@@ -3149,6 +3149,10 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
         is_stream_req = False
         namespaces = {}
         if agent:
+            # Don't turn a simple cross-origin text/plain POST into a JSON inference request.
+            if self.headers.get_content_type() != "application/json":
+                self._send_json(415, agent_api.error(upstream_path, 415, "Send application/json."))
+                return
             try:
                 req_json, namespaces = agent_api.translate(upstream_path, body_bytes)
             except agent_api.InvalidRequest as exc:

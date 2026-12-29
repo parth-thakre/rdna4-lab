@@ -3029,7 +3029,7 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
         notes: [
           'Paste the command in a shell or save it and run \`bash rdna4-claude.sh\`. The settings apply only to that process.',
           'Claude Code sends its system prompt and tool schemas every turn. Keep the context limit in sync with the model.',
-          'Use text and function tools. Image blocks, prompt caching controls and extended thinking are unavailable.',
+          'Claude uses the local model’s default reasoning effort. This adapter supports text and function tools, without images, cache controls or extended thinking.',
         ],
       }),
     },
@@ -3331,7 +3331,7 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
           const responses = route === '/v1/responses';
           const body = responses ? { input: prompt, max_output_tokens: 64 }
             : { messages: [{ role: 'user', content: prompt }], max_tokens: 64 };
-          const r = await apiFetch(route, { method: 'POST', body: { model: c.model, ...body }, base, key, signal });
+          const r = await apiFetch(route, { method: 'POST', body: { model: c.model, temperature: 0, ...body }, timeout: 120000, base, key, signal });
           if (signal.aborted) return;
           const ok = r.ok && (responses ? r.json?.object === 'response' : r.json?.type === 'message');
           push('agent', route, ok ? 'pass' : 'fail', ok ? 'Local adapter answered' : r.status === 404

@@ -66,7 +66,12 @@ def _responses(body: dict) -> list[dict]:
             role = item["role"]
             if role not in ("system", "developer", "user", "assistant"):
                 raise InvalidRequest("Unsupported input role.")
-            messages.append({"role": "system" if role == "developer" else role, "content": _text(item["content"])})
+            text = _text(item["content"])
+            if role == "assistant" and messages and messages[-1].get("tool_calls"):
+                # Replayed text following a call belongs to the same Chat assistant turn.
+                messages[-1]["content"] += text
+            else:
+                messages.append({"role": "system" if role == "developer" else role, "content": text})
         elif kind == "function_call":
             name = _string(item["name"])
             if item.get("namespace"):
@@ -100,7 +105,7 @@ def _messages(body: dict) -> list[dict]:
             if role == "assistant" and kind == "tool_use":
                 calls.append(_call(part["id"], part["name"], json.dumps(part["input"])))
             elif role == "user" and kind == "tool_result":
-                result = _text(part.get("content", ""))
+                result = "" if part.get("content") is None else _text(part["content"])
                 messages.append({"role": "tool", "tool_call_id": _string(part["tool_use_id"]),
                                  "content": ("Error: " if part.get("is_error") else "") + result})
             elif role != "assistant" or kind not in ("thinking", "redacted_thinking"):
@@ -122,11 +127,17 @@ def translate(path: str, raw: bytes) -> tuple[dict, dict]:
         if (options.get("format") or {}).get("type", "text") != "text":
             raise InvalidRequest("Structured output formats are unavailable.")
         messages = _messages(body) if anthropic else _responses(body)
+        # Qwen3.8 accepts exactly one system slot. Codex sends several developer
+        # items and Claude Code can put environment instructions after the user.
+        system = [m["content"] for m in messages if m["role"] == "system"]
+        if system:
+            messages = [{"role": "system", "content": "\n\n".join(system)}] + [
+                m for m in messages if m["role"] != "system"]
         if not messages or not isinstance(body.get("stream", False), bool):
             raise InvalidRequest("Expected messages and an optional boolean stream flag.")
         chat = {"model": _string(body["model"]), "messages": messages, "stream": body.get("stream", False)}
         for key in ("temperature", "top_p"):
-            if key in body:
+            if body.get(key) is not None:
                 chat[key] = body[key]
         limit = body["max_tokens"] if anthropic else body.get("max_output_tokens")
         if anthropic or limit is not None:
@@ -139,7 +150,7 @@ def translate(path: str, raw: bytes) -> tuple[dict, dict]:
             effort = (body.get("reasoning") or {}).get("effort")
             if effort:
                 chat["reasoning_effort"] = _string(effort)
-            if "parallel_tool_calls" in body:
+            if body.get("parallel_tool_calls") is not None:
                 chat["parallel_tool_calls"] = body["parallel_tool_calls"]
 
         tools, namespaces = {}, {}
@@ -166,7 +177,7 @@ def translate(path: str, raw: bytes) -> tuple[dict, dict]:
         if isinstance(choice, dict):
             if choice.get("disable_parallel_tool_use"):
                 chat["parallel_tool_calls"] = False
-            kind = choice["type"]
+            kind = _string(choice["type"])
             if kind in ("tool", "function"):
                 choice = {"type": "function", "function": {"name": _string(choice["name"])}}
             else:
@@ -288,18 +299,22 @@ class Reply:
             self._start(dict(type="function_call", id=_id("fc"), call_id=cid, arguments="", status="in_progress",
                              **self.namespaces.get(name, {"name": name})))
 
+    def _start_text(self) -> None:
+        self._start(dict(type="text", text="") if self.anthropic else
+                    dict(type="message", id=_id("msg"), role="assistant", content=[], status="in_progress"))
+
     def feed(self, delta: dict) -> None:
         text = delta.get("content")
         if text:
-            if not isinstance(text, str) or self.calls:
+            if not isinstance(text, str):
                 raise ValueError("Unexpected content")
-            if not self.text:
-                self._start(dict(type="text", text="") if self.anthropic else
-                            dict(type="message", id=_id("msg"), role="assistant", content=[], status="in_progress"))
+            if not self.calls:
+                if not self.text:
+                    self._start_text()
+                self._delta(text, False)
             self.text.append(text)
-            self._delta(text, False)
         for pos, tc in enumerate(delta.get("tool_calls") or []):
-            if self.text:
+            if self.text and not self.calls:
                 self._close()
             index = tc.get("index", pos)
             fn = tc["function"]
@@ -318,8 +333,6 @@ class Reply:
             raise ValueError("Missing or unsupported finish reason")
         if reason == "length" and self.calls:
             raise ValueError("Truncated tool call")
-        if self.text:
-            self._close()
         # Parallel deltas may interleave. Messages requires contiguous blocks and ordered stops.
         for i, call in enumerate(self.calls.values()):
             if i:
@@ -327,6 +340,17 @@ class Reply:
                 for piece in call["parts"]:
                     self._delta(piece, True)
             self._close(call)
+        # Qwen can stream separators or commentary between calls. Keep the tool
+        # blocks contiguous and emit any substantive text once they are closed.
+        if self.calls and self.text:
+            trailing = "".join(self.text)
+            if trailing.strip():
+                self._start_text()
+                self._delta(trailing, False)
+            else:
+                self.text.clear()
+        if self.text:
+            self._close()
         usage = usage or {}
         self.usage.update(input_tokens=usage.get("prompt_tokens") or 0, output_tokens=usage.get("completion_tokens") or 0)
         if self.anthropic:
