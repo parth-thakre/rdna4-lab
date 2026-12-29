@@ -270,8 +270,12 @@ def _generation(body, chat, options, anthropic, counting):
             raise InvalidRequest("Expected a positive output token limit.")
         chat["max_tokens"] = limit
     if anthropic:
-        if body.get("stop_sequences"):
-            chat["stop"] = body["stop_sequences"]
+        stops = body.get("stop_sequences")
+        if stops is not None:
+            if not isinstance(stops, list) or any(not isinstance(s, str) or not s for s in stops):
+                raise InvalidRequest("Expected stop_sequences to be a list of non-empty strings.")
+            if stops:
+                chat["stop"] = stops
         effort = config.get("effort")
         thinking = body.get("thinking") or {}
         kind = thinking.get("type")
@@ -463,6 +467,16 @@ class Reply:
                 self.sequence += 1
             payload = json.dumps({"type": event, **fields})
             self.write(f"event: {event}\ndata: {payload}\n\n".encode())
+            self.last_event = time.monotonic()
+
+    def keep_alive(self):
+        # Codex ignores SSE comments. While the server is generating buffered
+        # arguments, JSON or hidden reasoning, send a real lifecycle event.
+        if self.write and time.monotonic() - self.last_event >= 2:
+            if self.anthropic:
+                self.emit("ping")
+            else:
+                self.emit("response.in_progress", response=self.result)
 
     def fail(self, message: str) -> None:
         if self.anthropic:

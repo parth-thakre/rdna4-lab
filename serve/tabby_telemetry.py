@@ -3233,6 +3233,7 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
                             parser.reply = reply
                             while not parser.done and (chunk := resp.read1(4096)):
                                 parser.feed(chunk, time.monotonic())
+                                reply.keep_alive()
                             parser.flush(time.monotonic())
                             if not parser.done:
                                 raise ValueError
@@ -3259,10 +3260,10 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
                 raise ClientDisconnected from None
             if isinstance(exc, agent_api.InvalidOutput):
                 message = str(exc)
+            self._record_bad_gateway(message, status)
             if sent:
                 reply.fail(message)
-            self._record_bad_gateway(message, status)
-            if not sent:
+            else:
                 self._client_write(self._send_json, status, agent_api.error(path, status, message))
             return
 
