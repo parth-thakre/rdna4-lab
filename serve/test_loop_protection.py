@@ -82,6 +82,10 @@ class Upstream(http.server.BaseHTTPRequestHandler):
             for part in HEALTHY:
                 self.wfile.write(part)
                 time.sleep(0.01)
+        elif kind == "choices":  # nothing in the first, a tool call in the second
+            both = [{"index": 0, "delta": {}, "finish_reason": "stop"},
+                    {"index": 1, "delta": {"tool_calls": [{"index": 0, "function": {"name": "f"}}]}, "finish_reason": "tool_calls"}]
+            self.wfile.write(b"data: " + json.dumps({"choices": both}).encode() + b"\n\n")
         elif kind == "two":  # the first choice ends, the second loops, in events of two lines
             self.wfile.write(chunk({"content": "fine"}, "stop"))
             while True:
@@ -90,8 +94,8 @@ class Upstream(http.server.BaseHTTPRequestHandler):
             n = 0
             while True:
                 n += 1
-                if kind == "flood":
-                    self.wfile.write(chunk({"content": " ".join(map(str, range(n * 20_000, (n + 1) * 20_000)))}))
+                if kind.startswith("flood"):
+                    self.wfile.write(chunk({"content": BLOCK * 2_000 if kind == "flood-loop" else " ".join(map(str, range(n * 20_000, (n + 1) * 20_000)))}))
                     continue
                 data = chunk({"reasoning_content": BLOCK if kind == "loop" else f"step {n} of the plan. "})
                 self.wfile.write(data + data[:9])
@@ -166,6 +170,17 @@ class ProxyTest(unittest.TestCase):
         body = {"n": 2, "stream": True, "messages": [{"role": "user", "content": "two"}]}
         self.assertEqual(self.error(http_req(self.port, "POST", "/v1/chat/completions", body=body)[2])["code"], "repeated_output")
 
+    def test_a_tool_call_in_any_choice_is_a_reply(self) -> None:
+        for _ in range(6):
+            body = {"n": 2, "stream": True, "messages": [{"role": "user", "content": "choices"}]}
+            self.assertEqual(http_req(self.port, "POST", "/v1/chat/completions", body=body)[0], 200)
+
+    def test_half_a_surrogate_pair(self) -> None:
+        for model in ("bad\ud800", ["bad\ud800"]):
+            body = {"model": model, "stream": True, "messages": [{"role": "user", "content": "loop \ud800"}]}
+            self.assertEqual(self.error(http_req(self.port, "POST", "/v1/chat/completions", body=body)[2])["code"], "repeated_output")
+        self.assertEqual(len(json.loads(http_req(self.port, "GET", "/api/logs")[2])["requests"]), 2)
+
     def test_retry_before_the_connection_closes(self) -> None:
         for want in (200, 200, 200, 200, 400):
             conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
@@ -173,20 +188,22 @@ class ProxyTest(unittest.TestCase):
             conn.request("POST", "/v1/chat/completions", json.dumps({"stream": True, "messages": [{"role": "user", "content": "empty"}]}))
             resp = conn.getresponse()
             self.assertEqual(resp.status, want)
-            while want == 200 and b"[DONE]" not in resp.readline():
-                pass
+            while want == 200 and b"[DONE]" not in (line := resp.readline()):
+                self.assertTrue(line)
 
     def test_stop_when_the_client_no_longer_reads(self) -> None:
-        with mock.patch.object(tt, "STOP_GRACE_S", 0.2):
-            sock = socket.create_connection(("127.0.0.1", self.port))
-            self.addCleanup(sock.close)
-            body = json.dumps({"stream": True, "messages": [{"role": "user", "content": "flood"}]})
-            sock.sendall(f"POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {len(body)}\r\n\r\n{body}".encode())
-            running = self.wait(self.state.running_requests)
-            time.sleep(0.5)  # until the buffers are full
-            self.assertTrue(self.state.stop_request(running[0]["id"]))
-            self.wait(lambda: not self.state.running_requests())
-        self.assertIn("user", self.log())
+        for kind in ("flood", "flood-loop"):
+            with self.subTest(kind), mock.patch.object(tt, "STOP_GRACE_S", 0.2):
+                sock = socket.create_connection(("127.0.0.1", self.port))
+                self.addCleanup(sock.close)
+                body = json.dumps({"stream": True, "messages": [{"role": "user", "content": kind}]})
+                sock.sendall(f"POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {len(body)}\r\n\r\n{body}".encode())
+                self.wait(lambda: kind in self.seen)
+                if kind == "flood":
+                    time.sleep(0.5)  # until the buffers are full
+                    self.assertTrue(self.state.stop_request(self.state.running_requests()[0]["id"]))
+                self.wait(lambda: kind in self.gone and not self.state.running_requests())
+        self.assertEqual(set(self.log()), {"user", "repeated_output"})
 
     def test_stop_one_request(self) -> None:
         for text, stream in (("runaway", True), ("prefill streamed", True), ("prefill whole", False)):
@@ -278,8 +295,9 @@ class RulesTest(unittest.TestCase):
             self.assertEqual([count for _, count in started], [turn] * 3)
             for key, count in started:
                 empties.empty(key, count + 1)
-        empties.empty(empties.start([], messages)[0], 1)  # one that began later, and one further along
-        empties.empty(empties.start([], messages * 2)[0], 3)
+        began, further = (empties.start([], messages * n)[0] for n in (1, 2))
+        empties.empty(began, 1)
+        empties.empty(further, 3)
         self.assertEqual(empties.start([], messages * 3)[1], 3)
         for i in range(lp.MAX_CHAINS * 2):
             empties.empty(bytes([i % 256]), 1)
