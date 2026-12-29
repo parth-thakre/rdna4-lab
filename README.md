@@ -32,7 +32,7 @@ x86-64 Linux with Docker or Podman · [Windows 11 with WSL2](docs/wsl2.md)
 [Desktop and Full GPU](docs/companion.md#compare-models) show context and slots. For example, 256k / 4 means four slots share a 256k context window.
 
 [Speeds](notes/quick-speed.md) are in tokens per second on Linux in Full GPU mode.
-Low and [Direct](notes/quick-speed.md#direct-answers) show median generation speed across three coding prompts. Low counts reasoning tokens. Direct minimizes reasoning. Prefill measures how fast the model reads the prompt.
+Low and [Direct](notes/quick-speed.md#direct-answers) show median generation speed across three coding prompts. Low counts reasoning tokens. Direct minimizes reasoning. Prefill measures how fast the model reads the prompt. For graded multi-turn coding, tool, and vision tasks across all profiles, see the [OpenCode real-work evaluation](notes/opencode-eval.md).
 
 Compare [KLD](docs/companion.md#benchmark-notes) only within the same model and test. Lower values mean predictions closer to the original model’s.
 
@@ -66,7 +66,7 @@ Compare [KLD](docs/companion.md#benchmark-notes) only within the same model and 
 
 <details><summary>Benchmarks and developer tools</summary>
 
-[Standalone tools](dashboard/README.md) · [Run benchmarks](bench/README.md) · [Measurements](notes/measurements.md) · [250k prefill tests](notes/measurements.md#matched-95b-prefill-2026-12-26) · [Patches](patches/README.md) · [Kernels](kernels/README.md)
+[Standalone tools](dashboard/README.md) · [Run benchmarks](bench/README.md) · [OpenCode real-work eval](notes/opencode-eval.md) · [Measurements](notes/measurements.md) · [250k prefill tests](notes/measurements.md#matched-95b-prefill-2026-12-26) · [Patches](patches/README.md) · [Kernels](kernels/README.md)
 
 </details>
 
