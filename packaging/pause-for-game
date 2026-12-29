@@ -6,10 +6,24 @@
 port=
 token=
 
-tell() {  # start or end, and how many seconds it may take (0: no limit)
+# Only our user's program gets the token: anyone on this computer can listen on the port while RDNA4 Lab is closed
+ours() {
+    local hex found=1 address state uid
+    hex=$(printf ':%04X' "$port")
+    while read -r _ address _ state _ _ _ uid _; do
+        [ "$state" = 0A ] && [ "${address: -5}" = "$hex" ] || continue
+        [ "$uid" = "$UID" ] || return 1
+        found=0
+    done < <(cat /proc/net/tcp /proc/net/tcp6 2>/dev/null)
+    return "$found"
+}
+
+tell() {  # start or end, then options for curl. Ends the shell it runs in.
+    ours || exit 0
+    # RDNA4 Lab sends something every second while it works, so 20 silent seconds mean that nobody is there.
     # Steam's own libraries break the system's curl. The token goes through stdin: command lines are public.
-    env -u LD_LIBRARY_PATH -u LD_PRELOAD curl -q -s --noproxy '*' --connect-timeout 2 -m "$2" -K - -o /dev/null \
-        "http://127.0.0.1:$port/api/game/$1" 2>/dev/null <<END || true
+    exec env -u LD_LIBRARY_PATH -u LD_PRELOAD curl -q -s --noproxy '*' --connect-timeout 2 --speed-limit 1 --speed-time 20 \
+        "${@:2}" -K - -o /dev/null "http://127.0.0.1:$port/api/game/$1" 2>/dev/null <<END
 header = "X-EXL3-Token: $token"
 header = "Content-Type: application/json"
 data = "{}"
@@ -20,16 +34,24 @@ if [ $# -eq 0 ] || [ -z "$token" ]; then
     echo "usage: pause-for-game COMMAND [ARGUMENT...] (exl3-companion game-hook sets it up)" >&2
     exit 2
 fi
-# Whatever happens to RDNA4 Lab, the game starts
-tell start 0
+stopped=
+trap 'stopped=1; kill -TERM "$child" 2>/dev/null' TERM INT HUP
+tell start &
+child=$!
+wait "$child"
+if [ -n "$stopped" ]; then  # the launch was cancelled
+    (tell end -m 5)
+    exit 143
+fi
+# Whatever happened to RDNA4 Lab, the game starts
 "$@" <&0 &
-game=$!
-trap 'kill -TERM "$game" 2>/dev/null' TERM INT HUP
-wait "$game"
+child=$!
+wait "$child"
 code=$?
-while kill -0 "$game" 2>/dev/null; do  # a signal only ended the wait
-    wait "$game"
+while kill -0 "$child" 2>/dev/null; do  # a signal only ended the wait
+    wait "$child"
     code=$?
 done
-tell end 10
+trap - TERM INT HUP
+(tell end -m 5)
 exit "$code"

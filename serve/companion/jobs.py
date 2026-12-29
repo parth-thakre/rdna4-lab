@@ -53,7 +53,8 @@ class Job:
         self.finished_at: str | None = None
         self.cancellable = True
         self.cancel_event = threading.Event()
-        self.hurry = threading.Event()  # stop waiting for something, and go on
+        self.waiting = False  # for something that hurry ends
+        self.hurry = threading.Event()
         self.log_path: Path | None = None
         self._secret_values = secret_values
         self._cond = threading.Condition()

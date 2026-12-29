@@ -49,6 +49,7 @@ import signal
 import socket
 import sys
 import threading
+import time
 import urllib.parse
 import webbrowser
 from pathlib import Path
@@ -132,11 +133,16 @@ class CompanionState(tabby_telemetry.TelemetryState):
 Route = tuple[str, re.Pattern[str], Callable[..., Any]]
 
 
+class CutOff(Exception):
+    """The model was paused at once while a request was still arriving."""
+
+
 class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
     state: CompanionState
     server_version = "EXL3Companion"
     sys_version = ""
     _answered = False
+    _cuts: int | None = None  # the gate's, when it let this request in
 
     # ---- Dispatch ----
 
@@ -328,8 +334,8 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
         elif code is None and "timed out" in (err or "") and self.state.usage.ready:
             # It answers nothing while it reads a long prompt. An app that saw an empty list would drop the model.
             rows.append({**row, "max_model_len": self.state.models.limits(ask=False)[0]})
-        elif self.state.models.paused():  # keep it too: a chat request then says why there is no answer
-            rows.append({**row, "max_model_len": self.state.models.paused()["context"], "status": "paused"})
+        elif paused := self.state.models.paused():  # keep it too: a chat request then says why there is no answer
+            rows.append({**row, "max_model_len": paused["context"], "status": "paused"})
         self._send_json(200, {"object": "list", "data": rows})
         return True
 
@@ -338,17 +344,27 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
     def _proxy_request(self) -> None:
         if self.command in ("GET", "HEAD", "OPTIONS"):
             return super()._proxy_request()
+        self._cuts = self.state.models.gate.cuts
         reason = self.state.models.admit()
         if reason is None:
             try:
                 return super()._proxy_request()
+            except CutOff:
+                return self._send_paused("The model was paused while this request was being sent. Try again.")
             finally:
+                self._cuts = None  # the connection may bring more requests
                 self.state.models.gate.leave()
         try:
-            self._read_request_body()  # else the client may see a lost connection instead of the answer
+            super()._read_request_body()  # else the client may see a lost connection instead of the answer
         except tabby_telemetry.BadRequestBody:
             self.close_connection = True
         self._send_paused(reason)
+
+    def _read_request_body(self, limit: int | None = None) -> bytes:
+        body = super()._read_request_body(limit)
+        if self._cuts not in (None, self.state.models.gate.cuts):  # it was meant for a model that is gone
+            raise CutOff
+        return body
 
     def _send_paused(self, reason: str) -> None:
         # OpenAI's and Anthropic's clients would try again by themselves, which can't help
@@ -498,13 +514,32 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
         return 202, {"job_id": self.state.models.resume(body).id}
 
     def post_game(self, body: dict[str, Any], query: dict[str, list[str]], event: str) -> Any:
-        def gone() -> bool:
-            try:
-                return bool(select.select([self.connection], [], [], 0)[0]) and not self.connection.recv(1, socket.MSG_PEEK)
-            except OSError:
-                return True
+        if event == "end":
+            return self.state.games.end()
+        # The game waits for this. A byte now and then tells it that we are still at it.
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        last = time.monotonic()
 
-        return self.state.games.start(gone) if event == "start" else self.state.games.end()
+        def still_there() -> bool:
+            nonlocal last
+            try:
+                if select.select([self.connection], [], [], 0)[0] and not self.connection.recv(1, socket.MSG_PEEK):
+                    return False
+                if time.monotonic() - last >= 1.0:
+                    last = time.monotonic()
+                    self.wfile.write(b"  ")
+                    self.wfile.flush()
+            except OSError:
+                return False
+            return True
+
+        self.wfile.write(json.dumps(self.state.games.start(still_there)).encode())
+        return None
 
     def post_cancel(self, body: dict[str, Any], query: dict[str, list[str]], job_id: str) -> Any:
         return 202, self.state.jobs.cancel(job_id)

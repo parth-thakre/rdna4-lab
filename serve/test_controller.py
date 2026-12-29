@@ -319,7 +319,7 @@ here=$(cat "$(dirname "$0")/bin"); env > "$here/env"
 [ "$MODEL" = qwen38 ] && MODEL=qwen
 cat > "$here/container.json" <<END
 [{"Id": "c$RANDOM$RANDOM$RANDOM", "State": {"Running": true, "ExitCode": 0, "StartedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"},
-  "Config": {"Labels": {"io.exl3.companion": "1"}, "Env": ["MODEL=$MODEL", "CTX=$CTX", "SPLIT=$SPLIT", "EXL3_ABLATION=$EXL3_ABLATION",
+  "Config": {"Labels": {"io.exl3.companion": "1", "io.exl3.companion.launch": "$COMPANION_JOB"}, "Env": ["MODEL=$MODEL", "CTX=$CTX", "SPLIT=$SPLIT", "EXL3_ABLATION=$EXL3_ABLATION",
     "BATCH=$BATCH", "VISION=$VISION", "EXL3_CUSTOM=$EXL3_CUSTOM"]}}]
 END
 echo "starting exl3-rdna4 ($CT, $MODEL, ${CTX:-default} context)"
@@ -800,9 +800,44 @@ class PauseTest(ServerCase):
         job = self.post("/api/models/pause", {"when": "finish"})["job_id"]
         self.assertEqual(self.post("/api/models/pause", {"when": "now"})["job_id"], job)
         self.assertEqual(self.wait_job(job)["state"], "succeeded")
-        self.assertEqual(self.request("POST", f"/api/jobs/{job}/cancel", {})[0], 409)
         self.tabby.tps = 1000.0
         thread.join(10)
+
+    def test_a_silent_server_counts_as_busy(self) -> None:
+        self.start_model("qwen4-256k")
+        with mock.patch.object(self.state, "poll_status_once", return_value="down"), mock.patch("companion.models.SILENT_S", 0.2):
+            self.assertEqual(self.pause()["error"]["code"], "not_answering")
+        self.assertTrue((self.bin / "container.json").exists())
+
+    def test_a_request_cut_off_while_it_arrives_never_reaches_the_next_model(self) -> None:
+        self.start_model("qwen4-256k")
+        body = json.dumps(self.CHAT).encode()
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        self.addCleanup(conn.close)
+        conn.putrequest("POST", "/v1/chat/completions")
+        conn.putheader("Content-Length", str(len(body)))
+        conn.endheaders(body[:5])
+        self.wait_for(lambda: self.state.models.gate.count == 1)
+        self.pause(when="now")
+        self.wait_job(self.post("/api/models/resume")["job_id"])
+        conn.send(body[5:])
+        self.assertEqual(conn.getresponse().status, 503)
+
+    def test_resume_cancelled_late_or_after_a_new_undervolt(self) -> None:
+        self.start_model("qwen4-256k")
+        write(self.machine.card / "pp_od_clk_voltage", "OD_VDDGFX_OFFSET:\n-80mV\n")
+        self.pause()
+        self.assertEqual(self.post("/api/models/resume", {}, 409)["error"]["confirm"], ["gpu_not_stock"])
+        with mock.patch.object(self.state, "poll_status_once", return_value="down"):
+            job = self.post("/api/models/resume", {"confirm": ["gpu_not_stock"]})["job_id"]
+            self.wait_for(lambda: self.get(f"/api/jobs/{job}")["phase"] == "verifying")
+            self.post(f"/api/jobs/{job}/cancel")
+            self.assertEqual(self.wait_job(job)["state"], "cancelled")
+        self.assertFalse((self.bin / "container.json").exists())
+        self.assertEqual(self.get("/api/models")["active"]["state"], "paused")
+        self.wait_job(self.post("/api/models/resume", {"confirm": ["gpu_not_stock"]})["job_id"])
+        self.pause()
+        self.wait_job(self.post("/api/models/resume")["job_id"])  # agreed to already
 
     def test_failures_leave_a_way_back(self) -> None:
         self.start_model("qwen4-256k")

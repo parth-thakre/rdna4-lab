@@ -281,10 +281,10 @@ function closeStream(id) {
 }
 function watch(job) {
   const id = job.id;
+  if (streams.has(id)) return; // its events say more
   s.jobs.set(id, { ...s.jobs.get(id), ...job });
   jobs(s);
   controls();
-  if (streams.has(id)) return;
   function update(payload) {
     if (!streams.has(id)) return;
     const data = payload.job || payload;
@@ -366,7 +366,8 @@ async function send(path, body = {}) {
     return send(path, {...body, confirm:[...(body.confirm || []), code]});
   }
   if (data?.job_id) {
-    watch({id:data.job_id, state:'queued', target:path.split('/')[1]});
+    const [, target, action] = path.split('/');
+    watch({id:data.job_id, state:'queued', target:action && target});
   } else {
     if (data?.checks || data?.report_id) s.report = data;
     await refresh(true);

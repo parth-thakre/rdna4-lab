@@ -28,6 +28,7 @@ class Gate:
         self._lock = threading.Lock()
         self._reason: str | None = None
         self._count = 0
+        self.cuts = 0  # how often requests were cut off: one that began before mustn't reach the next model
 
     @property
     def count(self) -> int:
@@ -85,8 +86,8 @@ class GameHook:
 
     # ---- Before and after a game ----
 
-    def start(self, gone: Callable[[], bool]) -> dict[str, Any]:
-        """Pause and wait for it. Running requests finish first. gone: whether the game was cancelled in the meantime."""
+    def start(self, still_there: Callable[[], bool]) -> dict[str, Any]:
+        """Pause and wait for it. Running requests finish first. still_there: False once the game was cancelled."""
         self._close_notice()
         earlier = self.models.jobs.active(("pause_model",))
         try:
@@ -95,11 +96,13 @@ class GameHook:
             if exc.code != "conflict" or self.models.state.usage.ready:  # else there is nothing to pause
                 self._tell("The model wasn't paused", str(exc))
             return {"paused": self.models.paused() is not None}
-        if self.models.requests_left():
-            threading.Thread(target=self._offer_choice, args=(job,), name="game-choice", daemon=True).start()
+        offered = False
         while not job.finished:
-            if job is not earlier and gone():
-                job.cancel_event.set()  # nothing happens if it is too late for that
+            if not offered and job.waiting:
+                offered = True
+                threading.Thread(target=self._offer_choice, args=(job,), name="game-choice", daemon=True).start()
+            if not still_there() and job is not earlier:
+                job.cancel()  # nothing happens if it is too late for that
             time.sleep(0.1)
         if job.state == "failed":
             self._tell("The model wasn't paused", job.message)
@@ -169,10 +172,18 @@ class GameHook:
                 out, _ = proc.communicate(timeout=0.5)
                 return out.strip() if out.strip() in actions and relevant() else None
             except subprocess.TimeoutExpired:
-                if not relevant() or self.models.state.stop_event.is_set():
-                    with self._lock:
-                        if self._notice is proc:
-                            self._close_locked()
+                with self._lock:
+                    replaced = self._notice is not proc
+                    if not replaced and (not relevant() or self.models.state.stop_event.is_set()):
+                        self._close_locked()
+                        replaced = True
+                if replaced:
+                    try:
+                        proc.communicate(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.communicate()
+                    return None
 
     def _tell(self, title: str, text: str) -> None:
         try:

@@ -217,7 +217,7 @@ export async function request(path, body) {
     }
     else {
       const m = models.find(m => m.id === id);
-      const confirmation = !m.downloaded ? 'large_download' : active.id ? 'replace_running' : null;
+      const confirmation = !m.downloaded ? 'large_download' : active.state === 'ready' ? 'replace_running' : null;
       if (action === 'start' && confirmation && !body.confirm.includes(confirmation)) {
         const current = models.find(item => item.id === active.id);
         throw Object.assign(new Error(m.downloaded ? current.name + ' will stop first.' : 'Download ' + m.download_gb + ' GB to ' + system.storage.models_dir + '?'),

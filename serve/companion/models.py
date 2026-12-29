@@ -17,7 +17,7 @@ import tabby_telemetry
 
 from . import CONTAINER, LABEL, MODEL_ALIAS, ApiError
 from .detect import System
-from .jobs import Job, JobFailed, Jobs
+from .jobs import Cancelled, Job, JobFailed, Jobs
 from .pause import Gate
 from .proc import clean_env, kill_group, run
 from .profiles import DESKTOP, FULL_GPU, MODES, Catalog, Profile
@@ -33,6 +33,7 @@ STOPPED_ON_PURPOSE = (0, 130, 143)
 KILLED = 137  # our own stop deletes the container, so something else killed it: mostly Linux, when RAM runs out
 OUT_OF_RAM = "The model was stopped, most likely because the computer ran out of RAM. Close other apps or browser tabs, then start it again."
 CONTAINER_TTL_S = 5.0
+SILENT_S = 8.0  # how long a model server may fail to say whether it is busy before a pause gives up
 SPEED_WINDOW_S = 900.0
 SPEED_AFTER_S = 20.0
 MAX_ETA_S = 24 * 3600
@@ -200,6 +201,8 @@ class Models:
 
     def session_hint(self) -> tuple[str, int | None] | None:
         c = self.container(max_age=0)
+        if c and c["running"] and self.store.get("paused") and not self.jobs.active(RUN_JOBS):
+            self.store.set(paused=None)  # someone started a model without us, so that one is what runs now
         return (f"{c['id'][:12]}:{c['started_ms']}", c["started_ms"]) if c and c["running"] else None
 
     # ---- What is running ----
@@ -281,6 +284,9 @@ class Models:
             profile = self.running_profile()
             return {**out, "id": profile.id if profile else None, "state": "starting", "mode": self.running_mode(profile)}
         saved = self.paused()
+        if saved and c and not c["launch"] and (c["started_ms"] or 0) > (tabby_telemetry.parse_timestamp_ms(saved["at"]) or 0):
+            self.store.set(paused=None)  # container/run.sh started another model since, and that one has ended
+            saved = None
         if saved:
             return {
                 **out, "id": saved["profile_id"], "state": "paused", "error": self._error,
@@ -529,8 +535,9 @@ class Models:
             raise ApiError("busy", "Another model task is still running. Wait for it or cancel it first.", job_id=other.id)
 
         questions = []
-        # It ran next to this much, and with these card settings, until it was paused
-        same_room = saved is not None and (m["held_mib"] or 0) <= (saved["held_mib"] or 0) + 100
+        # Don't ask again what the user agreed to when they started what was paused
+        agreed_before = (saved or {}).get("agreed") or {}
+        same_room = bool(agreed_before) and (m["held_mib"] or 0) <= (agreed_before["held_mib"] or 0) + 100
         if profile.card_is_shared(m, mode) and not same_room:
             questions.append((
                 "desktop_vram_held",
@@ -544,7 +551,7 @@ class Models:
             again = current is not None and current.id == profile.id
             questions.append(("replace_running", f"{name} will be {'restarted' if again else 'stopped'} first.", "Restart" if again else "Switch"))
         not_stock = self.system.gpu()["not_stock"]
-        if not_stock and not (saved and saved["not_stock"] == not_stock):
+        if not_stock and agreed_before.get("not_stock") != not_stock:
             questions.append((
                 "gpu_not_stock",
                 f"Your card isn't at stock settings ({', '.join(not_stock)}). Undervolts and power limits that games pass "
@@ -562,6 +569,7 @@ class Models:
         if to_download:
             questions.append(("large_download", f"This downloads {to_download / 1e9:.1f} GB to {self.models_dir}.", "Download and start"))
         require_confirmed(questions, confirmed)
+        accepted = {"not_stock": not_stock, "held_mib": agreed_before["held_mib"] if same_room else m["held_mib"]}
         agreed = self._requests() if "requests_in_flight" in confirmed else None
 
         def work(job: Job) -> dict[str, Any]:
@@ -586,8 +594,11 @@ class Models:
                         raise JobFailed("The model loaded but isn't answering", "not_answering")
                     time.sleep(0.5)
                 self._card = None  # of the model before, if this one was up before a poll saw it gone
-            except JobFailed as exc:
-                if replacing or not up:  # else the model that was running still is
+                job.commit()
+            except (JobFailed, Cancelled) as exc:
+                if replacing:
+                    self._drop_unfinished(job, engine)
+                if isinstance(exc, JobFailed) and (replacing or not up):  # else the model that was running still is
                     self._error = {**exc.error, "profile_id": profile.id}
                 raise
             finally:
@@ -595,7 +606,8 @@ class Models:
             card, expected = self.model_card(), profile.expected(mode, env)
             able = {k: card[k] if card.get(k) is not None else expected[k] for k in expected}
             self.store.set(
-                engine=engine, paused=None, last_start={"profile_id": profile.id, "mode": launch_mode, "env": {k: v for k, v in env.items() if k != "IMAGE"}, **able, "at": tabby_telemetry.utc_now_iso()},
+                engine=engine, paused=None, last_start={"profile_id": profile.id, "mode": launch_mode, "env": {k: v for k, v in env.items() if k != "IMAGE"}, **able, "at": tabby_telemetry.utc_now_iso(),
+                            "job": job.id, "agreed": accepted},
             )
             try:
                 self.on_ready(job)
@@ -701,6 +713,9 @@ class Models:
             if when == "now":
                 pausing.hurry.set()
             return pausing
+        other = self.jobs.active(RUN_JOBS)
+        if other:
+            raise ApiError("busy", "A model is being started or stopped. Wait for that or cancel it first.", job_id=other.id)
         c = self.container(max_age=0)
         if not c or not c["running"]:
             if self.state.usage.ready:
@@ -710,7 +725,7 @@ class Models:
         profile = self.running_profile()
         if profile is None:
             raise ApiError("conflict", "RDNA4 Lab doesn't know this model, so it couldn't bring it back. You can stop it instead.")
-        if when is None:
+        if when is None and not self.gate.count:
             self.state.poll_status_once()  # don't ask about a request that has just finished
         left = self.requests_left()
         if left and when is None:
@@ -734,6 +749,7 @@ class Models:
                 job.commit()
                 job.update(phase="pausing", message="Freeing the graphics card")
                 self.gate.close(self._paused_message(profile.name))
+                self.gate.cuts += 1
                 try:
                     self.store.set(paused=saved)  # first: it mustn't stop without a way back
                 except OSError as exc:
@@ -742,7 +758,9 @@ class Models:
                     self._remove_server(job, engine, c["id"])
                 except JobFailed:
                     after = self.container(max_age=0)
-                    if after and after["running"]:
+                    if not after:  # the engine doesn't answer. The settings stay, in case the model did stop.
+                        raise
+                    if after["running"]:
                         self.store.set(paused=None)
                         raise
                     self.state.poll_status_once()  # it did stop, and only its container is left
@@ -753,18 +771,29 @@ class Models:
         return self.jobs.start("pause_model", profile.id, work, RUN_JOBS, f"{profile.name} is paused")
 
     def _drain(self, job: Job) -> None:
+        """Until the model server itself says that nothing is running, or the user is in a hurry."""
+        heard = time.monotonic()
         while not job.hurry.is_set():
             job.check_cancelled()
-            answer = self.state.poll_status_once()
+            # While it reads a long prompt it takes 10 s not to answer, so don't ask as long as we know of a request
+            answer = None if self.gate.count else self.state.poll_status_once()
             left = self.requests_left()
-            if not left and answer != "busy":  # busy: it said nothing, so there may be some that we don't know of
+            if answer == "ok" and not left:
                 return
+            if answer in (None, "ok", "busy"):
+                heard = time.monotonic()
+            elif not (self.container(max_age=0) or {}).get("running"):
+                return  # it ended, which the caller finds out
+            elif time.monotonic() - heard > SILENT_S:
+                raise JobFailed("The model server doesn't say whether it is busy, so it keeps running. Pause now would stop it anyway.", "not_answering")
             job.update(message=f"Waiting for {left} request{'' if left == 1 else 's'} to finish" if left else "Waiting for the model to answer")
+            job.waiting = True
             job.hurry.wait(0.3)
 
     def _remember(self, c: dict[str, Any], profile: Profile) -> dict[str, Any]:
         """The settings that the container runs with, whether we started it or container/run.sh did."""
         live = self.active()
+        last = self.store.get("last_start") or {}
         known = RADIANCE_SETTINGS if profile.backend == "radiance" else RUN_SETTINGS
         env = {k: v for k, v in c["env"].items() if v and known.fullmatch(k)}
         if c.get("live"):
@@ -785,8 +814,8 @@ class Models:
         ]
         return {
             "profile_id": profile.id, "name": profile.name, "mode": mode, "env": env, "context": k, "slots": live.get("slots"),
-            "summary": " · ".join(filter(None, parts)), "held_mib": (self.store.get("last_idle") or {}).get("held_mib"),
-            "not_stock": self.system.gpu()["not_stock"], "at": tabby_telemetry.utc_now_iso(),
+            "summary": " · ".join(filter(None, parts)),
+            "agreed": last.get("agreed") if c["launch"] and c["launch"] == last.get("job") else None, "at": tabby_telemetry.utc_now_iso(),
         }
 
     def _is_stock_image(self, image: str) -> bool:
@@ -923,16 +952,21 @@ class Models:
         except BaseException:
             self._abort(job, proc, engine)
             if subcommand is None:
-                # A concurrent CLI launch could have reused the same container name.
-                now = self._inspect()
-                if now and now["launch"] == job.id:
-                    run([engine, "rm", "-f", now["id"]], timeout=60)
+                self._drop_unfinished(job, engine)
             raise
         finally:
             proc.stdout.close()
         job.check_cancelled()
         if code:
             raise self._explain(job, failure)
+
+    def _drop_unfinished(self, job: Job, engine: str) -> None:
+        """Remove the server that this job started but that never got ready. One that has exited stays, for its logs."""
+        # A concurrent CLI launch could have reused the same container name.
+        now = self._inspect()
+        if now and now["launch"] == job.id and now["running"]:
+            run([engine, "rm", "-f", now["id"]], timeout=60)
+            self.state.poll_status_once()
 
     def _stop_download(self, job: Job, engine: str) -> None:
         """Stop the download container that this job's run.sh started, if there is one: never another, and never a model's."""

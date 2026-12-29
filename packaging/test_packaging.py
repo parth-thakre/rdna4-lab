@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -182,7 +183,9 @@ class GameHook(CommandCase):
         self.ok("game-hook")
         self.assertIn(f"\ntoken={token}\n", hook.read_text(), "launch options that were set stay valid")
 
-        self.script(self.bin / "curl", RECORDER + 'cat >> "$HOME/stdin"\nexit 7\n')  # RDNA4 Lab isn't running
+        listener = socket.create_server(("127.0.0.1", self.port))  # a program of ours that never answers
+        self.addCleanup(listener.close)
+        self.script(self.bin / "curl", RECORDER + 'cat >> "$HOME/stdin"\nexit 28\n')
         game = self.script(self.tmp / "game", '#!/bin/bash\necho "game $1" >> "$HOME/calls"\nexit 3\n')
         result = subprocess.run([str(hook), str(game), "a b"], env={**self.env, "LD_PRELOAD": "", "LD_LIBRARY_PATH": "/x"}, timeout=20)
         self.assertEqual(result.returncode, 3)
@@ -190,6 +193,10 @@ class GameHook(CommandCase):
         self.assertEqual(order, ["start", "game a b", "end"])
         self.assertNotIn(token, (self.home / "calls").read_text(), "command lines are public")
         self.assertIn(token, (self.home / "stdin").read_text())
+        (self.home / "calls").unlink()
+        listener.close()
+        subprocess.run([str(hook), str(game), "x"], env=self.env, timeout=20)
+        self.assertEqual(self.calls("curl"), [], "nobody of ours listens, so the token stays here")
 
         self.ok("game-hook", "--remove")
         self.assertFalse(hook.exists() or (self.state / "hook.token").exists())
