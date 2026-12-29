@@ -39,7 +39,7 @@ Open **Apps → Client setup** for configuration files that follow the running m
 <details>
 <summary>View the Health screen</summary>
 
-![The Health screen shows storage, free video memory, the CPU and GPU, and the container engine in the demo.](images/companion-health.png)
+![The Health screen shows storage, loop protection limits, and hardware checks in the demo. The side panel has a Stop button next to the running request.](images/companion-health.png)
 
 </details>
 

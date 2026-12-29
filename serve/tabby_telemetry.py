@@ -3506,7 +3506,7 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
                 if parser is not None:
                     ready = parser.feed(chunk, time.monotonic())
                     if ended():
-                        if self._guard:
+                        if self._guard and not parser.broken:
                             self._guard.finished(parser.finish_reason, parser.visible)
                     elif parser.loops:
                         stop = Stopped("repeated_output", f"{next(iter(parser.loops.values()))}.")
@@ -3533,7 +3533,7 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
             parser.flush(time.monotonic())
             if stop is None and not ended():
                 stop = self._user_stop()
-            if self._guard and (stop.code == "repeated_output" if stop else not (disconnected or stream_exc or resp.status >= 400)):
+            if self._guard and (stop.code == "repeated_output" if stop else not (disconnected or stream_exc or parser.broken or resp.status >= 400)):
                 self._guard.finished(stop.code if stop else parser.finish_reason, parser.visible)
             try:
                 if stop and not parser.broken:
