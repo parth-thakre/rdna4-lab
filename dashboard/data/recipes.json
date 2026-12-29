@@ -1686,9 +1686,9 @@
         ],
         "symptom": "Codex CLI or Claude Code fail with 404s against the server.",
         "cause": "Codex CLI speaks the Responses API (`/v1/responses`) and Claude Code the Anthropic Messages API (`/v1/messages`). TabbyAPI e0a192d8 serves neither.",
-        "fix": "Put a translating proxy such as LiteLLM in front; Setup has both configs.",
-        "command": "curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8096/v1/responses; echo",
-        "expect": "404, because TabbyAPI has no /v1/responses; Codex needs the proxy.",
+        "fix": "Open Apps → Client setup and select RDNA4 Lab or Collector. Use the proxy on port 8097. Codex needs a base URL ending in `/v1` and Claude Code needs the server root.",
+        "command": "curl -fsS http://127.0.0.1:8097/api/status | jq '.agent_routes'",
+        "expect": "Both `/v1/responses` and `/v1/messages`. A missing list means you should check the proxy version and address.",
         "keywords": "404 not found codex claude code responses messages proxy litellm"
       },
       {

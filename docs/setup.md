@@ -67,6 +67,8 @@ curl -fsS http://127.0.0.1:8096/v1/chat/completions \
 
 The example uses `jq`. For a host or WSL2 server, include the `Authorization: Bearer <key>` header on both requests.
 
+For [Codex and Claude Code](companion.md#codex-and-claude-code), start `python3 serve/tabby_telemetry.py` alongside the standalone server. Use port 8097 for Responses and Messages. With the standalone collector, use the actual model ID from above in place of the app’s `exl3-local` alias. RDNA4 Lab already includes the collector.
+
 ## Host install
 
 Use Python 3.12 and the ROCm 7.x HIP SDK on Linux.

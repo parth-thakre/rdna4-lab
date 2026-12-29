@@ -92,6 +92,44 @@ In **Apps**, you can connect an existing Open WebUI instance, add SearXNG for se
 
 Use **Local API** in the sidebar to copy the connection details. For OpenAI-compatible clients, set the base URL to `http://127.0.0.1:8097/v1` and the model to `exl3-local`. RDNA4 Lab routes requests to the active model. The [standalone server](setup.md#calling-the-api) on port 8096 uses each model's own ID.
 
+### Codex and Claude Code
+
+Start a model with tools enabled. In **Apps → Client setup**, select **RDNA4 Lab**, choose **Codex CLI** or **Claude Code** and copy the profile or command. **Check server** tests the selected route. Both use the built-in proxy on port 8097. No LiteLLM process or cloud API key is needed.
+
+For the default 128k Desktop preset, save this as `~/.codex/rdna4.config.toml` and run `codex -p rdna4`.
+
+```toml
+model_provider = "rdna4"
+model = "exl3-local"
+model_context_window = 130816
+web_search = "disabled"
+
+[model_providers.rdna4]
+name = "RDNA4 Lab"
+base_url = "http://127.0.0.1:8097/v1"
+wire_api = "responses"
+```
+
+Claude Code appends `/v1/messages` itself. Run this in a shell to keep the settings local to that session.
+
+```bash
+env -u ANTHROPIC_API_KEY \
+  ANTHROPIC_BASE_URL=http://127.0.0.1:8097 \
+  ANTHROPIC_AUTH_TOKEN=local \
+  ANTHROPIC_MODEL=exl3-local \
+  ANTHROPIC_DEFAULT_HAIKU_MODEL=exl3-local \
+  CLAUDE_CODE_MAX_CONTEXT_TOKENS=130816 \
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+  ENABLE_TOOL_SEARCH=false \
+  claude
+```
+
+Both clients can warn about the unfamiliar model name. Copy the settings again after changing context size. If your server requires a key, select **Required** in Client setup. Use the model server’s API key in `TABBY_API_KEY`, never the Lab control token. The proxy passes caller credentials through. Client tools, including web tools, still run under the client’s permissions and may use the network.
+
+The proxy translates HTTP POST requests to Chat Completions. Both routes support text, JSON or streaming SSE replies, usage, function tools and tool results. Clients send full history each turn. Codex CLI 0.180.0 and Claude Code 2.1.358 each read a file and returned its contents using Muse-Glimmer 1.5 30B on TabbyAPI. Tool quality and tool-choice enforcement depend on the model and server.
+
+This subset omits images, hosted tools, structured output, extended thinking blocks, cache controls and server-side conversations (including `previous_response_id`). Use `store: false` with Responses. Reasoning text stays out of replies. The proxy keeps its usual Activity metadata and saves no prompt or response text by default.
+
 ## Stop the server
 
 Closing the tab leaves the model running. Use **Stop** to free up the GPU. Use **Quit** in the tray to stop the app, the model, and managed chat together. On desktops without a tray, use the [launcher](../packaging/README.md#commands) with `stop --all`.

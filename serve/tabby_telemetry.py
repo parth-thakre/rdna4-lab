@@ -30,10 +30,11 @@ Who can use it:
     Host and Origin have to be 127.0.0.1 or localhost. Listening on any other address needs --token.
 
 Proxy & Privacy Behaviour:
-  - Every path outside /api/* and /metrics is transparently proxied to upstream.
+  - POST /v1/responses and /v1/messages translate to Chat Completions using caller credentials.
+    Other paths outside /api/* and /metrics are transparently proxied to upstream.
     Upstream /metrics remains reachable at /upstream/metrics.
-  - Authorization / X-API-Key / X-Admin-Key headers are forwarded untouched and
-    are NEVER logged, stored, or echoed.
+  - Authorization / X-API-Key headers are forwarded untouched. X-Admin-Key is
+    forwarded only for passthrough requests. These credentials are never logged.
   - Optional attribution headers X-Client, X-Run-Id, and X-Tag are captured on
     proxied requests and stripped before forwarding upstream. Agents that cannot
     set custom headers can prefix the base URL with /run/<run_id>/v1/... which
@@ -127,6 +128,12 @@ import time
 import urllib.parse
 import uuid
 from typing import Any, Deque, Dict, Iterable, List, Optional, Sequence, Tuple
+
+
+if __package__:
+    from . import agent_api
+else:
+    import agent_api
 
 
 VERSION = "1.0.0"
@@ -228,7 +235,7 @@ CLIENT_UA_RULES: Tuple[Tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(^|[\s/])pi(/|[\s-]|$)", re.I), "pi"),
     (re.compile(r"opencode", re.I), "opencode"),
     (re.compile(r"codex", re.I), "codex"),
-    (re.compile(r"claude[-_ ]?code|claude/|anthropic", re.I), "claude-code"),
+    (re.compile(r"claude[-_ ]?(?:code|cli)|claude/|anthropic", re.I), "claude-code"),
     (re.compile(r"aider", re.I), "aider"),
     (re.compile(r"continue", re.I), "continue"),
     (re.compile(r"cline", re.I), "cline"),
@@ -2155,6 +2162,7 @@ class StreamTelemetryParser:
     def __init__(self, t_start: float, capture_text: bool = False) -> None:
         self.t_start = t_start
         self.capture_text = capture_text
+        self.reply: agent_api.Reply | None = None
         self._buf = bytearray()
         self.ttft_ms: Optional[float] = None
         self.model: Optional[str] = None
@@ -2213,10 +2221,16 @@ class StreamTelemetryParser:
         try:
             obj = json.loads(payload_str)
         except json.JSONDecodeError:
+            if self.reply:
+                raise
             return
         if not isinstance(obj, dict):
+            if self.reply:
+                raise ValueError("Invalid chat chunk")
             return
 
+        if self.reply and obj.get("error"):
+            raise ValueError("Model server error")
         if isinstance(obj.get("error"), dict):
             self.stream_error = str(obj["error"].get("message") or obj["error"])
             return
@@ -2249,6 +2263,8 @@ class StreamTelemetryParser:
                     has_tc = isinstance(tcs, list) and len(tcs) > 0
                     if self.ttft_ms is None and (has_content or has_reason or has_tc):
                         self.ttft_ms = round((now_mono - self.t_start) * 1000.0, 2)
+                    if self.reply:
+                        self.reply.feed(delta)
                     if has_content and self.capture_text and self.text_len < LOG_TEXT_MAX_CHARS:
                         piece = delta["content"]
                         self.text_parts.append(piece)
@@ -2649,6 +2665,7 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
         return {
             "version": VERSION,
             "upstream": self.state.upstream,
+            "agent_routes": agent_api.PATHS,
             "listen": self.state.listen,
             "started_at": self.state.started_at,
             "uptime_s": round(time.monotonic() - self.state.started_mono, 2),
@@ -3083,8 +3100,20 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
             self._record_bad_gateway("client disconnected", status=499)
             self.close_connection = True
             return
+        path = (self._open_record or {}).get("path")
+        if path in agent_api.PATHS:
+            self._agent_error(path, 502)
+            return
         self._record_bad_gateway(err_msg)
         self._send_json(502, {"error": {"message": err_msg}})
+
+    def _agent_error(self, path: str, status: int) -> None:
+        # Validation errors from model servers can quote entire prompts or tool arguments.
+        message = f"Model server returned HTTP {status}."
+        if status == 502:
+            message = "No valid Chat Completions response. Check that the model server is running."
+        self._record_bad_gateway(message, status)
+        self._send_json(status, agent_api.error(path, status, message))
 
     def _forward_request(self) -> None:
         parsed = urllib.parse.urlsplit(self.path)
@@ -3114,10 +3143,23 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
 
         body_bytes = self._read_request_body()
 
-        is_completion = (self.command == "POST") and (upstream_path in COMPLETION_PATHS)
+        agent = self.command == "POST" and upstream_path in agent_api.PATHS
+        is_completion = agent or (self.command == "POST" and upstream_path in COMPLETION_PATHS)
         req_json: Dict[str, Any] = {}
         is_stream_req = False
-        if is_completion and body_bytes:
+        namespaces = {}
+        if agent:
+            try:
+                req_json, namespaces = agent_api.translate(upstream_path, body_bytes)
+            except agent_api.InvalidRequest as exc:
+                self._send_json(400, agent_api.error(upstream_path, 400, str(exc)))
+                return
+            upstream_target = "/v1/chat/completions"
+            is_stream_req = req_json["stream"]
+            if is_stream_req:
+                req_json["stream_options"] = {"include_usage": True}
+            body_bytes = json.dumps(req_json).encode()
+        elif is_completion and body_bytes:
             try:
                 parsed_body = json.loads(body_bytes.decode("utf-8"))
                 if isinstance(parsed_body, dict):
@@ -3144,7 +3186,11 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
             kl = k.lower()
             if kl in strip_set:
                 continue
+            if agent and kl not in ("authorization", "x-api-key", "user-agent", "origin"):
+                continue
             fwd_headers[k] = v
+        if agent:
+            fwd_headers["Content-Type"] = "application/json"
         netloc = self.state.upstream_parsed.netloc or "127.0.0.1:8096"
         fwd_headers["Host"] = netloc
         if body_bytes or self.command in ("POST", "PUT", "PATCH"):
@@ -3200,8 +3246,17 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
         ctype = (resp.getheader("Content-Type") or "").lower()
         is_sse = "text/event-stream" in ctype
 
+        if agent:
+            if resp.status != 200 or is_stream_req != is_sse:
+                resp.close()
+                _close_quiet(conn)
+                self._agent_error(upstream_path, resp.status if resp.status >= 400 else 502)
+                return
+            resp_headers = [(k, v) for k, v in resp_headers if k.lower().startswith("access-control-") or k.lower() == "x-exl3-collector"]
+            resp_headers.append(("Content-Type", "text/event-stream" if is_sse else "application/json"))
         if is_sse:
             self._stream_upstream_sse(
+                namespaces=namespaces,
                 conn=conn,
                 resp=resp,
                 resp_headers=resp_headers,
@@ -3233,16 +3288,28 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
 
         dur_ms = (time.monotonic() - t_start) * 1000.0
 
+        outgoing = resp_body
+        if agent:
+            try:
+                data = json.loads(resp_body)
+                choice = data["choices"][0]
+                reply = agent_api.Reply(upstream_path, req_json["model"], namespaces)
+                reply.feed(choice["message"])
+                outgoing = json.dumps(reply.finish(choice["finish_reason"], data.get("usage"))).encode()
+            except (AttributeError, IndexError, KeyError, TypeError, ValueError, RecursionError):
+                self._agent_error(upstream_path, 502)
+                return
+
         # Send response to client first
         client_disconnected = False
         try:
             self.send_response(resp.status, resp.reason)
             for k, v in resp_headers:
                 self.send_header(k, v)
-            self.send_header("Content-Length", str(len(resp_body)))
+            self.send_header("Content-Length", str(len(outgoing)))
             self.end_headers()
-            if self.command != "HEAD" and resp_body:
-                self.wfile.write(resp_body)
+            if self.command != "HEAD" and outgoing:
+                self.wfile.write(outgoing)
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, OSError):
             client_disconnected = True
@@ -3271,6 +3338,7 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
         conn: http.client.HTTPConnection,
         resp: http.client.HTTPResponse,
         resp_headers: List[Tuple[str, str]],
+        namespaces: dict,
         is_completion: bool,
         req_id: str,
         ts_iso: str,
@@ -3286,6 +3354,7 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
         parser = StreamTelemetryParser(t_start, capture_text=self.state.log_text) if is_completion else None
         disconnected = False
         stream_exc: Optional[str] = None
+        reply = None
 
         try:
             self.send_response(resp.status, resp.reason)
@@ -3295,10 +3364,19 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.close_connection = True
 
+            if parser and upstream_path in agent_api.PATHS:
+                # BaseHTTPRequestHandler's wfile is unbuffered. Reuse the telemetry SSE
+                # decoder so a split frame, usage-only tail and [DONE] are parsed once.
+                reply = parser.reply = agent_api.Reply(upstream_path, req_json["model"], namespaces, self.wfile.write)
             while True:
                 chunk = resp.read1(4096)
                 if not chunk:
                     break
+                if reply:
+                    parser.feed(chunk, time.monotonic())
+                    if parser.done:
+                        break
+                    continue
                 # Forward and flush IMMEDIATELY before parsing telemetry
                 try:
                     self.wfile.write(chunk)
@@ -3308,23 +3386,33 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
                     break
                 if parser is not None:
                     parser.feed(chunk, time.monotonic())
+            if reply:
+                parser.flush(time.monotonic())
+                if not parser.done:
+                    raise ValueError("Interrupted stream")
+                reply.finish(parser.finish_reason, parser.usage)
             # A client may hang up as soon as it has [DONE]
             disconnected = disconnected or (self._client_gone() and not (parser and parser.done))
-        except (BrokenPipeError, ConnectionResetError):
-            disconnected = True
         except Exception as exc:
-            disconnected = self._client_gone()
-            stream_exc = str(exc)
+            disconnected = self._client_gone() or (not reply and isinstance(exc, (BrokenPipeError, ConnectionResetError)))
+            stream_exc = "Invalid or interrupted chat stream" if reply else str(exc)
+            if reply and not disconnected:
+                try:
+                    reply.fail()
+                except OSError:
+                    disconnected = True
         finally:
+            resp.close()
             _close_quiet(conn)
 
         if is_completion and parser is not None:
             now_mono = time.monotonic()
-            parser.flush(now_mono)
+            if not reply:
+                parser.flush(now_mono)
             dur_ms = (now_mono - t_start) * 1000.0
             err: Optional[str] = None
             # Some clients (Hermes) hang up at the last chunk, before [DONE]: they have their answer
-            if disconnected and not parser.finish_reason:
+            if disconnected and (not parser.finish_reason or (reply and not parser.done)):
                 err = "client disconnected"
             elif parser.stream_error:
                 err = parser.stream_error

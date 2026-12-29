@@ -153,9 +153,9 @@ export function apps(s) {
       ${commandBlock({label:'Base URL', command:baseURL})}
       ${commandBlock({label:'Model', command:'exl3-local'})}
       <dl>
-        <dt>Claude Code</dt><dd>Requires an Anthropic-compatible gateway.</dd>
+        <dt>Claude Code</dt><dd>Use the built-in Messages endpoint. <a href="#setup">Copy the launch command</a>.</dd>
         <dt>OpenCode</dt><dd>Add an OpenAI-compatible provider.</dd>
-        <dt>Codex CLI</dt><dd>Use a custom provider with a Responses adapter if required.</dd>
+        <dt>Codex CLI</dt><dd>Use the built-in Responses endpoint. <a href="#setup">Copy the profile</a>.</dd>
         <dt>T3 Code</dt><dd>Select the local provider and model in your thread.</dd>
       </dl>
     </details>`;
