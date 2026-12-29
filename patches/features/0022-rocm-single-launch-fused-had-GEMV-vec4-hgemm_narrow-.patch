@@ -1,4 +1,4 @@
-From db57d41ef8161585cca2bacd229e94383f780c22 Mon Sep 17 00:00:00 2001
+From d503ca0d61db2a45e43c3f5649c11716c621f0ae Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 05:44:11 +0530
 Subject: [PATCH 22/46] rocm: single-launch fused-had GEMV, vec4 hgemm_narrow,

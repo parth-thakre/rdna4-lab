@@ -1,4 +1,4 @@
-From a889224ceb3a457822401537135978efd28064ec Mon Sep 17 00:00:00 2001
+From f9221d2d772277c4f49ff214ca9b0df1e3deae4a Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 14:11:54 +0530
 Subject: [PATCH 31/46] rocm: native gfx12 WMMA Q4/Q8 KV flash-decoding (q_len

@@ -1,4 +1,4 @@
-From 519d4243d60734fb88677a67ae2c7b2ebcceae75 Mon Sep 17 00:00:00 2001
+From 75b4718ac28c99a629d2b13bc42b0b2b4d7c5a05 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 02:31:53 +0530
 Subject: [PATCH 13/46] Phase 0: harden CPU split ring, WideResidual, and DS3

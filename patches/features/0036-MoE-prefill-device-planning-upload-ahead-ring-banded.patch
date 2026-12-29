@@ -1,4 +1,4 @@
-From 6df1a4948495b69b24a5a114529187cc34dfe594 Mon Sep 17 00:00:00 2001
+From c8c6729adf9334605d917ad537ecfdb50073c8ee Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 20:59:54 +0530
 Subject: [PATCH 36/46] MoE prefill: device planning, upload-ahead ring, banded

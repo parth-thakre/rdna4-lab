@@ -1,4 +1,4 @@
-From c1d86c2bc629e97632ab97312ba9ed2df691e2ae Mon Sep 17 00:00:00 2001
+From 9e19a1e8d3a580a7cb62f72c1a78ff468746891e Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 00:47:39 +0530
 Subject: [PATCH 01/46] Split-decode attention: EXL3_DEC_* tuning, Q4W kernel,

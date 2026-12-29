@@ -3,9 +3,9 @@
 # environment, e.g. EXLLAMAV3_GIT_URL=/path/to/local/mirror setup/build_exllamav3.sh
 # (TABBY_URL, without GIT, is the running server's address in the bench scripts; it isn't used here.)
 
-# ExLlamaV3 dev at 4794e06d (2026-12-29, v1.7.6 + 50 commits). Includes top-16 rejection sampling,
+# ExLlamaV3 dev at 43705b78 (2026-12-29, v1.7.6 + 56 commits). Includes top-16 rejection sampling,
 # hybrid draft skip/resync, KV-sliced QSA staging, ROCm MQA DSA for MLA, and vision scratch reductions.
-# Our patch is git diff 4794e06d cffef1fb (46 commits on rdna4-4794e06d). See patches/README.md.
+# Our patch is git diff 43705b78 763aa68f (46 commits on rdna4-43705b78). See patches/README.md.
 # Previous bases are still available:
 #   EXLLAMAV3_COMMIT=2ebd5193b936b4bee1851efd77520883f60919c2 EXLLAMAV3_PATCH=patches/previous/exllamav3-rdna4-2ebd5193.patch
 #   EXLLAMAV3_COMMIT=622581511f8c06dbf4392d07084910752101bb58 EXLLAMAV3_PATCH=patches/previous/exllamav3-rdna4-62258151.patch
@@ -13,7 +13,7 @@
 #   EXLLAMAV3_COMMIT=7c6c5b1f0abbce20ef7ef2c33148d8914f3fdbaa EXLLAMAV3_PATCH=patches/previous/exllamav3-rdna4-7c6c5b1f.patch
 #   EXLLAMAV3_COMMIT=0662fac591992c6d5f11d041b1cf2136d62e536d EXLLAMAV3_PATCH=patches/previous/exllamav3-rdna4-0662fac.patch
 EXLLAMAV3_GIT_URL=${EXLLAMAV3_GIT_URL:-https://github.com/turboderp-org/exllamav3}
-EXLLAMAV3_COMMIT=${EXLLAMAV3_COMMIT:-4794e06df7038407df57cc15ba26d8bf3323097c}
+EXLLAMAV3_COMMIT=${EXLLAMAV3_COMMIT:-43705b78ae8ebe2ef1e23d47e1c5714f97cea1f3}
 EXLLAMAV3_PATCH=${EXLLAMAV3_PATCH:-patches/exllamav3-rdna4.patch}   # paths are relative to the repo root
 
 # Historical PR #423 (DFlash2 rejection sampling by @rafatxf) requires the 0662fac settings above.

@@ -1,4 +1,4 @@
-From 951e4b8eaf96b83263dd64b4c164cbeb0985e658 Mon Sep 17 00:00:00 2001
+From 7674c3e0210e2a678f9efb62034ee6455c28ee25 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 20:28:11 +0530
 Subject: [PATCH 37/46] ROCm MoE prefill: 128-row 2.5 bpw INT8 WMMA, raw banded

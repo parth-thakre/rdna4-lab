@@ -1,4 +1,4 @@
-From 59e2f1d96e87e0eba639964cd07f6d3fac67b7cb Mon Sep 17 00:00:00 2001
+From 8e6d48918c2c71eb5f95f81dbb49bb5635330e55 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 23:20:52 +0530
 Subject: [PATCH 07/46] WideResidual: fused site kernel (deferred write + reads

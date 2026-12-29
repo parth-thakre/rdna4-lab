@@ -1,4 +1,4 @@
-From 5f1e5e8f01299e19af9d3cc9b19cf022d62878ae Mon Sep 17 00:00:00 2001
+From 2f12b3add5358b307c0550847730afe2f11ccb13 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 20:25:36 +0530
 Subject: [PATCH 35/46] moe_cpu: moving expert cache (EXL3_MOE_EXPERT_CACHE,

@@ -8,9 +8,9 @@
 #   setup/regen_patches.sh --features DIR [--repo DIR] BASE BRANCH      one numbered file per commit into DIR
 #   BRANCH=WORKTREE diffs BASE against the working tree (plain mode only).
 #
-# What we ran for the current files, with WORK = an exllamav3 checkout that has branch rdna4-4794e06d (our work):
-#   setup/regen_patches.sh --repo "$WORK" 4794e06df7038407df57cc15ba26d8bf3323097c rdna4-4794e06d
-#   setup/regen_patches.sh --features patches/features --repo "$WORK" 4794e06df7038407df57cc15ba26d8bf3323097c rdna4-4794e06d
+# What we ran for the current files, with WORK = an exllamav3 checkout that has branch rdna4-43705b78 (our work):
+#   setup/regen_patches.sh --repo "$WORK" 43705b78ae8ebe2ef1e23d47e1c5714f97cea1f3 rdna4-43705b78
+#   setup/regen_patches.sh --features patches/features --repo "$WORK" 43705b78ae8ebe2ef1e23d47e1c5714f97cea1f3 rdna4-43705b78
 # Keep archived combined patches under patches/previous/ unchanged.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)

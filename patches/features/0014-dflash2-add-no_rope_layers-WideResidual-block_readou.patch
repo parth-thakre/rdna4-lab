@@ -1,4 +1,4 @@
-From 7295610d8c1abf95521fe27ea985c16c0e9bb8f5 Mon Sep 17 00:00:00 2001
+From e875d149b1dd12d5ba0a34dc5aa28584a56b9786 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 03:10:06 +0530
 Subject: [PATCH 14/46] dflash2: add no_rope_layers, WideResidual block_readout

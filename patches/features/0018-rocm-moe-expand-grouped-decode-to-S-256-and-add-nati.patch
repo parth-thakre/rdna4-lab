@@ -1,4 +1,4 @@
-From c331a2337277bad1aa25feaea09df725fabbdcfb Mon Sep 17 00:00:00 2001
+From 5d8f42d488ec5fa25cd20964c4a5d8b37ec5cb72 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 04:34:44 +0530
 Subject: [PATCH 18/46] rocm moe: expand grouped decode to S<=256 and add

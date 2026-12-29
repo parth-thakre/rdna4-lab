@@ -1,4 +1,4 @@
-From cffef1fb8f6b6bbbfc8b91c0acc60918cd331fd8 Mon Sep 17 00:00:00 2001
+From 763aa68f42e4602343921c7822da8230e2bd3f5d Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 15:12:45 +0530
 Subject: [PATCH 46/46] CPU MoE: AVX2 & AVX-VNNI half-rate, 8-row, and

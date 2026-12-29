@@ -166,7 +166,7 @@ and the rows marked SC H4. SC H4 is the Qwen3.8 default and ran about 3% slower 
 
 The batching section, the self-calibrated comparison and rows
 marked "new base" are on exllamav3 0662fac + our patches (the previous base) and TabbyAPI 2fd6cc7; "Current base"
-tracks each move from 9cc3bd1 through v1.6.5, v1.6.6, v1.6.7, `b053208`, `ba40190`, `ee128030`, `e900f844`, `889cdeb9`, `7c6c5b1f`, `603c31c4` (`v1.7.5`), `62258151`, `a7c9ade2` (`v1.7.6+2`), `2ebd5193` (`v1.7.6+11`) and `4794e06d` (`v1.7.6+50`); the rest are on the old base (exllamav3 f1cf869 + the single-request
+tracks each move from 9cc3bd1 through v1.6.5, v1.6.6, v1.6.7, `b053208`, `ba40190`, `ee128030`, `e900f844`, `889cdeb9`, `7c6c5b1f`, `603c31c4` (`v1.7.5`), `62258151`, `a7c9ade2` (`v1.7.6+2`), `2ebd5193` (`v1.7.6+11`) and `43705b78` (`v1.7.6+56`); the rest are on the old base (exllamav3 f1cf869 + the single-request
 patches, TabbyAPI f07131c). Context sizes like "80k" mean the server's `max_seq_len`/`cache_size` (80k = 81,920
 tokens).
 
@@ -1223,7 +1223,7 @@ same chart: 0.0306.
 
 #### Sampled decode on 4794e06d
 
-On 2026-12-29 the recipe moved to ExLlamaV3 `4794e06d` with [46 patches](../patches/README.md) through `cffef1fb`. Both patch formats reproduce tree `ff53ae7e` with strict whitespace checking.
+These 2026-12-29 measurements used ExLlamaV3 `4794e06d` with 46 patches through `cffef1fb` (tree `ff53ae7e`), before the final six upstream commits through `43705b78`.
 
 [The direct benchmark](../bench/README.md#sampled-and-greedy-decode) uses a 16,384-token Q4 cache, one sequence and short prompts. Each mode gets a 64-token warm-up. Code and prose each run for 256 tokens with seeds 1000–1002, rotating the order of the three modes. Rates use all 256 tokens divided by `time_generate`. The timer starts after prefill, before the first decode pass, and stops at the last token. The two sampled modes share the same target sampler (temperature 0.8, top-p 0.95, top-k 20). Exact matching uses a greedy draft. Rejection uses a sampled top-16 proposal and the fused verifier. Tree-16 is off.
 

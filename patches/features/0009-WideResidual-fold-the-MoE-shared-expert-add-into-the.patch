@@ -1,4 +1,4 @@
-From 489fea076a85ea1e298156a43d9373079f1d1c5f Mon Sep 17 00:00:00 2001
+From 6dd6c43cf83ce0ef7f8b40ad98ac2980381a6288 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 23:45:12 +0530
 Subject: [PATCH 09/46] WideResidual: fold the MoE shared-expert add into the

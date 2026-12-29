@@ -1,4 +1,4 @@
-From aad01d8a17953ea72968bbb464755bbf77c1270d Mon Sep 17 00:00:00 2001
+From d35498db88edf3f0edfeba855b18f0c77da70f2f Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 00:47:39 +0530
 Subject: [PATCH 02/46] ROCm: gfx12 WMMA multi-row GEMV (2-32 rows, including

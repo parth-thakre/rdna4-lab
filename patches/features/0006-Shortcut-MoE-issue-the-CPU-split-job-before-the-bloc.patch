@@ -1,4 +1,4 @@
-From 4454cf53e45dbee3e5d92812332a7c72e2d65368 Mon Sep 17 00:00:00 2001
+From 08b083da19ea4c1f89708fd7558c9b9cb5d69b97 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 23:04:49 +0530
 Subject: [PATCH 06/46] Shortcut MoE: issue the CPU split job before the
