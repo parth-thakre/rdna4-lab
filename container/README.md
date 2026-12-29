@@ -1,6 +1,6 @@
 # Container
 
-The default image serves EXL3 profiles with RDNA4-patched ExLlamaV3 (`2ebd5193`, `v1.7.6` + 11 commits) and TabbyAPI (`e0a192d8`) as pinned in [`image.sh`](image.sh).
+The [pinned image](image.sh) serves EXL3 profiles with RDNA4-patched ExLlamaV3 (`43705b78`, `v1.7.6` + 56 commits) and TabbyAPI (`e0a192d8`). It includes upstream’s exact top-16 rejection sampler. See [sampled and greedy measurements](../notes/measurements.md#sampled-decode-on-43705b78).
 [Radiance 2.13.0](../docs/radiance.md) uses its own pinned image through the same launcher.
 Weights download once to the host and mount read-only. [Jump to launch commands](#run).
 

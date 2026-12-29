@@ -26,7 +26,7 @@ From an existing clone, run `MODEL=nemochonk container/run.sh`. See [container/R
 
 ### Host install
 
-After running the [host build steps](setup.md#host-install) (ExLlamaV3 `2ebd5193` + TabbyAPI `e0a192d8`), download the weights and launch:
+After running the [host build steps](setup.md#host-install) (ExLlamaV3 `43705b78` + TabbyAPI `e0a192d8`), download the weights and launch:
 
 ```bash
 setup/download_models.sh nemochonk     # ~34.1 GB / 31.8 GiB (MTP head + Pixtral vision included)
@@ -146,7 +146,7 @@ Three sequential 768-token streamed coding requests followed by two concurrent 7
 ### Memory & Pixtral Vision
 
 - **Layer-streamed Pixtral Vision (`EXL3_VISION_STREAM=auto`, default):** keeps **0 MiB idle RAM**, **0 MiB pinned RAM**, and **0 MiB idle VRAM**, streaming one vision module at a time onto GPU during `get_image_embeddings()`. Verified end-to-end on `35cba8d0` (live TabbyAPI OCR `"CHONK-7319-LIME"`), and measured bit-exact (`0.0` max diff), **8× faster at startup** (`1.66 s → 0.21 s`), and **3.2× faster at image encoding** (`0.93 s → 0.29 s`) on the earlier `wt-nemo-fast` microbenchmark. Set `VISION=0` only if you want to disable multimodal input completely.
-- **Host RAM & swap protection (`NOSWAP=1`):** on 32 GB machines, keep `~25 GiB` of host RAM available before loading (with `EXL3_EMBED_STREAM=1`, the default, the `v1.7.5` check required `25.2–25.4 GiB` free at `SPLIT=368`; `SPLIT=380` holds 12 more CPU experts/layer). GPU reads of registered host expert pages do not mark pages as recently used by the kernel, so under memory pressure Linux swaps them out first and stalls GPU queues on every evicted page. `serve/run_tabby_nemochonk.sh` defaults to `NOSWAP=1` (probing and using `systemd-run --user --scope -q -p MemorySwapMax=0` on Linux hosts with user systemd, skipped inside containers) and the CPU MoE worker calls `malloc_trim()` after loading. Close memory-heavy browsers/IDEs first, or use `CHUNK=8192 SPLIT=368` (`~660 MB` less host RAM).
+- **Host RAM & swap protection (`NOSWAP=1`):** on 32 GB machines, keep `~25 GiB` of host RAM available before loading (with `EXL3_EMBED_STREAM=1`, the default, the `v1.7.5` check required `25.2–25.4 GiB` free at `SPLIT=368`; `SPLIT=380` holds 12 more CPU experts/layer). GPU reads of registered host expert pages do not mark pages as recently used by the kernel, so under memory pressure Linux swaps them out first and stalls GPU queues on every evicted page. `serve/run_tabby_nemochonk.sh` defaults to `NOSWAP=1` (probing and using `systemd-run --user --scope -q -p MemorySwapMax=0` on Linux hosts with user systemd, skipped inside containers) and the CPU MoE worker calls `malloc_trim()` after loading. Close memory-heavy browsers/IDEs first, or use `CHUNK=8192 SPLIT=368` (`~660 MB` less host RAM). If the 2 GiB host reserve blocks loading, try preparing large prompts before starting the server and setting `MALLOC_ARENA_MAX=2`. [Both changes together worked on the 32 GB test host](../notes/measurements.md#sampled-decode-on-4794e06d).
 - **GPU-resident Pixtral Vision (`vision_offload: false`):** occupies `~1.1 GiB` VRAM and runs cleanly with **0 retries** at **`128k` Q4 KV** + DFlash2 `4.0 bpw` (`110.5` solo / `146.3` 2-slot) or **`96k` Q4 KV** + `MTP d2` (`110.2` solo / `152.3` 2-slot).
 - **Sharing with a desktop:** raise `SPLIT` to `384` or `400` paired with `CHUNK=8192` (each `+16` CPU experts frees `~0.5–0.6 GiB` VRAM) or drop `CTX=128k`.
 

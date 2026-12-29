@@ -1,4 +1,4 @@
-From 652ecdc19f336e6a9db7f3ec49e398556225a81f Mon Sep 17 00:00:00 2001
+From d205c2559c6065a2794c36f10e10acd11b2c7016 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 00:17:39 +0530
 Subject: [PATCH 11/46] Routing: single-row single-group DS3 routing in one
@@ -27,7 +27,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  4 files changed, 172 insertions(+), 1 deletion(-)
 
 diff --git a/exllamav3/exllamav3_ext/bindings.cpp b/exllamav3/exllamav3_ext/bindings.cpp
-index 992c8ed0..061020c5 100644
+index 73285c17..ef6189f1 100644
 --- a/exllamav3/exllamav3_ext/bindings.cpp
 +++ b/exllamav3/exllamav3_ext/bindings.cpp
 @@ -134,6 +134,7 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
@@ -221,7 +221,7 @@ index 73f8ca51..93896c19 100644
 +    at::Tensor counter
 +);
 diff --git a/exllamav3/modules/block_sparse_mlp_routing.py b/exllamav3/modules/block_sparse_mlp_routing.py
-index 73db5fe8..330b62da 100644
+index 579a5009..7582a935 100644
 --- a/exllamav3/modules/block_sparse_mlp_routing.py
 +++ b/exllamav3/modules/block_sparse_mlp_routing.py
 @@ -22,6 +22,9 @@ ROUTING_CACHE_ROWS = 128

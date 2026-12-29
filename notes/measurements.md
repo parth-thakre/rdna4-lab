@@ -5,6 +5,8 @@ The detail behind the main [`README.md`](../README.md): how each profile and pat
 ## Contents
 
 - [OpenCode v2.6.7 real-work evaluation across 17 configurations, 2026-12-29](opencode-eval.md)
+- [Sampled decode on 43705b78](#sampled-decode-on-43705b78)
+- [Sampled decode on 4794e06d](#sampled-decode-on-4794e06d)
 - [Short speed tests for the Linux presets, 2026-12-27](quick-speed.md)
 - [Live ablation checks](#live-ablation-checks)
 - [Glimmer decoding and concurrency](#glimmer-decoding-and-concurrency)
@@ -165,7 +167,7 @@ and the rows marked SC H4. SC H4 is the Qwen3.8 default and ran about 3% slower 
 
 The batching section, the self-calibrated comparison and rows
 marked "new base" are on exllamav3 0662fac + our patches (the previous base) and TabbyAPI 2fd6cc7; "Current base"
-tracks each move from 9cc3bd1 through v1.6.5, v1.6.6, v1.6.7, `b053208`, `ba40190`, `ee128030`, `e900f844`, `889cdeb9`, `7c6c5b1f`, `603c31c4` (`v1.7.5`), `62258151`, and `a7c9ade2` (`v1.7.6+2`) to the current base `2ebd5193` (`v1.7.6+11`); the rest are on the old base (exllamav3 f1cf869 + the single-request
+tracks each move from 9cc3bd1 through v1.6.5, v1.6.6, v1.6.7, `b053208`, `ba40190`, `ee128030`, `e900f844`, `889cdeb9`, `7c6c5b1f`, `603c31c4` (`v1.7.5`), `62258151`, `a7c9ade2` (`v1.7.6+2`), `2ebd5193` (`v1.7.6+11`), `4794e06d` (`v1.7.6+50`) and `43705b78` (`v1.7.6+56`); the rest are on the old base (exllamav3 f1cf869 + the single-request
 patches, TabbyAPI f07131c). Context sizes like "80k" mean the server's `max_seq_len`/`cache_size` (80k = 81,920
 tokens).
 
@@ -1220,9 +1222,74 @@ same chart: 0.0306.
 
 ### Current base (since 2026-10-12)
 
+#### Sampled decode on 43705b78
+
+On 2026-12-29 we rebuilt ExLlamaV3 `43705b78` with [46 RDNA4 patches](../patches/README.md) through `763aa68f`. Both patch formats reproduce tree `8267709d`. The [72 runs](rejection-43705b78.jsonl) repeat the [same protocol](#sampled-decode-on-4794e06d) on the RX 9070 XT. Greedy, Match and Reject are pooled decode tok/s. Change, Code and Prose compare top-16 rejection against sampled matching. Each model has three runs per prompt and mode.
+
+| Model and drafter | Greedy | Match | Reject | Change | Code | Prose | Fused calls |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Qwen4 3.65 bpw, BF16 DFlash2 ×7 | 139.5 | 141.1 | 142.7 | +1.2% | -3.4% | +4.9% | 482 |
+| Qwen4 3.65 bpw, MTP ×2 | 151.8 | 141.5 | 141.9 | +0.3% | -2.2% | +2.7% | 697 |
+| NemoChonk SC 2.60 bpw, MTP up to 3 | 99.9 | 111.7 | 105.0 | -6.0% | -20.9% | +7.2% | 750 |
+| Muse-Glimmer 3.0 bpw, 4.0 bpw assistant ×15 | 79.7 | 79.5 | 83.9 | +5.5% | +17.5% | -6.2% | 447 |
+
+Glimmer again gained on code and slowed on prose. The Qwen4 differences were small. NemoChonk slowed in all three modes during this run. The service running the tests and benchmarks reached 3.24 GiB of swap use, so the NemoChonk row alone cannot establish a regression in the sampler.
+
+**NemoChonk with swapping disabled.** Two [separate runs](rejection-43705b78-noswap.jsonl) used the same initial expert placement and `MemorySwapMax=0`, as in the host launcher. Both recorded zero peak swap in the benchmark scope. Each started with a fresh model and seed 1000. The longer run includes the same three seeds, so we report the two runs separately.
+
+| Seeds per prompt | Greedy | Match | Reject | Change | Code | Prose | Fused calls |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 3 | 139.7 | 129.6 | 121.5 | −6.3% | −8.9% | −3.5% | 766 |
+| 12 | 145.6 | 135.6 | 135.9 | +0.2% | +0.8% | −0.3% | 3,048 |
+
+Rejection beat sampled matching in 12 of 24 paired comparisons in the longer run. The small pooled difference and the variation between runs give no clear evidence of a speedup for NemoChonk.
+
+**Correctness.** The full `python3 -m pytest tests --slow` run on `43705b78` passed 8,818 tests, skipped 1,516 and failed 26. All 26 failing IDs matched the failures in a control run of the original 60 cases on unpatched `43705b78`. The control used the stock extension built on `4794e06d`. No native sources or build scripts changed between these two upstream tips.
+
+All 25 fused rejection tests and all 11 tests in the updated DFly, DSA and compact PLE test files passed. The latter include receiver-side PLE checks. This single-GPU run did not exercise multi-GPU tensor parallelism end to end. The GEMV check passed across 11 projections and rows 1–32. Qwen3.8 SC H4 with DFlash2 matched the original `2ebd5193` stack on all 1,600 greedy tokens and passed three end-to-end tests. Qwen4 passed 17 full-model MTP cases and eight MTP/QSA cases on a four-layer view of its 3.65 bpw weights.
+
+**Long prefill.** With the [same NemoChonk 256k profile](#sampled-decode-on-4794e06d), both prompts recalled the exact hidden code, without cached prefix tokens, logged errors or allocator retries. The longer prompt crosses the 131,072-token staging threshold.
+
+| Prompt tokens | Server prefill (tok/s) | Client time to first token | Peak VRAM (MiB) |
+|---:|---:|---:|---:|
+| 131,046 | 4,142 | 31.76 s | 16,080.4 |
+| 255,328 | 4,222 | 60.67 s | 16,091.8 |
+
+#### Sampled decode on 4794e06d
+
+These 2026-12-29 measurements used ExLlamaV3 `4794e06d` with 46 patches through `cffef1fb` (tree `ff53ae7e`), before the final six upstream commits through `43705b78`.
+
+[The direct benchmark](../bench/README.md#sampled-and-greedy-decode) uses a 16,384-token Q4 cache, one sequence and short prompts. Each mode gets a 64-token warm-up. Code and prose each run for 256 tokens with seeds 1000–1002, rotating the order of the three modes. Rates use all 256 tokens divided by `time_generate`. The timer starts after prefill, before the first decode pass, and stops at the last token. The two sampled modes share the same target sampler (temperature 0.8, top-p 0.95, top-k 20). Exact matching uses a greedy draft. Rejection uses a sampled top-16 proposal and the fused verifier. Tree-16 is off.
+
+The first three columns give pooled decode tok/s on the RX 9070 XT (1,536 timed tokens per mode divided by total generation seconds). Change, code and prose compare rejection with sampled matching, overall and by prompt. Fused calls count batched verifications with 16 proposal candidates in the rejection arm. [All 72 runs](rejection-4794e06d.jsonl) include the seed, timing and draft counts.
+
+| Model and drafter | Greedy | Match | Reject | Change | Code | Prose | Fused calls |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Qwen4 3.65 bpw, BF16 DFlash2 ×7 | 140.5 | 142.4 | 144.1 | +1.2% | -3.3% | +5.0% | 482 |
+| Qwen4 3.65 bpw, MTP ×2 | 152.4 | 141.1 | 142.4 | +0.9% | -0.7% | +2.4% | 697 |
+| NemoChonk SC 2.60 bpw, MTP up to 3 | 144.9 | 138.5 | 142.2 | +2.7% | +1.5% | +3.8% | 741 |
+| Muse-Glimmer 3.0 bpw, 4.0 bpw assistant ×15 | 79.6 | 79.6 | 83.9 | +5.4% | +17.4% | -6.3% | 447 |
+
+Both Qwen4 runs used the same fixed expert placement with 128 CPU experts per layer on average. NemoChonk used 352, the moving expert cache, a 65,536-token sparse head and dynamic drafting at confidence 0.55. Both used seven CPU worker threads and saved routing profiles. The draft widths in the table are ceilings. No server, vision or long-context traffic ran during the benchmark.
+
+On these two prompts, Glimmer gained the most on code but slowed down on prose. Both Qwen4 drafters were effectively tied with sampled matching overall. On the code prompt, DFlash2 ranged from −14.7% to +20.4% across seeds. Three seeds per prompt are too few to establish a general speedup. Even with matching seeds the two sampling methods need not produce the same text.
+
+**Correctness.** All 25 upstream fused rejection tests passed. The 11-projection GEMV check passed at rows 1–32. Qwen3.8 SC H4 with DFlash2 matched all 1,600 greedy tokens from the previous stack. Three DFlash2 end-to-end checks passed on those weights. A separate run of the speculative and token-limit tests with Qwen4 as the MTP model and a 128-expert CPU split passed 17 cases. A separate four-layer view of the same quantized checkpoint, including its n-gram table, passed the three Qwen4 MTP checks and five QSA checks.
+
+The first full run found 18 paged decode failures with a single wave and 16 scheduling failures on stub layers. After fixing the HIP mask and binding the missing method on the stubs, all 319 focused checks passed. The worst relative L2 error against FP32 across 50 packed Q4 layouts fell from 0.0619 to 0.00052. The final `python3 -m pytest tests --slow` run passed 8,810 tests, skipped 1,516 and failed 26. The failing test IDs matched the 26 failures from rerunning all 60 original failures in a separate build of unpatched `4794e06d` on this host. They cover sparse host caches (4), conversion (4), PLE (10), inline PTX test compilation (1), recurrent rewind error messages (3), short convolution (2), LoRA source inspection (1) and synthetic NemoChonk MXFP4 parity (1).
+
+**Long prefill.** A separate run used pinned TabbyAPI `e0a192d8` with the default NemoChonk 256k Q4 profile, two slots, 380 CPU experts, 12,288-token chunks, streamed vision and saved routing stats. After warm-up, two single-stream prompts with no cached prefix tested recall of a hidden code in real text. Both returned the exact code. The server logged no allocation retries or errors. VRAM was sampled every 50 ms across each request.
+
+| Prompt tokens | Server prefill (tok/s) | Client time to first token | Peak VRAM (MiB) |
+|---:|---:|---:|---:|
+| 131,046 | 4,288 | 30.68 s | 16,082.3 |
+| 255,328 | 4,028 | 63.59 s | 16,084.8 |
+
+An initial load hit the 2 GiB host memory reserve on this 32 GB machine. Preparing prompts before starting the server and using `MALLOC_ARENA_MAX=2` let the run finish with that reserve and `MemorySwapMax=0` intact. The host still saw swap activity. These are single runs, so they do not establish a speed change from the previous base.
+
 #### 2ebd5193 (since 2026-12-26)
 
-Since 2026-12-26 the recipe builds ExLlamaV3 `2ebd5193` (`dev`, `v1.7.6` + 11 commits: upstream PRs `#797` ROCm `EXL3_ROCM_GR_FIN_CPB`, `#815` bit-identical `dequant_block_x4`, `#843` FP8 n-gram tables, `#845` NemoChonk logit-space router bias `routing_ds3_logit`, `#847` MoE CPU split long-run routing counts, `#848`, `#849` MoE CPU decode under load, `#850` banned-string shared-page rewind, `#851` fixed-order Split-K GEMM) and pinned TabbyAPI `e0a192d8`. The original 2026-12-26 baseline shipped the 45-commit stack (`4ad078c7`, tree `39b80bc0`: `0001`–`0030` RDNA4 base + vetted picks, `0031`–`0032` clean-room `gfx12` Q4/Q8 KV flash-decoding & opt-in DFlash-2 Tree-16, and `0033`–`0045` moving expert cache, RDNA4 MoE prefill, QSA/DSA/GDP prefill, and `EXL3_VISION_STREAM=auto`; final tip `4ad078c7` adds only Tree-16 exception-rollback hardening and tests over live-benchmarked `3cc0ca4e`); on 2026-12-28 commit `0046` (`2b05a43b`, tree `34c95394`, measured below) extended the stack to 46 commits for AVX2/AVX-VNNI CPUs. The 2026-12-26 rebase itself was a maintenance/consolidation release — not a NemoChonk decode speedup.
+On 2026-12-26 the recipe moved to ExLlamaV3 `2ebd5193` (`dev`, `v1.7.6` + 11 commits: upstream PRs `#797` ROCm `EXL3_ROCM_GR_FIN_CPB`, `#815` bit-identical `dequant_block_x4`, `#843` FP8 n-gram tables, `#845` NemoChonk logit-space router bias `routing_ds3_logit`, `#847` MoE CPU split long-run routing counts, `#848`, `#849` MoE CPU decode under load, `#850` banned-string shared-page rewind, `#851` fixed-order Split-K GEMM) and pinned TabbyAPI `e0a192d8`. The original 2026-12-26 baseline shipped the 45-commit stack (`4ad078c7`, tree `39b80bc0`: `0001`–`0030` RDNA4 base + vetted picks, `0031`–`0032` clean-room `gfx12` Q4/Q8 KV flash-decoding & opt-in DFlash-2 Tree-16, and `0033`–`0045` moving expert cache, RDNA4 MoE prefill, QSA/DSA/GDP prefill, and `EXL3_VISION_STREAM=auto`; final tip `4ad078c7` adds only Tree-16 exception-rollback hardening and tests over live-benchmarked `3cc0ca4e`); on 2026-12-28 commit `0046` (`2b05a43b`, tree `34c95394`, measured below) extended the stack to 46 commits for AVX2/AVX-VNNI CPUs. The 2026-12-26 rebase itself was a maintenance/consolidation release — not a NemoChonk decode speedup.
 
 - **Test suites on `98574ce5` / `3cc0ca4e` / `4ad078c7` (tree `39b80bc0`):**
   - Kernel & generator regression run (`98574ce5`, `#797`, `#815`, `#850`, `#851`, `0029`–`0045`): `732 passed, 6 skipped, 0 failed` (`test_gr_fin_cpb.py`, `test_kv_quant.py`, `test_exl3_gemm_shapes.py`, `test_banned_strings.py`, `test_cache_salt.py`, `test_routing_ds3_fused.py`, `test_qsa_union_unwritten_tail.py`, `test_dsa_topk_filter.py`, `test_gdp_scan.py`, `test_rms_norm_sandwich.py`, `test_stash_writer.py`, `test_checkpoint_streams.py`, `test_checkpoint_intervals.py`, `test_vision_stream.py`, `test_hip_q_attn.py`, `test_dflash2_tree16.py`).
@@ -2067,8 +2134,8 @@ turboderp merged them (#505, #506).
 KB on gfx1201, and the launch failed instead of falling back. It now retries with one stage, and the cached launch pick
 is keyed on the single-split variant, whose footprint differs. Qwen3.8 (6 q heads per kv head) never reaches that tile.
 
-**Optional: PR #423, DFlash2 rejection sampling** (by Rafa, [@rafatxf](https://github.com/rafatxf); off by default,
-previous base only, `WITH_PR423=1 setup/build_exllamav3.sh` opts in there). This is an open upstream PR. For sampled requests, the draft path is
+**Historical PR #423, DFlash2 rejection sampling** by Rafa ([@rafatxf](https://github.com/rafatxf)).
+`WITH_PR423=1 setup/build_exllamav3.sh` applies only to `0662fac`. Current dev ships top-16 rejection sampling in `a3ba8beb`. In #423, the draft path is
 sampled from the drafter's own distribution and accepted with probability min(1, p/q), instead of only accepting draft
 tokens that match a sample from the target. Greedy decoding doesn't use it. Our review found four problems (token masks
 skipped, a top-k tie mismatch, calibration silently off, extra syncs); Rafa fixed all four in a second commit, which

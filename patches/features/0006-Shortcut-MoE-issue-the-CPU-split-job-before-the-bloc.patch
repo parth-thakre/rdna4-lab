@@ -1,4 +1,4 @@
-From 5337e65d883bb45d22564f198b9b9fffc01f142c Mon Sep 17 00:00:00 2001
+From 08b083da19ea4c1f89708fd7558c9b9cb5d69b97 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 23:04:49 +0530
 Subject: [PATCH 06/46] Shortcut MoE: issue the CPU split job before the
@@ -23,17 +23,17 @@ output (3 prompts x 256 tokens); MTP d3 bs1 69.3 -> 78.2, bs2 99.0 -> 118.3.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- exllamav3/modules/block_sparse_mlp.py     | 287 +++++++++++++---------
+ exllamav3/modules/block_sparse_mlp.py     | 291 +++++++++++++---------
  exllamav3/modules/transformer.py          |  22 +-
  tests/modules/test_nemochonk_moe_early.py |  90 +++++++
- 3 files changed, 286 insertions(+), 113 deletions(-)
+ 3 files changed, 288 insertions(+), 115 deletions(-)
  create mode 100644 tests/modules/test_nemochonk_moe_early.py
 
 diff --git a/exllamav3/modules/block_sparse_mlp.py b/exllamav3/modules/block_sparse_mlp.py
-index 3b5c7736..a3ae5b29 100644
+index 22717196..7799c1f6 100644
 --- a/exllamav3/modules/block_sparse_mlp.py
 +++ b/exllamav3/modules/block_sparse_mlp.py
-@@ -66,6 +66,10 @@ def _index_accum(dst: torch.Tensor, idx: torch.Tensor, src: torch.Tensor):
+@@ -67,6 +67,10 @@ def _index_accum(dst: torch.Tensor, idx: torch.Tensor, src: torch.Tensor):
      else:
          dst.index_add_(0, idx, src)
  
@@ -44,7 +44,7 @@ index 3b5c7736..a3ae5b29 100644
  @dataclass
  class FusedBuffers:
      temp_state_g: torch.Tensor
-@@ -1394,6 +1398,56 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
+@@ -1400,6 +1404,56 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
          return ok
  
  
@@ -101,7 +101,7 @@ index 3b5c7736..a3ae5b29 100644
      @override
      def forward(
          self,
-@@ -1402,6 +1456,9 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
+@@ -1408,6 +1462,9 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
          out_dtype: torch.dtype | None = None
      ) -> torch.Tensor:
  
@@ -111,7 +111,7 @@ index 3b5c7736..a3ae5b29 100644
          if self.alt_residual_channel:
              y = params["residual"].view(-1, self.hidden_size)
          else:
-@@ -1451,118 +1508,126 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
+@@ -1457,121 +1514,129 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
          # through BC_GatedMLP's own multi-row graph ahead of the kernel (see mlp.py)
          bszn_eligible = self.bc is not None and bsz <= self._bszn_max()
  
@@ -122,7 +122,10 @@ index 3b5c7736..a3ae5b29 100644
 -            z = y
 -
 -        routing_cfg = router_lora_cfg or self.routing_cfg
--        if self.routing_gate is not None:
+-        has_local_router = self.routing_gate is not None or (
+-            self.router_type == "ernie" and routing_cfg is not None
+-        )
+-        if has_local_router:
 -            selected_experts, routing_weights = self.routing_fn(bsz, routing_cfg, z, params)
 -            if params.get("activate_all_experts") and "capture_qmaps" in params:
 -                selected_experts, routing_weights = \
@@ -152,7 +155,12 @@ index 3b5c7736..a3ae5b29 100644
 -        # Latent MoE: the experts (GPU and CPU-resident alike) see the projected input
 -        if self.latent_in is not None:
 -            y = self.latent_in.forward(y, params)
--
++            # Routing
++            if self.router_pre_norm:
++                z = self.router_pre_norm.forward(y, params, out_dtype = torch.half)
++            else:
++                z = y
+ 
 -        # Calibration with every expert active: the routing the model would actually do, as dense per-expert
 -        # row weights (zero where an expert is not selected), weights the experts' output sensitivity,
 -        # latent_out's routed input sum (so latent_out is calibrated on the true top-K sum rather than the
@@ -161,7 +169,7 @@ index 3b5c7736..a3ae5b29 100644
 -        aff = params.get("moe_affinity")
 -        pass_qmaps = params.get("capture_qmaps")
 -        latent_routed_cap = (
--            self.routing_gate is not None and
+-            has_local_router and
 -            bool(params.get("activate_all_experts")) and
 -            self.latent_out is not None and
 -            "capture" in params and
@@ -170,7 +178,7 @@ index 3b5c7736..a3ae5b29 100644
 -        )
 -        sens_weights = None
 -        aff_w = None
--        if self.routing_gate is not None and params.get("activate_all_experts"):
+-        if has_local_router and params.get("activate_all_experts"):
 -            need_sens = "capture_sens" in params and self.gated
 -            if need_sens or aff is not None or latent_routed_cap:
 -                sel, w = self.routing_fn(
@@ -195,7 +203,7 @@ index 3b5c7736..a3ae5b29 100644
 -                            st["x"].append(y[keep].half().cpu())
 -                            st["sel"].append(sel[keep].cpu())
 -                            st["w"].append(w[keep].half().cpu())
--        elif "capture_sens" in params and self.gated and self.routing_gate is not None:
+-        elif "capture_sens" in params and self.gated and has_local_router:
 -            sens_weights = torch.zeros((bsz, self.num_experts), dtype = torch.float, device = y.device)
 -            sens_weights.scatter_(1, selected_experts, routing_weights.float())
 -
@@ -234,14 +242,11 @@ index 3b5c7736..a3ae5b29 100644
 -                )
 -            if not params.get("autosplit_measure"):
 -                cpu_partial, cpu_pending = self.cpu_split_submit(y, bsz, selected_experts, routing_weights)
-+            # Routing
-+            if self.router_pre_norm:
-+                z = self.router_pre_norm.forward(y, params, out_dtype = torch.half)
-+            else:
-+                z = y
-+
 +            routing_cfg = router_lora_cfg or self.routing_cfg
-+            if self.routing_gate is not None:
++            has_local_router = self.routing_gate is not None or (
++                self.router_type == "ernie" and routing_cfg is not None
++            )
++            if has_local_router:
 +                selected_experts, routing_weights = self.routing_fn(bsz, routing_cfg, z, params)
 +                if params.get("activate_all_experts") and "capture_qmaps" in params:
 +                    selected_experts, routing_weights = \
@@ -273,7 +278,7 @@ index 3b5c7736..a3ae5b29 100644
 +            aff = params.get("moe_affinity")
 +            pass_qmaps = params.get("capture_qmaps")
 +            latent_routed_cap = (
-+                self.routing_gate is not None and
++                has_local_router and
 +                bool(params.get("activate_all_experts")) and
 +                self.latent_out is not None and
 +                "capture" in params and
@@ -282,7 +287,7 @@ index 3b5c7736..a3ae5b29 100644
 +            )
 +            sens_weights = None
 +            aff_w = None
-+            if self.routing_gate is not None and params.get("activate_all_experts"):
++            if has_local_router and params.get("activate_all_experts"):
 +                need_sens = "capture_sens" in params and self.gated
 +                if need_sens or aff is not None or latent_routed_cap:
 +                    sel, w = self.routing_fn(
@@ -307,7 +312,7 @@ index 3b5c7736..a3ae5b29 100644
 +                                st["x"].append(y[keep].half().cpu())
 +                                st["sel"].append(sel[keep].cpu())
 +                                st["w"].append(w[keep].half().cpu())
-+            elif "capture_sens" in params and self.gated and self.routing_gate is not None:
++            elif "capture_sens" in params and self.gated and has_local_router:
 +                sens_weights = torch.zeros((bsz, self.num_experts), dtype = torch.float, device = y.device)
 +                sens_weights.scatter_(1, selected_experts, routing_weights.float())
 +
