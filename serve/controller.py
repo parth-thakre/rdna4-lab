@@ -142,7 +142,7 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
     server_version = "EXL3Companion"
     sys_version = ""
     _answered = False
-    _cuts: int | None = None  # the gate's, when it let this request in
+    _ticket: int | None = None  # from the gate, while it lets this request through
 
     # ---- Dispatch ----
 
@@ -344,16 +344,15 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
     def _proxy_request(self) -> None:
         if self.command in ("GET", "HEAD", "OPTIONS"):
             return super()._proxy_request()
-        self._cuts = self.state.models.gate.cuts
-        reason = self.state.models.admit()
-        if reason is None:
+        self._ticket, reason = self.state.models.admit()
+        if self._ticket is not None:
             try:
                 return super()._proxy_request()
             except CutOff:
                 return self._send_paused("The model was paused while this request was being sent. Try again.")
             finally:
-                self._cuts = None  # the connection may bring more requests
-                self.state.models.gate.leave()
+                self.state.models.gate.leave(self._ticket)
+                self._ticket = None  # the connection may bring more requests
         try:
             super()._read_request_body()  # else the client may see a lost connection instead of the answer
         except tabby_telemetry.BadRequestBody:
@@ -362,7 +361,7 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
 
     def _read_request_body(self, limit: int | None = None) -> bytes:
         body = super()._read_request_body(limit)
-        if self._cuts not in (None, self.state.models.gate.cuts):  # it was meant for a model that is gone
+        if self._ticket is not None and not self.state.models.gate.valid(self._ticket):  # it was meant for a model that is gone
             raise CutOff
         return body
 

@@ -28,23 +28,35 @@ class Gate:
         self._lock = threading.Lock()
         self._reason: str | None = None
         self._count = 0
-        self.cuts = 0  # how often requests were cut off: one that began before mustn't reach the next model
+        self._cuts = 0  # how often requests were cut off: one that began before mustn't reach the next model
 
     @property
     def count(self) -> int:
         with self._lock:
             return self._count
 
-    def enter(self) -> str | None:
-        """Why the request can't go through, or None. Then it counts until leave()."""
+    def enter(self) -> int | None:
+        """A ticket for the request, which counts until leave(ticket). None while the gate is closed."""
         with self._lock:
-            if self._reason is None:
-                self._count += 1
-            return self._reason
+            if self._reason is not None:
+                return None
+            self._count += 1
+            return self._cuts
 
-    def leave(self) -> None:
+    def leave(self, ticket: int) -> None:
         with self._lock:
-            self._count -= 1
+            if ticket == self._cuts:
+                self._count -= 1
+
+    def valid(self, ticket: int) -> bool:
+        with self._lock:
+            return ticket == self._cuts
+
+    def cut(self, reason: str) -> None:
+        """The model goes away now, with whatever still ran."""
+        with self._lock:
+            self._reason, self._count = reason, 0
+            self._cuts += 1
 
     def close(self, reason: str) -> None:
         with self._lock:
@@ -109,10 +121,8 @@ class GameHook:
         return {"paused": job.state == "succeeded"}
 
     def end(self) -> dict[str, Any]:
-        saved = self.models.paused()
-        if saved:
-            threading.Thread(target=self._offer_resume, args=(saved,), name="game-resume", daemon=True).start()
-        return {"offered": saved is not None}
+        threading.Thread(target=self._offer_resume, name="game-resume", daemon=True).start()
+        return {}
 
     def _offer_choice(self, job: Job) -> None:
         name = self.models.name_of(job.target)
@@ -128,7 +138,13 @@ class GameHook:
             except ApiError:
                 pass  # too late
 
-    def _offer_resume(self, saved: dict[str, Any]) -> None:
+    def _offer_resume(self) -> None:
+        pausing = self.models.jobs.active(("pause_model",))
+        while pausing and not pausing.cancellable and not pausing.finished:  # the game ended before the pause did
+            time.sleep(0.2)
+        saved = self.models.paused()
+        if not saved:
+            return
         name = saved["name"]
         title, text, label = f"{name} is paused", saved["summary"], "Resume"
         confirmed: list[str] = []

@@ -776,12 +776,16 @@ class PauseTest(ServerCase):
 
     def test_finish_waits_and_takes_nothing_new(self) -> None:
         self.start_model("qwen4-256k")
-        thread, answer = self.slow_chat()
+        thread, whole = self.slow_chat()
         error = self.post("/api/models/pause", {}, 409)["error"]
         self.assertEqual((error["choices"], error["requests"]), (["finish", "now"], 1))
         job = self.post("/api/models/pause", {"when": "finish"})["job_id"]
         self.wait_for(lambda: self.get("/api/usage/bar")["state"] == "draining")
-        self.assertEqual(self.request("POST", "/v1/chat/completions", self.CHAT, token=False)[0], 503)
+        kept = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        self.addCleanup(kept.close)
+        kept.request("POST", "/v1/chat/completions", json.dumps(self.CHAT))
+        answer = kept.getresponse()
+        self.assertEqual((answer.status, answer.read()[:9]), (503, b'{"error":'))
         self.assertTrue((self.bin / "container.json").exists())
         self.post(f"/api/jobs/{job}/cancel")
         self.assertEqual(self.wait_job(job)["state"], "cancelled")
@@ -791,8 +795,13 @@ class PauseTest(ServerCase):
         self.tabby.tps = 1000.0
         self.assertEqual(self.wait_job(job)["state"], "succeeded")
         thread.join(10)
-        self.assertEqual(answer[0], 200)
-        self.assertIn(b"[DONE]", answer[2])
+        self.assertEqual(whole[0], 200)
+        self.assertIn(b"[DONE]", whole[2])
+        self.wait_job(self.post("/api/models/resume")["job_id"])
+        kept.request("GET", "/v1/status")
+        answer = kept.getresponse()
+        answer.read()
+        self.assertEqual(answer.status, 200, "a refused request leaves nothing behind on its connection")
 
     def test_now_ends_the_wait(self) -> None:
         self.start_model("qwen4-256k")
@@ -805,8 +814,9 @@ class PauseTest(ServerCase):
 
     def test_a_silent_server_counts_as_busy(self) -> None:
         self.start_model("qwen4-256k")
-        with mock.patch.object(self.state, "poll_status_once", return_value="down"), mock.patch("companion.models.SILENT_S", 0.2):
-            self.assertEqual(self.pause()["error"]["code"], "not_answering")
+        for answer in ("down", "busy"):
+            with mock.patch.object(self.state, "poll_status_once", return_value=answer), mock.patch("companion.models.SILENT_S", 0.2):
+                self.assertEqual(self.pause(when="finish")["error"]["code"], "not_answering")
         self.assertTrue((self.bin / "container.json").exists())
 
     def test_a_request_cut_off_while_it_arrives_never_reaches_the_next_model(self) -> None:
@@ -820,8 +830,10 @@ class PauseTest(ServerCase):
         self.wait_for(lambda: self.state.models.gate.count == 1)
         self.pause(when="now")
         self.wait_job(self.post("/api/models/resume")["job_id"])
+        self.assertEqual(self.state.models.gate.count, 0)
         conn.send(body[5:])
-        self.assertEqual(conn.getresponse().status, 503)
+        answer = conn.getresponse()
+        self.assertEqual((answer.status, answer.read()[:9], self.state.models.gate.count), (503, b'{"error":', 0))
 
     def test_resume_cancelled_late_or_after_a_new_undervolt(self) -> None:
         self.start_model("qwen4-256k")
@@ -837,7 +849,11 @@ class PauseTest(ServerCase):
         self.assertEqual(self.get("/api/models")["active"]["state"], "paused")
         self.wait_job(self.post("/api/models/resume", {"confirm": ["gpu_not_stock"]})["job_id"])
         self.pause()
-        self.wait_job(self.post("/api/models/resume")["job_id"])  # agreed to already
+        write(self.machine.card / "mem_info_vram_used", str(950 * MIB))
+        self.assertEqual(self.post("/api/models/resume", {}, 409)["error"]["confirm"], ["desktop_vram_held"], "never asked before")
+        self.wait_job(self.post("/api/models/resume", {"confirm": ["desktop_vram_held"]})["job_id"])
+        self.pause()
+        self.wait_job(self.post("/api/models/resume")["job_id"])  # agreed to both already
 
     def test_failures_leave_a_way_back(self) -> None:
         self.start_model("qwen4-256k")

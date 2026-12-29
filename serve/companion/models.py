@@ -33,7 +33,7 @@ STOPPED_ON_PURPOSE = (0, 130, 143)
 KILLED = 137  # our own stop deletes the container, so something else killed it: mostly Linux, when RAM runs out
 OUT_OF_RAM = "The model was stopped, most likely because the computer ran out of RAM. Close other apps or browser tabs, then start it again."
 CONTAINER_TTL_S = 5.0
-SILENT_S = 8.0  # how long a model server may fail to say whether it is busy before a pause gives up
+SILENT_S = 20.0  # how long a model server may fail to say whether it is busy before a pause gives up
 SPEED_WINDOW_S = 900.0
 SPEED_AFTER_S = 20.0
 MAX_ETA_S = 24 * 3600
@@ -537,8 +537,10 @@ class Models:
         questions = []
         # Don't ask again what the user agreed to when they started what was paused
         agreed_before = (saved or {}).get("agreed") or {}
-        same_room = bool(agreed_before) and (m["held_mib"] or 0) <= (agreed_before["held_mib"] or 0) + 100
-        if profile.card_is_shared(m, mode) and not same_room:
+        shared_before = agreed_before.get("held_mib")
+        same_room = shared_before is not None and (m["held_mib"] or 0) <= shared_before + 100
+        shared = profile.card_is_shared(m, mode)
+        if shared and not same_room:
             questions.append((
                 "desktop_vram_held",
                 f"Other apps are using {m['held_mib'] / 1024:.1f} GB of the graphics card's memory. With these settings {profile.name} "
@@ -569,7 +571,7 @@ class Models:
         if to_download:
             questions.append(("large_download", f"This downloads {to_download / 1e9:.1f} GB to {self.models_dir}.", "Download and start"))
         require_confirmed(questions, confirmed)
-        accepted = {"not_stock": not_stock, "held_mib": agreed_before["held_mib"] if same_room else m["held_mib"]}
+        accepted = {"not_stock": not_stock, "held_mib": shared_before if same_room else m["held_mib"] if shared else None}
         agreed = self._requests() if "requests_in_flight" in confirmed else None
 
         def work(job: Job) -> dict[str, Any]:
@@ -691,14 +693,14 @@ class Models:
     def _paused_message(name: str) -> str:
         return f"{name} is paused to free the graphics card. Choose Resume in RDNA4 Lab or its tray icon, then try again."
 
-    def admit(self) -> str | None:
-        """Lets a request through to the model, to be followed by gate.leave(), or says why not."""
-        reason = self.gate.enter()
-        if reason is None:
-            reason = self.refusal()
-            if reason:
-                self.gate.leave()
-        return reason
+    def admit(self) -> tuple[int | None, str]:
+        """A ticket that lets a request through to the model, to be given back with gate.leave(), or None and why not."""
+        ticket = self.gate.enter()
+        reason = self.refusal()
+        if ticket is not None and reason:
+            self.gate.leave(ticket)
+            ticket = None
+        return ticket, reason or "The model was just paused or resumed. Try again."
 
     def pause(self, body: dict[str, Any]) -> Job:
         """
@@ -748,8 +750,7 @@ class Models:
                 saved = self._remember(now, profile)
                 job.commit()
                 job.update(phase="pausing", message="Freeing the graphics card")
-                self.gate.close(self._paused_message(profile.name))
-                self.gate.cuts += 1
+                self.gate.cut(self._paused_message(profile.name))
                 try:
                     self.store.set(paused=saved)  # first: it mustn't stop without a way back
                 except OSError as exc:
@@ -780,9 +781,9 @@ class Models:
             left = self.requests_left()
             if answer == "ok" and not left:
                 return
-            if answer in (None, "ok", "busy"):
+            if left or answer == "ok":
                 heard = time.monotonic()
-            elif not (self.container(max_age=0) or {}).get("running"):
+            elif answer != "busy" and not (self.container(max_age=0) or {}).get("running"):
                 return  # it ended, which the caller finds out
             elif time.monotonic() - heard > SILENT_S:
                 raise JobFailed("The model server doesn't say whether it is busy, so it keeps running. Pause now would stop it anyway.", "not_answering")
