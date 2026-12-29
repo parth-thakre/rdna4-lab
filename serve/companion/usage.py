@@ -35,8 +35,10 @@ def failing(newest_first: Iterable[Mapping[str, Any]], since_ms: int | None) -> 
 
 
 def bar_state(active: str, stages: list[str], in_flight: int) -> str:
-    if active in ("starting", "stopping"):
+    if active in ("starting", "stopping", "pausing"):
         return "loading"
+    if active in ("draining", "paused"):
+        return active
     if active == "failed":
         return "error"
     if active != "ready":
@@ -70,5 +72,6 @@ def usage_bar(state: CompanionState, models: Models) -> dict[str, Any]:
             "temp_c": sample.get(f"temp_{sensor}_c"), "temp_crit_c": crit.get(f"temp_{sensor}_crit_c"),
             "busy_pct": sample.get("busy_pct"), "power_w": sample.get("power_w"),
         },
+        "paused": active.get("summary"),
         "model": {"id": active["id"], "name": profile.name if profile else active["id"]} if active["id"] else None,
     }

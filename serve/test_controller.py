@@ -32,7 +32,7 @@ import controller  # noqa: E402
 import mock_tabby  # noqa: E402
 from companion import ApiError, CONTAINER  # noqa: E402
 from companion.detect import System, choose_models_dir, list_folder  # noqa: E402
-from companion.jobs import Jobs  # noqa: E402
+from companion.jobs import JobFailed, Jobs  # noqa: E402
 from companion.proc import clean_env, redact, run  # noqa: E402
 from companion.profiles import MODES, Catalog  # noqa: E402
 from companion.state import Store  # noqa: E402
@@ -319,7 +319,8 @@ here=$(cat "$(dirname "$0")/bin"); env > "$here/env"
 [ "$MODEL" = qwen38 ] && MODEL=qwen
 cat > "$here/container.json" <<END
 [{"Id": "c$RANDOM$RANDOM$RANDOM", "State": {"Running": true, "ExitCode": 0, "StartedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"},
-  "Config": {"Labels": {"io.exl3.companion": "1"}, "Env": ["MODEL=$MODEL", "CTX=$CTX", "SPLIT=$SPLIT", "EXL3_ABLATION=$EXL3_ABLATION"]}}]
+  "Config": {"Labels": {"io.exl3.companion": "1"}, "Env": ["MODEL=$MODEL", "CTX=$CTX", "SPLIT=$SPLIT", "EXL3_ABLATION=$EXL3_ABLATION",
+    "BATCH=$BATCH", "VISION=$VISION", "EXL3_CUSTOM=$EXL3_CUSTOM"]}}]
 END
 echo "starting exl3-rdna4 ($CT, $MODEL, ${CTX:-default} context)"
 echo "ready: $MODEL on http://127.0.0.1:$PORT/v1 (OpenAI-compatible, no API key; local only)"
@@ -445,7 +446,7 @@ class ServerCase(TempCase):
 
 
 class SecurityTest(ServerCase):
-    CHANGES = ("/api/models/glimmer-256k/ablation", "/api/system/onboarding", "/api/models/qwen4-256k/start", "/api/models/stop", "/api/apps/open-webui/install", "/api/system/launch-code")
+    CHANGES = ("/api/models/glimmer-256k/ablation", "/api/system/onboarding", "/api/models/qwen4-256k/start", "/api/models/stop", "/api/models/pause", "/api/models/resume", "/api/game/start", "/api/apps/open-webui/install", "/api/system/launch-code")
 
     def assert_refused(self, want: int, code: str, *args: Any, **kw: Any) -> None:
         status_, headers, raw = self.request(*args, **kw)
@@ -713,6 +714,140 @@ radiance:decode_tokens_per_second{model_name="qwen4-35b-a3b",engine="0"} 131.7
         self.assertIn(b"### System", text)
         self.assertNotIn(b"letmein123", text)
         self.assertNotIn(b"executors-own-key", text)
+
+
+class PauseTest(ServerCase):
+    CHAT = {"messages": [{"role": "user", "content": "hi"}], "stream": True}
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.installed("qwen4-256k")
+        self.enterContext(mock.patch.object(self.state.models, "_wait_for_vram"))  # the fake card's never changes
+
+    def settings(self) -> dict[str, str]:
+        return {k: v for k, v in self.run_env().items() if k in ("MODEL", "CTX", "SPLIT", "BATCH", "VISION", "EXL3_CUSTOM")}
+
+    def pause(self, **body: Any) -> dict[str, Any]:
+        return self.wait_job(self.post("/api/models/pause", body)["job_id"])
+
+    def wait_for(self, check: Any) -> None:
+        deadline = time.monotonic() + 10
+        while not check():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
+
+    def slow_chat(self) -> tuple[threading.Thread, list[Any]]:
+        """A request that runs until self.tabby.tps goes up."""
+        self.tabby.tps = 15.0
+        answer: list[Any] = []
+        thread = threading.Thread(target=lambda: answer.extend(self.request("POST", "/v1/chat/completions", self.CHAT, token=False)))
+        thread.start()
+        self.wait_for(lambda: self.state.models.gate.count == 1 and self.tabby.active_jobs)
+        return thread, answer
+
+    def test_resume_brings_back_the_same_settings(self) -> None:
+        self.start_model("qwen4-256k", mode="desktop", overrides={"SPLIT": "170", "CTX": "128k", "BATCH": "2", "VISION": "0"})
+        before, mode = self.settings(), self.get("/api/models")["active"]["mode"]
+        self.assertEqual(self.pause()["state"], "succeeded")
+        self.assertFalse((self.bin / "container.json").exists())
+        active = self.get("/api/models")["active"]
+        self.assertEqual((active["state"], active["id"], active["mode"]), ("paused", "qwen4-256k", mode))
+        self.assertIn("Experts per layer in RAM: 170 · Image input: off", active["summary"])
+        self.assertEqual(self.get("/api/usage/bar")["paused"], active["summary"])
+
+        code, headers, raw = self.request("POST", "/v1/chat/completions", self.CHAT, token=False)
+        self.assertEqual((code, headers["X-Should-Retry"], json.loads(raw)["error"]["code"]), (503, "false", "model_paused"))
+        self.assertEqual(self.get("/v1/models")["data"][0]["status"], "paused")
+        self.assertEqual(self.get("/api/logs")["requests"], [])
+        self.assertEqual(Store(self.state.store.root).get("paused")["env"]["SPLIT"], "170", "survives a restart")
+
+        (self.bin / "env").unlink()
+        self.assertEqual(self.wait_job(self.post("/api/models/resume")["job_id"])["state"], "succeeded")
+        self.assertEqual((self.settings(), self.get("/api/models")["active"]["mode"]), (before, mode))
+        self.post("/api/models/resume", {}, 409)
+
+    def test_settings_of_a_server_that_the_script_started(self) -> None:
+        env = {"MODEL": "qwen4", "CTX": "200k", "SPLIT": "133", "BATCH": "", "EXL3_CUSTOM": "7"}
+        run(["bash", str(self.tmp / "recipe/container/run.sh")], env=env)
+        self.state.poll_status_once()
+        self.pause()
+        self.wait_job(self.post("/api/models/resume")["job_id"])
+        self.assertEqual({k: self.settings().get(k, "") for k in env}, env)
+
+    def test_finish_waits_and_takes_nothing_new(self) -> None:
+        self.start_model("qwen4-256k")
+        thread, answer = self.slow_chat()
+        error = self.post("/api/models/pause", {}, 409)["error"]
+        self.assertEqual((error["choices"], error["requests"]), (["finish", "now"], 1))
+        job = self.post("/api/models/pause", {"when": "finish"})["job_id"]
+        self.wait_for(lambda: self.get("/api/usage/bar")["state"] == "draining")
+        self.assertEqual(self.request("POST", "/v1/chat/completions", self.CHAT, token=False)[0], 503)
+        self.assertTrue((self.bin / "container.json").exists())
+        self.post(f"/api/jobs/{job}/cancel")
+        self.assertEqual(self.wait_job(job)["state"], "cancelled")
+        self.assertEqual((self.get("/api/models")["active"]["state"], self.state.store.get("paused")), ("ready", None))
+
+        job = self.post("/api/models/pause", {"when": "finish"})["job_id"]
+        self.tabby.tps = 1000.0
+        self.assertEqual(self.wait_job(job)["state"], "succeeded")
+        thread.join(10)
+        self.assertEqual(answer[0], 200)
+        self.assertIn(b"[DONE]", answer[2])
+
+    def test_now_ends_the_wait(self) -> None:
+        self.start_model("qwen4-256k")
+        thread, _ = self.slow_chat()
+        job = self.post("/api/models/pause", {"when": "finish"})["job_id"]
+        self.assertEqual(self.post("/api/models/pause", {"when": "now"})["job_id"], job)
+        self.assertEqual(self.wait_job(job)["state"], "succeeded")
+        self.assertEqual(self.request("POST", f"/api/jobs/{job}/cancel", {})[0], 409)
+        self.tabby.tps = 1000.0
+        thread.join(10)
+
+    def test_failures_leave_a_way_back(self) -> None:
+        self.start_model("qwen4-256k")
+        with mock.patch.object(self.state.store, "set", side_effect=OSError(28, "No space left on device")):
+            self.assertEqual(self.pause()["state"], "failed")
+        write(self.bin / "podman", FAKE_PODMAN.replace("rm) rm -f", "rm) exit 1; rm -f"), 0o755)
+        self.assertEqual(self.pause()["state"], "failed")
+        self.assertEqual((self.get("/api/models")["active"]["state"], self.state.models.gate.reason), ("ready", None))
+        write(self.bin / "podman", FAKE_PODMAN, 0o755)
+        self.assertEqual(self.pause()["state"], "succeeded")
+        with mock.patch.object(self.state.models, "_run_script", side_effect=JobFailed("no memory")):
+            self.assertEqual(self.wait_job(self.post("/api/models/resume")["job_id"])["state"], "failed")
+        active = self.get("/api/models")["active"]
+        self.assertEqual((active["state"], active["error"]["message"]), ("paused", "no memory"))
+        self.wait_job(self.post("/api/models/resume")["job_id"])
+        self.assertEqual(self.get("/api/models")["active"]["state"], "ready")
+
+    def test_a_server_of_the_users_own_is_left_alone(self) -> None:
+        with mock.patch.object(MockServer, "loaded", True):
+            self.state.poll_status_once()
+            self.assertIn("didn't start", self.post("/api/models/pause", {}, 409)["error"]["message"])
+        self.assertNotRegex((self.bin / "calls").read_text(), r"(?m)^(stop|rm) ")
+
+    def test_game_hook(self) -> None:
+        """Its token opens only the hook, and the model comes back only if the user says so."""
+        key = "k" * 40
+        hook = {"headers": {"X-EXL3-Token": key}}
+        self.assertEqual(self.request("POST", "/api/game/start", {}, **hook)[0], 401)
+        write(self.state.store.root / "hook.token", key)
+        self.assertEqual(self.request("POST", "/api/models/pause", {}, **hook)[0], 401)
+        write(self.bin / "notify-send", '#!/bin/bash\nhere=$(dirname "$0"); echo "$*" >> "$here/notices"; cat "$here/answer"\n', 0o755)
+        write(self.bin / "answer", "dismiss")
+        notices = lambda: (self.bin / "notices").read_text() if (self.bin / "notices").exists() else ""  # noqa: E731
+
+        self.assertEqual(json.loads(self.request("POST", "/api/game/start", {}, **hook)[2]), {"paused": False})
+        self.start_model("qwen4-256k")
+        self.assertEqual(json.loads(self.request("POST", "/api/game/start", {}, **hook)[2]), {"paused": True})
+        self.assertEqual(notices(), "")
+        self.request("POST", "/api/game/end", {}, **hook)
+        self.wait_for(lambda: "Qwen4 35B is paused Full GPU · 256k context · 4 slots" in notices())
+        self.wait_for(lambda: not [t for t in threading.enumerate() if t.name == "game-resume"])
+        self.assertEqual(self.get("/api/models")["active"]["state"], "paused")
+        write(self.bin / "answer", "resume")
+        self.request("POST", "/api/game/end", {}, **hook)
+        self.wait_for(lambda: self.get("/api/models")["active"]["state"] == "ready")
 
 
 class LauncherTest(TempCase):

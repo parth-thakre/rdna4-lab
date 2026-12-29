@@ -11,6 +11,8 @@ export const duration = s => s == null ? '—' : s >= 3600
   : s >= 60 ? Math.floor(s / 60) + 'm ' + Math.floor(s % 60) + 's' : Math.floor(s) + 's';
 
 const paths = {
+  pause: 'M8 5v14M16 5v14',
+  play: 'M7 4v16l12-8z',
   bolt: 'M14 2 4 14h7l-1 8 10-12h-7z',
   activity: 'M3 19V5m0 14h18M6 14l4-5 4 3 6-8',
   bars: 'M4 20V10h4v10H4zm6 0V4h4v16h-4zm6 0V7h4v13h-4z',
@@ -41,7 +43,7 @@ export const dot = (tone, label) => `<span class="dot ${tone}" title="${esc(labe
 export const badge = text => text ? `<span class="badge">${esc(text)}</span>` : '';
 
 export function button(action, label, id = '', style = '', write = false) {
-  const glyph = action === 'open' ? icon('external') : action === 'download' ? icon('download') : '';
+  const glyph = action === 'open' ? icon('external') : action === 'download' ? icon('download') : ['pause', 'resume'].includes(action) ? icon(action === 'pause' ? 'pause' : 'play') : '';
   return `<button type="button" data-action="${action}" data-id="${esc(id)}" class="${style}" ${write ? 'data-write disabled' : ''}>${esc(label)}${glyph}</button>`;
 }
 export const mutate = (action, label, id, style) => button(action, label, id, style, true);
@@ -55,18 +57,20 @@ export function commandBlock(action) {
       aria-label="Copy ${esc(label || 'command')}">Copy</button></div>`;
 }
 
+// accept: a label, or several [value, label] pairs with the suggested one last. Then the answer is the value.
 export function dialog(title, content, accept, cancel = 'Cancel') {
   const el = $('#modal');
   el.innerHTML = `<h2 id="dialog-title">${esc(title)}</h2>${content}
     <form method="dialog" class="actions end">
       <button value="cancel" autofocus>${esc(accept ? cancel : 'Close')}</button>
-      ${accept ? `<button class="primary" value="yes">${esc(accept)}</button>` : ''}
+      ${Array.isArray(accept) ? accept.map(([value, label], i) => `<button class="${i === accept.length - 1 ? 'primary' : ''}" value="${esc(value)}">${esc(label)}</button>`).join('')
+        : accept ? `<button class="primary" value="yes">${esc(accept)}</button>` : ''}
     </form>`;
   el.returnValue = '';
   el.showModal();
   return new Promise(resolve => {
     el.addEventListener('close', () => {
-      const accepted = el.returnValue === 'yes';
+      const accepted = Array.isArray(accept) ? accept.find(([value]) => value === el.returnValue)?.[0] : el.returnValue === 'yes';
       el.replaceChildren();
       resolve(accepted);
     }, { once: true });

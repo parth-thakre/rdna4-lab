@@ -1,4 +1,4 @@
-//! RDNA4 Lab's tray icon: what the model is doing, and Open, Chat, Start/Stop and Quit.
+//! RDNA4 Lab's tray icon: what the model is doing, and Open, Chat, Pause/Resume, Start/Stop and Quit.
 //!
 //! It shows what the service on 127.0.0.1:8097 says and asks it to make changes. Only starting and quitting the service
 //! itself go through the exl3-companion command (EXL3_COMPANION_COMMAND, else the one next to this program). Where there
@@ -35,6 +35,13 @@ enum Action {
     Chat,
     Start,
     Stop,
+    /// Pause once running requests are done
+    PauseAfter,
+    /// Pause at once
+    PauseNow,
+    /// Give up on pausing
+    KeepRunning,
+    Resume,
     Quit,
 }
 
@@ -42,7 +49,7 @@ enum Action {
 #[derive(Clone, Debug, Default, PartialEq)]
 struct View {
     online: bool,
-    /// The usage bar's state: off, loading, idle, reading, generating or error
+    /// The usage bar's state: off, loading, idle, reading, generating, draining, paused or error
     state: String,
     model: Option<String>,
     detail: Option<String>,
@@ -50,6 +57,8 @@ struct View {
     requests: u64,
     /// Downloads and other tasks that quitting would cut off too
     tasks: u64,
+    /// The task that waits for requests before it pauses the model
+    pausing: Option<String>,
     chat_url: Option<String>,
     /// While Quit is at work
     quitting: bool,
@@ -65,15 +74,21 @@ impl View {
         let view = Self::new(&api.get("/api/usage/bar")?, chat_url);
         let jobs = api.get("/api/jobs")?;
         let running = |j: &&Value| matches!(j["state"].as_str(), Some("queued" | "running"));
-        let tasks = jobs["jobs"].as_array().map_or(0, |jobs| jobs.iter().filter(running).count());
-        Ok(View { tasks: tasks as u64, ..view })
+        let jobs: Vec<&Value> = jobs["jobs"].as_array().into_iter().flatten().filter(running).collect();
+        let pausing = jobs.iter().find(|j| j["kind"] == "pause_model" && j["cancellable"] == true);
+        let pausing = pausing.and_then(|j| j["id"].as_str()).map(str::to_string);
+        // Waiting is no work of its own: the requests it waits for are counted already
+        let tasks = jobs.len() - usize::from(pausing.is_some());
+        Ok(View { tasks: tasks as u64, pausing, ..view })
     }
 
     fn new(bar: &Value, chat_url: Option<String>) -> Self {
         let number = |pointer: &str| bar.pointer(pointer).and_then(Value::as_f64);
         let state = bar["state"].as_str().unwrap_or("off").to_string();
         let mut detail = Vec::new();
-        if !matches!(state.as_str(), "off" | "error") {
+        if state == "paused" {
+            detail.extend(bar["paused"].as_str().map(str::to_string));
+        } else if !matches!(state.as_str(), "off" | "error") {
             if let Some(speed) = number("/speed/now_tps") {
                 detail.push(format!("{speed:.0} tok/s"));
             }
@@ -85,7 +100,7 @@ impl View {
             online: true,
             requests: match state.as_str() {
                 // The proxy may know of a request before the model server lists it
-                "reading" | "generating" => (number("/speed/jobs").unwrap_or(0.0) as u64).max(1),
+                "reading" | "generating" | "draining" => (number("/speed/jobs").unwrap_or(0.0) as u64).max(1),
                 _ => 0,
             },
             model: bar.pointer("/model/name").and_then(Value::as_str).map(str::to_string),
@@ -93,6 +108,7 @@ impl View {
             state,
             chat_url,
             tasks: 0,
+            pausing: None,
             quitting: false,
         }
     }
@@ -105,6 +121,8 @@ impl View {
             "off" => "Server off".to_string(),
             "loading" => format!("{model} loading"),
             "error" => format!("{model} failed"),
+            "paused" => format!("{model} paused"),
+            "draining" => format!("{model} finishing {}", count(self.requests, "request")),
             _ => format!("{model} running"),
         };
         format!("EXL3 · {what}")
@@ -138,8 +156,21 @@ impl View {
         if self.chat_url.is_some() {
             lines.push(("Open Chat".into(), Some(Action::Chat)));
         }
-        if self.model_is_up() {
-            let cuts = if self.requests > 0 { format!(" (interrupts {})", count(self.requests, "request")) } else { String::new() };
+        let cuts = if self.requests > 0 { format!(" (interrupts {})", count(self.requests, "request")) } else { String::new() };
+        if self.state == "paused" {
+            lines.push((format!("Resume {}", self.model.as_deref().unwrap_or("model")), Some(Action::Resume)));
+        } else if self.state == "draining" {
+            if self.pausing.is_some() {
+                lines.push((format!("Pause now{cuts}"), Some(Action::PauseNow)));
+                lines.push(("Keep running".into(), Some(Action::KeepRunning)));
+            }
+        } else if self.model_is_up() {
+            if self.requests > 0 {
+                lines.push((format!("Pause for gaming after {}", count(self.requests, "request")), Some(Action::PauseAfter)));
+                lines.push((format!("Pause for gaming now{cuts}"), Some(Action::PauseNow)));
+            } else {
+                lines.push(("Pause for gaming".into(), Some(Action::PauseAfter)));
+            }
             lines.push((format!("Stop model{cuts}"), Some(Action::Stop)));
         } else if self.online && self.state != "loading" {
             lines.push(("Start model".into(), Some(Action::Start)));
@@ -250,6 +281,11 @@ fn stop_model(api: &Api, view: &View) -> Result<bool, Error> {
     settled(api.post("/api/models/stop", &json!({ "confirm": confirm })))
 }
 
+/// Without a click on "now", requests that came in since the menu was drawn are finished first.
+fn pause_model(api: &Api, now: bool) -> Result<bool, Error> {
+    api.post("/api/models/pause", &json!({ "when": if now { "now" } else { "finish" } })).map(|_| true)
+}
+
 fn settled(answer: Result<Value, Error>) -> Result<bool, Error> {
     match answer {
         Err(Error::Refused(code, _)) if code == "needs_confirm" => Ok(false),
@@ -351,7 +387,7 @@ fn run() -> Result<(), String> {
             Some(Some(since)) if since.elapsed() > OFFLINE_LIMIT => return Ok(()),
             _ => {}
         }
-        let quiet = matches!(view.state.as_str(), "" | "off" | "error");
+        let quiet = matches!(view.state.as_str(), "" | "off" | "error" | "paused");
         let action = match actions.recv_timeout(if quiet { POLL_QUIET } else { POLL_ACTIVE }) {
             Ok(action) => action,
             Err(RecvTimeoutError::Timeout) => continue,
@@ -372,6 +408,13 @@ fn run() -> Result<(), String> {
             }
             Action::Start => start_model(&api),
             Action::Stop => stop_model(&api, &view),
+            Action::PauseAfter => pause_model(&api, false),
+            Action::PauseNow => pause_model(&api, true),
+            Action::KeepRunning => {
+                let job = view.pausing.as_deref().unwrap_or_default();
+                api.post(&format!("/api/jobs/{job}/cancel"), &json!({})).map(|_| true)
+            }
+            Action::Resume => settled(api.post("/api/models/resume", &json!({}))),
             Action::Quit => {
                 // The menu showed what was running up to 15 seconds ago, or longer if it stayed open
                 if let Ok(now) = View::ask(&api, view.chat_url.clone()) {
@@ -437,6 +480,8 @@ mod tests {
                 "142 tok/s · 14.2/15.9 GB",
                 "Open EXL3",
                 "Open Chat",
+                "Pause for gaming after 2 requests",
+                "Pause for gaming now (interrupts 2 requests)",
                 "Stop model (interrupts 2 requests)",
                 "Quit EXL3 (interrupts 2 requests)",
             ]
@@ -473,7 +518,7 @@ mod tests {
         let view = View::new(&idle, None);
         assert_eq!(
             labels(&view),
-            ["EXL3 · Qwen4 35B running", "14.2/15.9 GB", "Open EXL3", "Stop model", "Quit EXL3"]
+            ["EXL3 · Qwen4 35B running", "14.2/15.9 GB", "Open EXL3", "Pause for gaming", "Stop model", "Quit EXL3"]
         );
         let off = json!({"state": "off", "speed": {}, "gpu": {"vram_used_mib": 60, "vram_total_mib": 16304}, "model": null});
         let view = View::new(&off, None);
@@ -489,6 +534,36 @@ mod tests {
     }
 
     #[test]
+    fn pausing_and_paused() {
+        let jobs = json!({"jobs": [{"id": "ab", "kind": "pause_model", "state": "running", "cancellable": true}]});
+        let (api, server) = api::tests::serve(vec![(200, bar("draining")), (200, jobs), (202, json!({})), (202, json!({}))]);
+        let view = View::ask(&api, None).unwrap();
+        assert_eq!(
+            labels(&view),
+            [
+                "EXL3 · Qwen4 35B finishing 2 requests",
+                "142 tok/s · 14.2/15.9 GB",
+                "Open EXL3",
+                "Pause now (interrupts 2 requests)",
+                "Keep running",
+                "Quit EXL3 (interrupts 2 requests)",
+            ]
+        );
+        assert_eq!(view.pausing.as_deref(), Some("ab"));
+        pause_model(&api, false).unwrap();
+        pause_model(&api, true).unwrap();
+        let requests = server.join().unwrap();
+        assert!(requests[2].ends_with("{\"when\":\"finish\"}") && requests[3].ends_with("{\"when\":\"now\"}"));
+
+        let mut paused = bar("paused");
+        paused["paused"] = json!("Full GPU · 256k context · 4 slots");
+        assert_eq!(
+            labels(&View::new(&paused, None)),
+            ["EXL3 · Qwen4 35B paused", "Full GPU · 256k context · 4 slots", "Open EXL3", "Resume Qwen4 35B", "Quit EXL3"]
+        );
+    }
+
+    #[test]
     fn menu_clicks_reach_the_main_thread() {
         let (sender, actions) = mpsc::channel();
         let view = View { model: Some("my_model".into()), ..View::new(&bar("idle"), None) };
@@ -501,7 +576,7 @@ mod tests {
             }
         }
         assert_eq!(seen[0], "EXL3 · my__model running");
-        assert_eq!(actions.try_iter().collect::<Vec<_>>(), [Action::Open, Action::Stop, Action::Quit]);
+        assert_eq!(actions.try_iter().collect::<Vec<_>>(), [Action::Open, Action::PauseAfter, Action::Stop, Action::Quit]);
     }
 
     #[test]

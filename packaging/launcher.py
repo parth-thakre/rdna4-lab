@@ -6,6 +6,7 @@ The commands behind exl3-companion (the script next to this file starts it with 
   tray     run the tray icon in the foreground
   stop     stop the service and the tray icon; the model keeps running. --all stops the model and chat first
   status   say what is running
+  game-hook  make the script that Steam can run a game with, to pause the model while you play
 
 Standard library only, Python 3.11+.
 """
@@ -19,6 +20,8 @@ import http.client
 import json
 import os
 import re
+import secrets
+import shlex
 import shutil
 import signal
 import socket
@@ -35,6 +38,13 @@ CONTROLLER = RECIPE / "serve/controller.py"
 PORT = int(os.environ.get("EXL3_COMPANION_TEST_PORT") or 8097)
 URL = f"http://127.0.0.1:{PORT}"
 STATE = Path.home() / ".local/state/exl3-rdna4"  # serve/controller.py's default
+HOOK_TOKEN = STATE / "hook.token"  # serve/companion/pause.py reads it
+FLATPAK_STEAM = Path.home() / ".var/app/com.valvesoftware.Steam"
+# Steam as a Flatpak can't see the home folder, only its own
+HOOKS = {
+    "Steam": Path.home() / ".local/share/exl3-rdna4/pause-for-game",
+    "Steam (Flatpak)": FLATPAK_STEAM / ".local/share/exl3-rdna4/pause-for-game",
+}
 PROC = Path("/proc")
 UNIT = "exl3-companion"
 START_S = 30.0
@@ -322,7 +332,7 @@ def busy() -> bool | None:
     with contextlib.suppress(OSError, ValueError, KeyError, TypeError, Refused):
         jobs = request("GET", "/api/jobs")["jobs"]
         return any(j["state"] in ("queued", "running") for j in jobs) or (
-            request("GET", "/api/usage/bar")["state"] in ("reading", "generating", "loading")
+            request("GET", "/api/usage/bar")["state"] in ("reading", "generating", "loading", "draining")
         )
     return None
 
@@ -398,9 +408,12 @@ def stop_containers() -> None:
     """The model and chat, through the service. Chat has no use for a service that is gone."""
     for job in request("GET", "/api/jobs")["jobs"]:
         if job["state"] in ("queued", "running"):
-            with contextlib.suppress(Refused):  # it just finished
+            try:
                 request("POST", f"/api/jobs/{job['id']}/cancel", {})
                 finish_job(job["id"])
+            except Refused:  # it just finished, or it is a pause that is too late to cancel
+                with contextlib.suppress(Failed):
+                    finish_job(job["id"])
     chat = next((a for a in request("GET", "/api/apps", timeout=60)["apps"] if a["id"] == "open-webui"), {})
     if chat.get("owned") and "stop" in chat.get("actions", ()):
         print("Stopping chat")
@@ -498,7 +511,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     row("Service", f"running, version {on_port.version}")
     row("Page", URL)
     bar = request("GET", "/api/usage/bar", timeout=60)
-    state = {"off": "stopped", "error": "failed", "loading": "starting or stopping", "idle": "ready"}.get(bar["state"], bar["state"])
+    state = {"off": "stopped", "error": "failed", "loading": "starting or stopping", "idle": "ready", "draining": "finishing requests before it is paused"}.get(bar["state"], bar["state"])
     speed = bar["speed"]["now_tps"]
     row("Model", (f"{bar['model']['name']}, " if bar["model"] else "") + state + (f" at {speed:.0f} tok/s" if speed else ""))
     chat = next((a for a in request("GET", "/api/apps", timeout=60)["apps"] if a["id"] == "open-webui"), {})
@@ -506,6 +519,44 @@ def cmd_status(args: argparse.Namespace) -> int:
     row("Chat", chat.get("state", "unknown").replace("_", " ") + where)
     row("Tray", "running" if tray_pid() else "not running")
     return 0
+
+
+def cmd_game_hook(args: argparse.Namespace) -> int:
+    if args.remove:
+        for path in (HOOK_TOKEN, *HOOKS.values()):
+            path.unlink(missing_ok=True)
+        print("Removed. Take pause-for-game out of your games' launch options too, or they won't start.")
+        return 0
+    STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        key = HOOK_TOKEN.read_text(encoding="ascii").strip()
+    except (OSError, ValueError):
+        key = ""
+    if not re.fullmatch(r"[\w-]{32,}", key, re.A):
+        key = secrets.token_urlsafe(32)
+        write_private(HOOK_TOKEN, key + "\n", 0o600)
+    script = (HERE / "pause-for-game").read_text(encoding="utf-8")
+    script = script.replace("\nport=\ntoken=\n", f"\nport={PORT}\ntoken={key}\n", 1)
+    for steam, path in HOOKS.items():
+        if steam == "Steam (Flatpak)" and not FLATPAK_STEAM.is_dir():
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_private(path, script, 0o700)
+        print(f"{steam}: open a game's Properties, and under General set its launch options to\n  {shlex.quote(str(path))} %command%")
+    print("Nothing else was changed. exl3-companion game-hook --remove undoes this.")
+    return 0
+
+
+def write_private(path: Path, text: str, mode: int) -> None:
+    """Replace it in one step. Only the owner can read it, from the first byte."""
+    part = path.with_name(f"{path.name}.{os.getpid()}.part")
+    part.unlink(missing_ok=True)
+    try:
+        with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "w", encoding="utf-8") as file:
+            file.write(text)
+        part.replace(path)
+    finally:
+        part.unlink(missing_ok=True)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -521,6 +572,9 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--all", action="store_true", help="stop the model and chat too")
     c.set_defaults(run=cmd_stop)
     sub.add_parser("status", help="say what is running").set_defaults(run=cmd_status)
+    c = sub.add_parser("game-hook", help="make a script for Steam's launch options that pauses the model while you play")
+    c.add_argument("--remove", action="store_true", help="delete it again")
+    c.set_defaults(run=cmd_game_hook)
     args = p.parse_args(argv)
     try:
         return args.run(args)

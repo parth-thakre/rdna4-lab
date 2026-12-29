@@ -21,7 +21,7 @@ LOG_LINES = 500
 KEEP_JOBS = 20
 FIELDS = (
     "id", "kind", "target", "state", "phase", "message", "done_bytes", "total_bytes", "bytes_per_s", "eta_s",
-    "error", "result", "created_at", "finished_at",
+    "error", "result", "created_at", "finished_at", "cancellable",
 )
 
 
@@ -51,7 +51,9 @@ class Job:
         self.result: dict[str, Any] | None = None
         self.created_at = tabby_telemetry.utc_now_iso()
         self.finished_at: str | None = None
+        self.cancellable = True
         self.cancel_event = threading.Event()
+        self.hurry = threading.Event()  # stop waiting for something, and go on
         self.log_path: Path | None = None
         self._secret_values = secret_values
         self._cond = threading.Condition()
@@ -119,6 +121,18 @@ class Job:
     def check_cancelled(self) -> None:
         if self.cancel_event.is_set():
             raise Cancelled
+
+    def commit(self) -> None:
+        """From here on it can't be cancelled. Raises Cancelled if it was."""
+        with self._cond:
+            self.check_cancelled()
+            self.update(cancellable=False)
+
+    def cancel(self) -> bool:
+        with self._cond:
+            if self.cancellable:
+                self.cancel_event.set()
+            return self.cancellable
 
     def events(self, last_id: int | None, ping_s: float = 15.0) -> Iterator[tuple[int | None, str, dict[str, Any]] | None]:
         """
@@ -229,12 +243,13 @@ class Jobs:
             job.update(state="running")
             try:
                 result = work(job)
-                job.check_cancelled()
+                if job.cancellable:
+                    job.check_cancelled()
                 job.finish("succeeded", done_message, result=result)
             except Cancelled:
                 job.finish("cancelled", "Cancelled")
             except JobFailed as exc:
-                if job.cancel_event.is_set():
+                if job.cancellable and job.cancel_event.is_set():
                     job.finish("cancelled", "Cancelled")
                 else:
                     job.finish("failed", str(exc), error=exc.error)
@@ -291,7 +306,8 @@ class Jobs:
         if job is None or job.finished:
             self.require_view(job_id)
             raise ApiError("conflict", "That task has already finished")
-        job.cancel_event.set()
+        if not job.cancel():
+            raise ApiError("conflict", "It's too late to cancel that")
         job.update(message="Cancelling")
         return job.view()
 

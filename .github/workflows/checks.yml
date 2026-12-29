@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Shell
-        run: git ls-files -z '*.sh' packaging/exl3-companion packaging/AppRun | xargs -0 shellcheck -s bash -S error
+        run: git ls-files -z '*.sh' packaging/exl3-companion packaging/AppRun packaging/pause-for-game | xargs -0 shellcheck -s bash -S error
       - name: PowerShell
         shell: pwsh
         run: |

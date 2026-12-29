@@ -92,6 +92,55 @@ In **Apps**, you can connect an existing Open WebUI instance, add SearXNG for se
 
 Use **Local API** in the sidebar to copy the connection details. For OpenAI-compatible clients, set the base URL to `http://127.0.0.1:8097/v1` and the model to `exl3-local`. RDNA4 Lab routes requests to the active model. The [standalone server](setup.md#calling-the-api) on port 8096 uses each model's own ID.
 
+## Pause for gaming
+
+**Pause for gaming** frees the VRAM and RAM for a game, a render or anything else that needs the card. RDNA4 Lab and its API address stay up. Find it in the **GPU and activity** panel, on the running model's row, and in the tray menu.
+
+If requests are running, choose **Finish current requests** or **Pause now**, or cancel. While it waits you can still pause now or keep the model running.
+
+**Resume** starts the same model again with its mode, context, slots and changed settings, also after a restart of the app or the computer. It works for models started with `container/run.sh` too. If something changed in the meantime, such as another app holding the VRAM, it asks before loading. Nothing resumes by itself.
+
+![A paused model with its settings and the Resume button, in the demo.](images/companion-paused.png)
+
+While a model is paused, requests to port 8097 get HTTP 503 with the code `model_paused` and a message that says so. `/v1/models` keeps listing `exl3-local`, so apps don't drop it. An answer that **Pause now** cuts off ends with the same error.
+
+### Pause when a Steam game starts
+
+This is off until you set it up. Run the [launcher](../packaging/README.md#commands) once:
+
+```bash
+exl3-companion game-hook
+```
+
+It makes a small script and prints the line for a game's **Properties → General → Launch options**, such as:
+
+```text
+/home/you/.local/share/exl3-rdna4/pause-for-game %command%
+```
+
+For each game with that line:
+
+1. Before it starts, the model finishes its requests and pauses. A notification offers **Pause now** and **Keep running** while the game waits.
+2. When the game closes, a notification shows the model and its settings with **Resume** and **Dismiss**.
+
+The game always starts, even if RDNA4 Lab is closed or can't pause. For the Flatpak version of Steam, the command makes a second script inside Steam's own folder. It needs no extra permissions. The script's token can only pause for a game and offer to resume, and nothing watches your processes.
+
+The same script works for other programs:
+
+```bash
+~/.local/share/exl3-rdna4/pause-for-game blender scene.blend
+```
+
+To undo it, clear the launch options, then run `exl3-companion game-hook --remove`.
+
+### Limits
+
+- RDNA4 Lab only pauses servers in its own container. It never stops a host install.
+- Requests sent straight to port 8096 are waited for, but new ones can't be refused, so they can prolong the wait. **Pause now** ends it.
+- Pausing isn't possible while a model is loading. Cancel the start instead.
+- The buttons need `notify-send` 0.8 or newer and a desktop that shows notification actions. Without them, use the tray or the page.
+- A launcher that exits before its game does triggers the Resume offer early. Choose **Dismiss** and resume later.
+
 ## Stop the server
 
 Closing the tab leaves the model running. Use **Stop** to free up the GPU. Use **Quit** in the tray to stop the app, the model, and managed chat together. On desktops without a tray, use the [launcher](../packaging/README.md#commands) with `stop --all`.

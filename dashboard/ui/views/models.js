@@ -9,7 +9,7 @@ const names = {
 export const modelName = m => names[m?.id] || m?.name || m?.id;
 const modes = {desktop:'Desktop headroom', full_gpu:'Full GPU'};
 const pick = s => s.models.find(m => m.id === s.system.recommendation?.profile_id) || s.models.find(m => m.recommended);
-const welcome = s => !s.system.onboarding_complete && !s.browse && s.active?.state !== 'ready';
+const welcome = s => !s.system.onboarding_complete && !s.browse && !['ready', 'paused'].includes(s.active?.state);
 
 function context(m) {
   return m.context >= 1048000 ? '1M'
@@ -119,7 +119,7 @@ function modelLogo(id) {
 
 function row(s, m, featured) {
   const running = s.active?.state === 'ready' && s.active.id === m.id;
-  const selected = featured === m && m.fit !== 'none' && s.active?.state !== 'ready';
+  const selected = featured === m && m.fit !== 'none' && !['ready', 'paused'].includes(s.active?.state);
   const subtitle = (running
     ? [context(s.active), slotCount(s.active.slots), modes[s.active.mode] || 'Preset unknown', s.active.ablation && 'Ablation on', s.active.control_vector && 'Vector loaded']
     : [context(m), slotCount(m.slots), m.fit !== 'none' && m.speed_tps && measured(m.speed_tps) + ' decode',
@@ -139,7 +139,7 @@ function row(s, m, featured) {
       ${recipeDetails(m, s.mode, running, running ? s.active : null)}
     </details>
     <div class="actions" role="group" aria-label="${esc(modelName(m))}">${!m.downloaded && !running ? `<span class="size">${esc(size(m))}</span>` : ''}
-      ${running ? mutate('stop','Stop','','inline-stop') : ''}${action(s, m, selected)}</div>
+      ${running ? mutate('stop','Stop','','inline-stop') + (s.active.draining ? '' : mutate('pause','Pause','','inline-stop')) : ''}${action(s, m, selected)}</div>
   </div>`;
 }
 
@@ -187,7 +187,12 @@ export function models(s) {
     ${items.map(m => row(s, m, featured)).join('')}
   </section>` : '';
   const changed = running.length && s.active.mode && s.active.mode !== s.mode;
-  return `${s.active?.error ? '<p class="notice">' + esc(s.active.error.message || s.active.error) + '</p>' : ''}
+  const held = s.active?.state === 'paused' && s.models.find(m => m.id === s.active.id);
+  return `${held ? `<section class="paused" aria-label="Paused model">
+      ${modelLogo(held.id)}<div><strong>${esc(modelName(held))} is paused</strong><div class="spec">${esc(s.active.summary)}</div>
+        <div class="spec">Its VRAM and RAM are free. Apps get a clear error until you resume. <a href="https://github.com/parth-thakre/rdna4-lab/blob/main/docs/companion.md#pause-for-gaming" target="_blank" rel="noopener noreferrer">Use with Steam</a></div></div>
+      ${mutate('resume','Resume ' + modelName(held),'','primary')}</section>` : ''}
+    ${s.active?.error ? '<p class="notice">' + esc(s.active.error.message || s.active.error) + '</p>' : ''}
     ${changed ? `<p class="mode-change">Previewing ${esc(modes[s.mode])}. ${esc(modelName(running[0]))} is still running in ${esc(modes[s.active.mode])}.</p>` : ''}
     ${section('Running', running, false)}
     ${section('Downloaded', other.filter(m => m.downloaded))}

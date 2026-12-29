@@ -170,6 +170,31 @@ class Open(CommandCase):
         self.assertEqual(self.state.stat().st_mode & 0o777, 0o700)
 
 
+class GameHook(CommandCase):
+    def test_make_run_and_remove(self) -> None:
+        flatpak = self.home / ".var/app/com.valvesoftware.Steam"
+        flatpak.mkdir(parents=True)
+        out = self.ok("game-hook")
+        hook = flatpak / ".local/share/exl3-rdna4/pause-for-game"
+        self.assertIn(f"{hook} %command%", out)
+        self.assertEqual((hook.stat().st_mode & 0o777, (self.state / "hook.token").stat().st_mode & 0o777), (0o700, 0o600))
+        token = (self.state / "hook.token").read_text().strip()
+        self.ok("game-hook")
+        self.assertIn(f"\ntoken={token}\n", hook.read_text(), "launch options that were set stay valid")
+
+        self.script(self.bin / "curl", RECORDER + 'cat >> "$HOME/stdin"\nexit 7\n')  # RDNA4 Lab isn't running
+        game = self.script(self.tmp / "game", '#!/bin/bash\necho "game $1" >> "$HOME/calls"\nexit 3\n')
+        result = subprocess.run([str(hook), str(game), "a b"], env={**self.env, "LD_PRELOAD": "", "LD_LIBRARY_PATH": "/x"}, timeout=20)
+        self.assertEqual(result.returncode, 3)
+        order = [re.sub(r".*/api/game/", "", c) for c in (self.home / "calls").read_text().splitlines()]
+        self.assertEqual(order, ["start", "game a b", "end"])
+        self.assertNotIn(token, (self.home / "calls").read_text(), "command lines are public")
+        self.assertIn(token, (self.home / "stdin").read_text())
+
+        self.ok("game-hook", "--remove")
+        self.assertFalse(hook.exists() or (self.state / "hook.token").exists())
+
+
 class WhoHasThePort(unittest.TestCase):
     def test_the_token_stays_here_if_the_port_is_someone_elses(self) -> None:
         spec = importlib.util.spec_from_file_location("exl3_launcher", PACKAGING / "launcher.py")
@@ -221,7 +246,7 @@ class AppDir(unittest.TestCase):
             files = [str(p.relative_to(appdir)) for p in appdir.rglob("*")]
             self.assertEqual([f for f in files if re.search(r"__pycache__|/test_|\.git|\.pyc$", f)], [])
             self.assertEqual((app / "bin/exl3-tray").exists(), TRAY.exists())
-            for path in (appdir / "AppRun", app / "bin/exl3-companion", app / "recipe/container/run.sh"):
+            for path in (appdir / "AppRun", app / "bin/exl3-companion", app / "bin/pause-for-game", app / "recipe/container/run.sh"):
                 self.assertEqual(path.stat().st_mode & 0o777, 0o755)
 
 
@@ -262,7 +287,8 @@ class Files(unittest.TestCase):
     def test_only_tracked_files_are_packaged(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp, "repo")
-            for name in ("packaging/common.sh", "packaging/exl3-companion", "packaging/launcher.py", "packaging/exl3-companion.desktop",
+            for name in ("packaging/common.sh", "packaging/exl3-companion", "packaging/launcher.py", "packaging/pause-for-game",
+                         "packaging/exl3-companion.desktop",
                          "dashboard/ui/nemo.svg", "serve/tabby_telemetry.py", "serve/controller.py"):
                 (repo / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(REPO / name, repo / name)

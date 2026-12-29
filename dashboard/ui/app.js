@@ -56,8 +56,8 @@ const appPath = id => 'apps/' + segment(id);
 const jobPath = id => 'jobs/' + segment(id);
 const getApp = id => s.apps.find(app => app.id === id);
 // Which tasks each button has to wait for. An app can install, and a model download, while another model starts or stops.
-const appJobs = ['_app'], modelJobs = ['_model'], runJobs = ['start_model', 'stop_model'];
-const waits = {ablation:modelJobs, start:runJobs, restart:runJobs, stop:runJobs, download:modelJobs, folder:modelJobs, configure:appJobs, connect:appJobs, chat:appJobs, saved:appJobs};
+const appJobs = ['_app'], modelJobs = ['_model'], runJobs = ['start_model', 'stop_model', 'pause_model'];
+const waits = {pause:runJobs, resume:runJobs, 'pause-now':[], ablation:modelJobs, start:runJobs, restart:runJobs, stop:runJobs, download:modelJobs, folder:modelJobs, configure:appJobs, connect:appJobs, chat:appJobs, saved:appJobs};
 const hasActiveJob = (kinds = ['']) => [...s.jobs.values()].some(j => !finished(j) && (!j.kind || kinds.some(k => j.kind.endsWith(k))));
 const canWrite = () => s.writable && !s.offline;
 const media = matchMedia('(prefers-color-scheme: dark)');
@@ -218,6 +218,12 @@ function selectMode(mode) {
   });
 }
 
+// While requests finish the model still runs, and while it frees the GPU it is on its way out like any other stop.
+function lifecycleOf(active) {
+  if (active?.state === 'draining') return {...active, state:'ready', draining:true};
+  if (active?.state === 'pausing') return {...active, state:'stopping', pausing:true};
+  return active;
+}
 let revision = 0;
 let retry;
 async function refresh(detect = false) {
@@ -239,7 +245,7 @@ async function refresh(detect = false) {
     s.credentials = chat?.credentials_once;
     if (chat) delete chat.credentials_once;
     Object.assign(s, { writable: auth.writable === true, system, apps: list.apps, appNotice: list.notice,
-      modelsResponse: catalog, active: catalog.active, bar });
+      modelsResponse: catalog, active: lifecycleOf(catalog.active), bar });
     selectMode(s.mode ?? catalog.default_mode ?? 'desktop');
     if (s.active?.state === 'ready' && s.active.id) {
       s.last = s.active.id;
@@ -312,6 +318,10 @@ async function complete(job) {
     const target = s.models.find(m => m.id === job.target);
     const label = job.kind === 'download_model' ? ' downloaded' : ' started';
     feedback(job.message || (target ? modelName(target) + label : 'Changes applied'));
+  } else if (job.kind === 'pause_model' && job.state === 'cancelled') {
+    job.hidden = true;
+    jobs(s);
+    feedback(modelName(s.models.find(m => m.id === job.target)) + ' keeps running');
   } else if (job.error?.action) errorMessage(job.error);
   await refresh(true);
   if (job.state === 'succeeded' && job.target === s.active?.id && s.active?.state === 'ready' &&
@@ -335,6 +345,13 @@ async function send(path, body = {}) {
   catch (e) {
     if (e.code === 'busy' && e.job_id) watch({id:e.job_id, state:'running'});
     if (e.status !== 409 || e.code !== 'needs_confirm') throw e;
+    if (e.choices) {
+      const labels = {now:'Pause now', finish:'Finish current requests'};
+      const when = await dialog('Pause ' + modelName(s.models.find(m => m.id === s.active?.id)) + '?',
+        `<p>${esc(e.message)}</p><p>Pausing now cuts ${e.requests === 1 ? 'it' : 'them'} off. Either way, new requests are refused until you resume.</p>`,
+        ['now', 'finish'].filter(c => e.choices.includes(c)).map(c => [c, labels[c]]));
+      return when ? send(path, {...body, when}) : undefined;
+    }
     const reason = e.confirm_code || e.confirm;
     const code = Array.isArray(reason) ? reason.find(item => !body.confirm?.includes(item)) : reason;
     if (!code || typeof code !== 'string' || body.confirm?.includes(code)) throw e;
@@ -500,6 +517,9 @@ async function handle(action, id) {
     case 'restart': return send(modelPath(id) + '/start', {restart:true, mode:s.active.mode || s.mode, confirm:[]});
     case 'download': return send(modelPath(id) + '/download');
     case 'stop': return send('models/stop', {confirm:[]});
+    case 'pause': return send('models/pause');
+    case 'pause-now': return send('models/pause', {when:'now'});
+    case 'resume': return send('models/resume', {confirm:[]});
     case 'cancel': return send(jobPath(id) + '/cancel');
     case 'dismiss': s.jobs.get(id).hidden = true; jobs(s); break;
     case 'logs': {
