@@ -1238,7 +1238,7 @@ The first three columns give pooled decode tok/s on the RX 9070 XT (1,536 timed 
 
 Both Qwen4 runs used the same fixed expert placement with 128 CPU experts per layer on average. NemoChonk used 352, the moving expert cache, a 65,536-token sparse head and dynamic drafting at confidence 0.55. Both used seven CPU worker threads and saved routing profiles. The draft widths in the table are ceilings. No server, vision or long-context traffic ran during the benchmark.
 
-On these two prompts, Glimmer gained the most on code but slowed down on prose. Both Qwen4 drafters gained about 1% overall, with losses on code and gains on prose. Three seeds per prompt are too few to establish a general speedup. Even with matching seeds the two sampling methods need not produce the same text.
+On these two prompts, Glimmer gained the most on code but slowed down on prose. Both Qwen4 drafters were effectively tied with sampled matching overall. On the code prompt, DFlash2 ranged from −14.7% to +20.4% across seeds. Three seeds per prompt are too few to establish a general speedup. Even with matching seeds the two sampling methods need not produce the same text.
 
 **Correctness.** All 25 upstream fused rejection tests passed. The 11-projection GEMV check passed at rows 1–32. Qwen3.8 SC H4 with DFlash2 matched all 1,600 greedy tokens from the previous stack. Three DFlash2 end-to-end checks passed on those weights. A separate run of the speculative and token-limit tests with Qwen4 as the MTP model and a 128-expert CPU split passed 17 cases. A separate four-layer view of the same quantized checkpoint, including its n-gram table, passed the three Qwen4 MTP checks and five QSA checks.
 
