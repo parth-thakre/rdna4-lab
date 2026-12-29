@@ -18,13 +18,13 @@ FAILURES = 3  # in a row, before we say that the model has stopped answering
 def failing(newest_first: Iterable[Mapping[str, Any]], since_ms: int | None) -> bool:
     """
     Whether the running model fails every request, as after it ran out of graphics memory. The server still says that it
-    is ready then. Requests that the client gave up on or got wrong don't count.
+    is ready then. Requests that the client gave up on or got wrong, or that we stopped, don't count.
     """
     failures = 0
     for r in newest_first:
         if since_ms is None or r["ts_ms"] < since_ms:  # an earlier model's, which may have ended late
             continue
-        if r["error"] == "client disconnected" or 400 <= r["status"] < 500:
+        if r["error"] == "client disconnected" or r.get("stopped") or 400 <= r["status"] < 500:
             continue
         if not r["error"] and r["status"] < 500:
             return False
@@ -60,7 +60,7 @@ def usage_bar(state: CompanionState, models: Models) -> dict[str, Any]:
     return {
         "state": bar_state(active["state"], snap["stages"], state.in_flight), "failing": stuck,
         "speed": {k: snap[k] for k in ("now_tps", "last_tps", "jobs", "prefill_pct")},
-        "hour": snap["hour"],
+        "hour": snap["hour"], "running": state.running_requests(),
         "server": {
             "on_s": snap["on_s"], "since": tabby_telemetry.epoch_ms_to_iso(since) if since else None,
             **{k: snap[k] for k in ("active_pct", "generating_pct", "observed_pct")},

@@ -92,6 +92,28 @@ In **Apps**, you can connect an existing Open WebUI instance, add SearXNG for se
 
 Use **Local API** in the sidebar to copy the connection details. For OpenAI-compatible clients, set the base URL to `http://127.0.0.1:8097/v1` and the model to `exl3-local`. RDNA4 Lab routes requests to the active model. The [standalone server](setup.md#calling-the-api) on port 8096 uses each model's own ID.
 
+## Stop a looping agent
+
+RDNA4 Lab watches requests sent to port 8097 for three kinds of loop. It ends only the stuck request. The model stays loaded and other requests carry on.
+
+| Limit | Default | What it catches |
+|:---|---:|:---|
+| **Repeated output** | 7 | A streamed reply that ends in the same block of text 7 times in a row. Blocks under 120 characters need 12 repeats, and those from 4,097 to 32,768 characters need 4. These change in proportion to the limit. |
+| **Identical tool calls** | 6 | The same tool call with the same result 6 times in a row, with no user message in between. Memory addresses and durations in the results are ignored. |
+| **Empty replies** | 4 | 4 replies in a row with no text and no tool call. |
+
+Change the limits under **Health → Loop protection**. They apply to the next request, with no restart, and 0 turns a check off. To stop a request yourself, use **Stop** next to it in the **GPU and activity** panel. This works while it's still reading the prompt, too.
+
+The agent gets an error that says why it was stopped. In OpenCode 2.6.7 that ends the turn without a retry. Send a new message to carry on. Stopped requests show the reason in **Activity**.
+
+The defaults come from the [OpenCode evaluation](../notes/opencode-eval.md#method). Some limits to know about:
+
+- An agent that polls with the same command and keeps getting the same answer looks like a loop. Raise **Identical tool calls** if yours does that.
+- Output that really does repeat, such as a long table of zeros, can be cut off. Raise **Repeated output** or turn it off for that work.
+- Repetition inside a tool call's arguments isn't checked, and neither is a reply that isn't streamed. You can still stop both by hand.
+- Requests sent straight to port 8096 aren't covered.
+- Clients leave empty replies out of the history they send. RDNA4 Lab remembers a salted hash of those conversations in memory for a minute, and never their text. It tells sessions apart by API key, client, run ID and session headers. If a client sends no session header, separate runs of an identical prompt within that minute can count together. Give each its own [run ID](../dashboard/README.md#measuring-agents-and-evals) to avoid that.
+
 ## Stop the server
 
 Closing the tab leaves the model running. Use **Stop** to free up the GPU. Use **Quit** in the tray to stop the app, the model, and managed chat together. On desktops without a tray, use the [launcher](../packaging/README.md#commands) with `stop --all`.

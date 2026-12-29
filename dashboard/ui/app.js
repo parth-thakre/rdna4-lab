@@ -57,7 +57,7 @@ const jobPath = id => 'jobs/' + segment(id);
 const getApp = id => s.apps.find(app => app.id === id);
 // Which tasks each button has to wait for. An app can install, and a model download, while another model starts or stops.
 const appJobs = ['_app'], modelJobs = ['_model'], runJobs = ['start_model', 'stop_model'];
-const waits = {ablation:modelJobs, start:runJobs, restart:runJobs, stop:runJobs, download:modelJobs, folder:modelJobs, configure:appJobs, connect:appJobs, chat:appJobs, saved:appJobs};
+const waits = {ablation:modelJobs, start:runJobs, restart:runJobs, stop:runJobs, download:modelJobs, folder:modelJobs, configure:appJobs, connect:appJobs, chat:appJobs, saved:appJobs, protection:[], 'stop-request':[]};
 const hasActiveJob = (kinds = ['']) => [...s.jobs.values()].some(j => !finished(j) && (!j.kind || kinds.some(k => j.kind.endsWith(k))));
 const canWrite = () => s.writable && !s.offline;
 const media = matchMedia('(prefers-color-scheme: dark)');
@@ -226,20 +226,20 @@ async function refresh(detect = false) {
   const watched = [...streams.keys()];
   clearTimeout(retry);
   try {
-    const [auth, system, catalog, list, tasks, bar] = await Promise.all([
+    const [auth, system, catalog, list, tasks, bar, protection] = await Promise.all([
       get('system/auth'), get('system/detect' + (detect ? '?refresh=1' : '')), get('models'),
       get('apps').catch(e => {
         if (![401, 404, 503].includes(e.status)) throw e;
         return {apps:[], notice:e.message};
       }),
-      get('jobs'), get('usage/bar')
+      get('jobs'), get('usage/bar'), get('protection')
     ]);
     if (current !== revision) return;
     const chat = list.apps.find(app => app.id === 'open-webui');
     s.credentials = chat?.credentials_once;
     if (chat) delete chat.credentials_once;
     Object.assign(s, { writable: auth.writable === true, system, apps: list.apps, appNotice: list.notice,
-      modelsResponse: catalog, active: catalog.active, bar });
+      modelsResponse: catalog, active: catalog.active, bar, protection });
     selectMode(s.mode ?? catalog.default_mode ?? 'desktop');
     if (s.active?.state === 'ready' && s.active.id) {
       s.last = s.active.id;
@@ -500,6 +500,16 @@ async function handle(action, id) {
     case 'restart': return send(modelPath(id) + '/start', {restart:true, mode:s.active.mode || s.mode, confirm:[]});
     case 'download': return send(modelPath(id) + '/download');
     case 'stop': return send('models/stop', {confirm:[]});
+    case 'stop-request':
+      try { await post('requests/' + segment(id) + '/stop'); }
+      catch (e) { if (e.status !== 404) throw e; }
+      return feedback('Request stopped');
+    case 'protection':
+      s.protection = await post('protection', Object.fromEntries(Object.entries(s.limitDraft).map(([name, value]) => [name, Number(value)])));
+      s.limitDraft = null;
+      render();
+      return feedback('Loop protection saved');
+    case 'protection-reset': s.limitDraft = null; render(); break;
     case 'cancel': return send(jobPath(id) + '/cancel');
     case 'dismiss': s.jobs.get(id).hidden = true; jobs(s); break;
     case 'logs': {
@@ -570,14 +580,15 @@ document.addEventListener('click', e => {
   }
   if (e.target.closest('.skip')) { e.preventDefault(); $('#content').focus(); return; }
   const el = e.target.closest('button[data-action]');
-  if (!el || el.disabled || el.closest('#modal, form[data-connect]')) return;
+  if (!el || el.disabled || el.closest('#modal, form[data-connect]') || (el.type === 'submit' && el.form)) return;
   act(el, el.hasAttribute('data-write'));
 });
 // The browser has checked the fields by now, and Enter works as well.
 document.addEventListener('submit', e => {
-  if (!e.target.dataset.connect) return;
+  const save = e.target.querySelector('[data-action="connect"], [data-action="protection"]');
+  if (!e.target.matches('[data-connect], [data-protection]')) return;
   e.preventDefault();
-  act(e.target.querySelector('[data-action="connect"]'), true);
+  if (save) act(save, true);
 });
 async function act(el, write) {
   const hadFocus = document.activeElement === el || !!el.form?.contains(document.activeElement);
@@ -603,6 +614,16 @@ async function act(el, write) {
 }
 // Kept without rendering, so a refresh in between doesn't lose what is being typed.
 document.addEventListener('input', ({target}) => {
+  if (target.closest('[data-protection]')) {
+    const first = !s.limitDraft;
+    s.limitDraft = {...(s.limitDraft || s.protection.limits), [target.name]: target.value};
+    if (first) {  // show Save, and keep the cursor
+      target.form.querySelector('.end')?.remove();
+      render();
+      $(`[data-protection] [name="${target.name}"]`).focus();
+    }
+    return;
+  }
   const id = target.form?.dataset.connect;
   if (id) s.connecting.set(id, {...(s.connecting.get(id) || connecting(getApp(id))), [target.name]: target.value});
 });

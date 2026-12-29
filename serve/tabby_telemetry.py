@@ -24,6 +24,9 @@ Client CLI subcommands (query a running collector, default --url http://127.0.0.
     python3 serve/tabby_telemetry.py probe --json [--kind code|prose|tool]
     python3 serve/tabby_telemetry.py export [--format csv|jsonl] [-o FILE]
     python3 serve/tabby_telemetry.py run -- <command...>
+    python3 serve/tabby_telemetry.py protection [--repeated-output N] [--identical-tool-calls N] [--empty-replies N]
+    python3 serve/tabby_telemetry.py requests                    # what is running now
+    python3 serve/tabby_telemetry.py stop <request id>
 
 Who can use it:
   - Without a token it only listens on this computer, and /api/* and /metrics only answer to pages from this computer:
@@ -47,6 +50,10 @@ Proxy & Privacy Behaviour:
     OpenAI-compatible clients tolerate it cleanly).
   - When a client goes away, the connection to TabbyAPI is closed too, so the GPU doesn't
     finish an answer that nobody will read.
+  - Agent loop protection (loop_protection.py) ends a streamed reply that repeats itself, and refuses the next request of
+    an agent stuck on one tool call or on empty replies. GET /api/protection has the limits and POST changes them, for
+    requests that start afterwards. POST /api/requests/<id>/stop ends one request. The connection to TabbyAPI is closed
+    for that request only. The client gets {"error": {"type": "invalid_request_error", "code": ...}}.
   - No prompt or response text is stored unless --log-text is passed (truncated
     to 2,000 characters max).
 
@@ -60,6 +67,7 @@ Storage Layout (default: ~/.local/state/exl3-rdna4):
                            counters: generated_tokens, prefilled_tokens, completed.
   - usage-session.json     Active and generating time since the model loaded,
                            saved every 30 seconds.
+  - loop-protection.json   The loop protection limits, once they were changed.
 
 Request Record Schema (requests.jsonl & GET /api/logs):
   {
@@ -93,7 +101,8 @@ Request Record Schema (requests.jsonl & GET /api/logs):
     "tools": bool,                 # whether request supplied tools
     "tool_calls": int,             # number of tool calls emitted
     "reasoning_effort": str | null,
-    "max_tokens": int | null
+    "max_tokens": int | null,
+    "stopped": str | null          # repeated_output|identical_tool_calls|empty_replies|user, if we ended it
     # Optional when --log-text is enabled:
     # "prompt": str (<= 2000 chars),
     # "text": str (<= 2000 chars)
@@ -127,6 +136,9 @@ import time
 import urllib.parse
 import uuid
 from typing import Any, Deque, Dict, Iterable, List, Optional, Sequence, Tuple
+
+import loop_protection
+from loop_protection import Stopped
 
 
 VERSION = "1.0.0"
@@ -204,6 +216,7 @@ CSV_FIELDS = [
     "tool_calls",
     "reasoning_effort",
     "max_tokens",
+    "stopped",
 ]
 
 SERIES_FIELDS = (
@@ -223,6 +236,7 @@ SERIES_FIELDS = (
 )
 
 RUN_PATH_RE = re.compile(r"^/run/([^/]+)(/.*)$")
+STOP_PATH_RE = re.compile(r"/api/requests/(req-[0-9a-f]{12})/stop")
 
 CLIENT_UA_RULES: Tuple[Tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(^|[\s/])pi(/|[\s-]|$)", re.I), "pi"),
@@ -552,6 +566,15 @@ def _close_quiet(conn: Optional[http.client.HTTPConnection]) -> None:
         try:
             conn.close()
         except Exception:
+            pass
+
+
+def _shutdown_quiet(sock: Optional[socket.socket]) -> None:
+    """Ends a read that another thread is waiting in."""
+    if sock is not None:
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
             pass
 
 
@@ -1132,7 +1155,12 @@ class TelemetryState:
         self.file_lock = threading.Lock()
         self.req_ring: Deque[Dict[str, Any]] = collections.deque(maxlen=MAX_REQUEST_RING)
         self.gpu_ring: Deque[Dict[str, Any]] = collections.deque(maxlen=MAX_GPU_RING)
-        self._open_requests: set[str] = set()
+        self._open_requests: Dict[str, Dict[str, Any]] = {}  # what is running, by id
+        self._upstream_socks: Dict[str, socket.socket] = {}
+        self._user_stopped: set[str] = set()
+        self.empties = loop_protection.EmptyReplies()
+        self._limits_file = os.path.join(self.log_dir, "loop-protection.json")
+        self._limits = self._load_limits()
         self.last_kv: Optional[Dict[str, Any]] = None
         self.last_kv_mono = 0.0
         self.radiance = False
@@ -1213,6 +1241,54 @@ class TelemetryState:
                 except (queue.Empty, queue.Full):  # other threads read and write it too
                     pass
 
+    # ---- Loop protection ----
+
+    def _load_limits(self) -> Dict[str, int]:
+        try:
+            return loop_protection.check_limits(json.loads(_read_text(self._limits_file) or "{}"))
+        except ValueError:  # there is none, or someone edited it
+            return dict(loop_protection.DEFAULTS)
+
+    def limits(self) -> Dict[str, int]:
+        with self.lock:
+            return dict(self._limits)
+
+    def set_limits(self, values: Any) -> Dict[str, int]:
+        with self.lock:
+            limits = loop_protection.check_limits(values, self._limits)
+            write_private(self._limits_file, json.dumps(limits) + "\n")
+            self._limits = limits
+            return dict(limits)
+
+    def running_requests(self) -> List[Dict[str, Any]]:
+        now = time.monotonic()
+        with self.lock:
+            return [{**{k: v for k, v in r.items() if k != "mono"}, "elapsed_s": round(now - r["mono"], 1)}
+                    for r in self._open_requests.values()]
+
+    def attach_upstream(self, req_id: str, sock: Optional[socket.socket]) -> None:
+        """What stop_request can close. None once the request's reply has ended."""
+        with self.lock:
+            if sock is None:
+                self._upstream_socks.pop(req_id, None)
+            elif req_id in self._open_requests:
+                self._upstream_socks[req_id] = sock
+                if req_id in self._user_stopped:
+                    _shutdown_quiet(sock)
+
+    def stop_request(self, req_id: str) -> bool:
+        """End one request, whether it is still reading or already generating. Others go on."""
+        with self.lock:
+            if req_id not in self._open_requests:
+                return False
+            self._user_stopped.add(req_id)
+            _shutdown_quiet(self._upstream_socks.get(req_id))
+            return True
+
+    def user_stopped(self, req_id: str) -> Optional[Stopped]:
+        with self.lock:
+            return Stopped("user", "stopped by hand.") if req_id in self._user_stopped else None
+
     # ---- Request lifecycle ----
 
     def begin_request(
@@ -1224,23 +1300,16 @@ class TelemetryState:
         run_id: Optional[str],
         tag: Optional[str],
     ) -> None:
+        info = {"id": req_id, "ts": ts, "client": client, "model": model, "run_id": run_id, "tag": tag}
         with self.lock:
-            self._open_requests.add(req_id)
-        self.broadcast(
-            "request_start",
-            {
-                "id": req_id,
-                "ts": ts,
-                "client": client,
-                "model": model,
-                "run_id": run_id,
-                "tag": tag,
-            },
-        )
+            self._open_requests[req_id] = {**info, "mono": time.monotonic()}
+        self.broadcast("request_start", info)
 
     def finish_request(self, record: Dict[str, Any]) -> None:
         with self.lock:
-            self._open_requests.discard(record["id"])
+            self._open_requests.pop(record["id"], None)
+            self._upstream_socks.pop(record["id"], None)
+            self._user_stopped.discard(record["id"])
             self.req_ring.append(record)
         self._append_request_jsonl(record)
         self.broadcast("request", record)
@@ -2152,8 +2221,13 @@ class TelemetryState:
 class StreamTelemetryParser:
     """Incrementally parses OpenAI/TabbyAPI SSE chunks without delaying forwarding."""
 
-    def __init__(self, t_start: float, capture_text: bool = False) -> None:
+    def __init__(
+        self, t_start: float, capture_text: bool = False, watch: Optional[loop_protection.OutputWatch] = None
+    ) -> None:
         self.t_start = t_start
+        self.watch = watch
+        self.loop: Optional[str] = None  # why the reply should be stopped
+        self.has_text = False
         self.capture_text = capture_text
         self._buf = bytearray()
         self.ttft_ms: Optional[float] = None
@@ -2232,6 +2306,9 @@ class StreamTelemetryParser:
             self.timings = obj["timings"]
 
         choices = obj.get("choices")
+        for ch in choices if isinstance(choices, list) else []:
+            if isinstance(ch, dict):
+                self._watch_choice(ch)
         if isinstance(choices, list) and choices:
             ch = choices[0]
             if isinstance(ch, dict):
@@ -2275,6 +2352,18 @@ class StreamTelemetryParser:
                         self.text_parts.append(ch["text"])
                         self.text_len += len(ch["text"])
 
+    def _watch_choice(self, ch: Dict[str, Any]) -> None:
+        index = ch.get("index") if isinstance(ch.get("index"), int) else 0
+        delta = ch.get("delta") if isinstance(ch.get("delta"), dict) else {"content": ch.get("text")}
+        for field in ("reasoning_content", "reasoning", "content"):
+            piece = delta.get(field)
+            if not isinstance(piece, str) or not piece:
+                continue
+            if field == "content" and not self.has_text:
+                self.has_text = not piece.isspace()
+            if self.watch and not self.loop:
+                self.loop = self.watch.add(index, field, piece)
+
 
 def build_completion_record(
     *,
@@ -2299,6 +2388,7 @@ def build_completion_record(
     tool_calls_count: int = 0,
     log_text: bool = False,
     resp_text: Optional[str] = None,
+    stopped: Optional[str] = None,
 ) -> Dict[str, Any]:
     usage = usage if isinstance(usage, dict) else {}
     timings = timings if isinstance(timings, dict) else {}
@@ -2374,6 +2464,7 @@ def build_completion_record(
         "tool_calls": int(tool_calls_count),
         "reasoning_effort": extract_reasoning_effort(req_body),
         "max_tokens": int(max_toks) if is_numeric(max_toks) else None,
+        "stopped": stopped,
     }
     if log_text:
         rec["prompt"] = extract_prompt_preview(req_body)
@@ -2414,10 +2505,7 @@ class HangupWatch:
         if any(fd == self._stopped for fd, _ in self._poll.poll()):
             return
         self.gone = True
-        try:
-            self._upstream.shutdown(socket.SHUT_RDWR)  # ends a read that another thread is waiting in
-        except OSError:
-            pass
+        _shutdown_quiet(self._upstream)
 
     def stop(self) -> None:
         """Before the client's socket is closed: its number could be another connection's by then."""
@@ -2818,6 +2906,27 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
             )
             return
 
+        if path == "/api/protection" and self.command in ("GET", "HEAD", "POST"):
+            self._handle_protection()
+            return
+
+        if path == "/api/requests" and self.command in ("GET", "HEAD"):
+            self._send_json(200, {"requests": self.state.running_requests()})
+            return
+
+        stop = STOP_PATH_RE.fullmatch(path)
+        if stop and self.command == "POST":
+            try:
+                self._read_request_body(MAX_API_BODY)
+            except BadRequestBody as exc:
+                self._refuse_request(exc.status, str(exc))
+                return
+            if self.state.stop_request(stop[1]):
+                self._send_json(200, {"ok": True, "id": stop[1]})
+            else:
+                self._send_json(404, {"error": {"message": "That request has already ended"}})
+            return
+
         if path == "/api/probe" and self.command == "POST":
             self._handle_probe()
             return
@@ -2864,6 +2973,24 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
             pass
         finally:
             self.state.unsubscribe(q)
+
+    def _handle_protection(self) -> None:
+        limits = self.state.limits()
+        if self.command == "POST":
+            try:
+                limits = self.state.set_limits(json.loads(self._read_request_body(MAX_API_BODY)))
+            except BadRequestBody as exc:
+                self._refuse_request(exc.status, str(exc))
+                return
+            except (ValueError, RecursionError) as exc:
+                message = "The request body isn't valid JSON" if isinstance(exc, (json.JSONDecodeError, UnicodeDecodeError, RecursionError)) else str(exc)
+                self._send_json(400, {"error": {"message": message}})
+                return
+            except OSError as exc:
+                self._send_json(500, {"error": {"message": f"Couldn't save the limits: {exc.strerror or exc}"}})
+                return
+        ranges = {name: {"default": d, "min": low, "max": high} for name, (d, low, high) in loop_protection.LIMITS.items()}
+        self._send_json(200, {"limits": limits, "ranges": ranges})
 
     def _handle_probe(self) -> None:
         try:
@@ -3046,6 +3173,8 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
     def _proxy_request(self) -> None:
         self._open_record: Optional[Dict[str, Any]] = None
         self._watch = None
+        self._guard: Optional[loop_protection.RequestGuard] = None
+        self._upstream_sock: Optional[socket.socket] = None
         try:
             self._forward_request()
         except BadRequestBody as exc:
@@ -3061,7 +3190,7 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
     def _client_gone(self) -> bool:
         return self._watch is not None and self._watch.gone
 
-    def _record_bad_gateway(self, err_msg: str, status: int = 502) -> None:
+    def _record_bad_gateway(self, err_msg: str, status: int = 502, stopped: Optional[str] = None) -> None:
         rec = self._open_record
         if rec is None:
             return
@@ -3074,14 +3203,27 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
                 duration_ms=(time.monotonic() - t_start) * 1000.0,
                 error=err_msg,
                 log_text=self.state.log_text,
+                stopped=stopped,
             )
         )
+
+    def _user_stop(self) -> Optional[Stopped]:
+        return self.state.user_stopped(self._open_record["req_id"]) if self._open_record else None
+
+    def _refuse_stopped(self, stop: Stopped) -> None:
+        """Before anything was sent to the client."""
+        self._record_bad_gateway(str(stop), status=400, stopped=stop.code)
+        self._send_json(400, stop.body())
 
     def _fail_upstream(self, err_msg: str) -> None:
         """There is no answer from TabbyAPI. Tell the client, unless its hangup is the reason."""
         if self._client_gone():
             self._record_bad_gateway("client disconnected", status=499)
             self.close_connection = True
+            return
+        stop = self._user_stop()
+        if stop:
+            self._refuse_stopped(stop)
             return
         self._record_bad_gateway(err_msg)
         self._send_json(502, {"error": {"message": err_msg}})
@@ -3171,6 +3313,12 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
                 "t_start": t_start,
             }
             self.state.begin_request(req_id, ts_iso, client, req_json.get("model"), run_id, tag)
+            scope = [client, ua, run_id, tag, *(self.headers.get(h) for h in ("Authorization", "X-API-Key", *loop_protection.SESSION_HEADERS))]
+            try:
+                self._guard = loop_protection.RequestGuard(self.state.limits(), self.state.empties, upstream_path, req_json, scope)
+            except Stopped as stop:
+                self._refuse_stopped(stop)
+                return
 
         conn: Optional[http.client.HTTPConnection] = None
         try:
@@ -3178,6 +3326,9 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
             conn.connect()
             set_tcp_nodelay(conn.sock)
             self._watch = HangupWatch(self.connection, conn.sock)
+            if is_completion:
+                self._upstream_sock = conn.sock
+                self.state.attach_upstream(req_id, conn.sock)
             conn.request(self.command, upstream_target, body=body_bytes if body_bytes else None, headers=fwd_headers)
             resp = conn.getresponse()
         except Exception as exc:
@@ -3227,7 +3378,9 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
             read_error = f"upstream read failed: {exc}"
         finally:
             _close_quiet(conn)
-        if read_error is not None or self._client_gone():  # without a Content-Length, a cut-off body looks complete
+        if is_completion:
+            self.state.attach_upstream(req_id, None)
+        if read_error is not None or self._client_gone() or self._user_stop():  # without a Content-Length, a cut-off body looks complete
             self._fail_upstream(read_error or "")
             return
 
@@ -3283,7 +3436,11 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
         upstream_path: str,
         req_json: Dict[str, Any],
     ) -> None:
-        parser = StreamTelemetryParser(t_start, capture_text=self.state.log_text) if is_completion else None
+        parser = StreamTelemetryParser(
+            t_start, capture_text=self.state.log_text, watch=self._guard.output if self._guard else None
+        ) if is_completion else None
+        stop: Optional[Stopped] = None
+        held = b""  # the start of a line that isn't complete, so that an error can always follow
         disconnected = False
         stream_exc: Optional[str] = None
 
@@ -3300,25 +3457,49 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
                 if not chunk:
                     break
                 # Forward and flush IMMEDIATELY before parsing telemetry
+                ready = chunk
+                if parser is not None:
+                    cut = chunk.rfind(b"\n") + 1
+                    ready, held = (held + chunk[:cut], chunk[cut:]) if cut else (b"", held + chunk)
                 try:
-                    self.wfile.write(chunk)
+                    self.wfile.write(ready)
                     self.wfile.flush()
                 except (BrokenPipeError, ConnectionResetError, OSError):
                     disconnected = True
                     break
                 if parser is not None:
                     parser.feed(chunk, time.monotonic())
+                    if parser.loop and not parser.finish_reason:
+                        stop = Stopped("repeated_output", f"{parser.loop}.")
+                        break
             # A client may hang up as soon as it has [DONE]
             disconnected = disconnected or (self._client_gone() and not (parser and parser.done))
         except (BrokenPipeError, ConnectionResetError):
-            disconnected = True
+            # TabbyAPI may reset the connection that stop_request closed
+            disconnected = self._client_gone() or not self._user_stop()
         except Exception as exc:
             disconnected = self._client_gone()
             stream_exc = str(exc)
         finally:
+            if stop:
+                _shutdown_quiet(self._upstream_sock)  # the response may still hold the connection open
             _close_quiet(conn)
 
         if is_completion and parser is not None:
+            self.state.attach_upstream(req_id, None)
+            if stop is None and not parser.finish_reason and not parser.done:
+                stop = self._user_stop()
+            if disconnected:
+                stop = None
+            try:
+                if stop:
+                    # The empty line ends an event that was cut off
+                    self.wfile.write(b"\ndata: " + json.dumps(stop.body()).encode() + b"\n\ndata: [DONE]\n\n")
+                elif held and not disconnected:
+                    self.wfile.write(held)
+                self.wfile.flush()
+            except OSError:
+                pass
             now_mono = time.monotonic()
             parser.flush(now_mono)
             dur_ms = (now_mono - t_start) * 1000.0
@@ -3326,6 +3507,8 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
             # Some clients (Hermes) hang up at the last chunk, before [DONE]: they have their answer
             if disconnected and not parser.finish_reason:
                 err = "client disconnected"
+            elif stop:
+                err = str(stop)
             elif parser.stream_error:
                 err = parser.stream_error
             elif stream_exc:
@@ -3355,7 +3538,10 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
                 tool_calls_count=len(parser.tool_call_indices),
                 log_text=self.state.log_text,
                 resp_text="".join(parser.text_parts) if self.state.log_text else None,
+                stopped=stop.code if stop else None,
             )
+            if self._guard and (err is None or (stop and stop.code == "repeated_output")):
+                self._guard.finished(parser.finish_reason or (stop and stop.code), parser.has_text or bool(parser.tool_call_indices))
             self.state.finish_request(rec)
 
     def _record_non_stream_completion(
@@ -3411,6 +3597,8 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
                 ch = choices[0]
                 finish_reason = ch.get("finish_reason")
                 msg = ch.get("message")
+                if self._guard and isinstance(msg, dict) and not client_disconnected:
+                    self._guard.finished(finish_reason, loop_protection.has_text(msg.get("content")) or bool(msg.get("tool_calls")))
                 if isinstance(msg, dict):
                     tcs = msg.get("tool_calls")
                     if isinstance(tcs, list):
@@ -3606,7 +3794,7 @@ def _cli_run(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 
 
-SUBCOMMANDS = frozenset({"serve", "status", "health", "summary", "logs", "series", "probe", "export", "run"})
+SUBCOMMANDS = frozenset({"serve", "status", "health", "summary", "logs", "series", "probe", "export", "run", "protection", "requests", "stop"})
 
 
 def _add_serve_args(p: argparse.ArgumentParser) -> None:
@@ -3688,6 +3876,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_export.add_argument("--token", default=None, help="Telemetry token (or env EXL3_TELEMETRY_TOKEN)")
     p_export.add_argument("--format", choices=["csv", "jsonl"], default="jsonl", help="Export format")
     p_export.add_argument("-o", "--output", default=None, help="Write to file instead of stdout")
+
+    p_protection = sub.add_parser("protection", help="Show or change the loop protection limits (0 turns a check off)")
+    _add_client_common_args(p_protection)
+    for name, (default, low, high) in loop_protection.LIMITS.items():
+        p_protection.add_argument(f"--{name.replace('_', '-')}", type=int, default=None, help=f"{low} to {high}, or 0 (default: {default})")
+
+    p_requests = sub.add_parser("requests", help="List the requests that are running now")
+    _add_client_common_args(p_requests)
+
+    p_stop = sub.add_parser("stop", help="End one running request and leave the others alone")
+    _add_client_common_args(p_stop)
+    p_stop.add_argument("request_id", help="its id, from `requests`")
 
     p_run = sub.add_parser("run", help="Run a command with OPENAI_BASE_URL routed through /run/<id>/v1 and print summary")
     p_run.add_argument("--url", default=f"http://{DEFAULT_LISTEN}", help=f"Collector URL (default: http://{DEFAULT_LISTEN})")
@@ -3821,6 +4021,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.run_id:
             body["run_id"] = args.run_id
         return _cli_query_json(args, "POST", "/api/probe", body=body)
+    if args.subcommand == "protection":
+        limits = {name: getattr(args, name) for name in loop_protection.LIMITS if getattr(args, name) is not None}
+        return _cli_query_json(args, "POST" if limits else "GET", "/api/protection", body=limits or None)
+    if args.subcommand == "requests":
+        return _cli_query_json(args, "GET", "/api/requests")
+    if args.subcommand == "stop":
+        return _cli_query_json(args, "POST", f"/api/requests/{urllib.parse.quote(args.request_id, safe='')}/stop", body={})
     if args.subcommand == "export":
         return _cli_export(args)
     if args.subcommand == "run":

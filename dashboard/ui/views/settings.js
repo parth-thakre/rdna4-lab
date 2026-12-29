@@ -24,6 +24,20 @@ function hardware({gpu,ram,cpu,engine}) {
     {title:'Container engine',value:engine.selected, status:engine.ready ? 'pass' : 'fail'}
   ];
 }
+const limits = {
+  repeated_output: ['Repeated output', 'Stop a reply after the same block of text comes this many times in a row. Short blocks need more, long ones fewer.'],
+  identical_tool_calls: ['Identical tool calls', 'Stop an agent after this many identical calls in a row that all got the same result.'],
+  empty_replies: ['Empty replies', 'Stop an agent after this many replies in a row with no text and no tool call.']
+};
+function protection({limits: saved, ranges}, draft) {
+  return `<form class="health protection" data-protection>
+      <h2>Loop protection</h2>
+      <p class="diagnostic-help">Ends only the request that is stuck. The model stays loaded. Set a limit to 0 to turn it off.</p>
+      ${Object.entries(limits).map(([name,[title,help]]) => `<label class="line row"><span>${title}<small>${help}</small></span>
+        <input class="field" type="number" name="${name}" min="0" max="${ranges[name].max}" required value="${esc(draft?.[name] ?? saved[name])}"></label>`).join('')}
+      ${draft ? `<div class="actions end">${button('protection-reset','Discard')}<button class="primary" data-action="protection" data-write disabled>Save</button></div>` : ''}
+    </form>`;
+}
 export const healthTools = () => `<div class="actions">${mutate('diagnostics', 'Check setup', 'basic')}${mutate('diagnostics', 'Deep check', 'deep')}</div>`;
 export function settings(s) {
   const {storage, blockers = [], gpu, cpu} = s.system;
@@ -36,6 +50,7 @@ export function settings(s) {
         <div class="actions"><span>${esc(storage.kind?.toUpperCase())} · ${gb(storage.free_gb)} free${storage.writable ? '' : ' · Read only'}</span>
         ${mutate('folder', 'Change…')}</div></div>
     </section>
+    ${protection(s.protection, s.limitDraft)}
     <section class="health">
       <div class="line"><h2>System health ${overall ? badge(overall[0]) : ''}</h2>
         ${s.report?.report_id ? button('report','Copy report') : button('refresh','Refresh hardware','','quiet')}</div>
