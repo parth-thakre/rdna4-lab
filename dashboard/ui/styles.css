@@ -254,9 +254,12 @@ input[role=switch]:checked::after {transform:translateX(13px)}
 .health h2 {display:flex;align-items:center;gap:8px;min-height:30px}
 .health .row,.logs .row {min-height:44px;padding:7px 8px}
 .health .actions {flex-shrink:0;color:var(--muted);font-size:12px;gap:14px}
-.health .actions button:not(.quiet) {color:var(--ink);font-size:13px}
+.health .actions button:not(.quiet,.primary) {color:var(--ink);font-size:13px}
 .health small {margin-top:2px}
 .storage code {color:var(--ink)}
+.protection .field {flex:none;width:76px}
+.protection .end {padding:8px}
+.health.protection .row {flex-wrap:nowrap}
 .logs p {color:var(--muted);margin:8px;font-size:12px}
 
 /* Live activity stays mounted as samples arrive, including while the panel is closed. */
@@ -269,6 +272,8 @@ input[role=switch]:checked::after {transform:translateX(13px)}
 .usage section+section {border-top:1px solid var(--line)}
 .usage .line {gap:7px;min-height:22px}
 .usage .line > span:first-child:not(.dot),#uptime,#free,#activity-link {color:var(--muted)}
+#running .elapsed {margin-left:auto}
+#running .line+.line {margin-top:6px}
 .usage .server,.usage .hardware {justify-content:start;margin-bottom:10px}
 .usage strong {font-size:14px;overflow-wrap:anywhere}
 #quick,#temperature {margin-left:auto}

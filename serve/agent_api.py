@@ -478,11 +478,11 @@ class Reply:
             else:
                 self.emit("response.in_progress", response=self.result)
 
-    def fail(self, message: str) -> None:
+    def fail(self, message: str, *, stopped: bool = False) -> None:
         if self.anthropic:
-            self.emit("error", error={"type": "api_error", "message": message})
+            self.emit("error", error={"type": "invalid_request_error" if stopped else "api_error", "message": message})
         else:
-            self.result.update(status="failed", error={"code": "server_error", "message": message})
+            self.result.update(status="failed", error={"code": "invalid_prompt" if stopped else "server_error", "message": message})
             self.emit("response.failed", response=self.result)
 
     def _start(self, item: dict) -> None:

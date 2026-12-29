@@ -445,7 +445,8 @@ class ServerCase(TempCase):
 
 
 class SecurityTest(ServerCase):
-    CHANGES = ("/api/models/glimmer-256k/ablation", "/api/system/onboarding", "/api/models/qwen4-256k/start", "/api/models/stop", "/api/apps/open-webui/install", "/api/system/launch-code")
+    CHANGES = ("/api/models/glimmer-256k/ablation", "/api/system/onboarding", "/api/models/qwen4-256k/start", "/api/models/stop", "/api/apps/open-webui/install", "/api/system/launch-code",
+               "/api/protection", "/api/requests/req-0123456789ab/stop")
 
     def assert_refused(self, want: int, code: str, *args: Any, **kw: Any) -> None:
         status_, headers, raw = self.request(*args, **kw)

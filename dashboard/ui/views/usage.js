@@ -44,7 +44,17 @@ export function shortcuts(s) {
   $('#shortcuts').hidden = !links.length;
   update('#links', links.join(''));
 }
+function running(requests = []) {
+  $('#running').hidden = !requests.length;
+  update('#running', requests.map(r => `<div class="line"><span title="${esc(r.id)}">${esc(r.client)} · ${esc(r.run_id || r.id.slice(-4))}</span><span class="elapsed"></span>
+    ${mutate('stop-request','Stop',r.id,'mini')}</div>`).join(''));
+  document.querySelectorAll('#running .line').forEach((line, i) => {
+    line.querySelector('.elapsed').textContent = duration(requests[i].elapsed_s);
+    line.querySelector('button').setAttribute('aria-label', 'Stop ' + requests[i].client + ' request ' + requests[i].id.slice(-4));
+  });
+}
 export function usage(s) {
+  running(s.bar.running);
   const {state, speed = {}, hour = {}, server = {}, gpu, model} = s.bar;
   const failing = s.bar.failing && s.active?.state === 'ready';
   const live = state === 'generating';

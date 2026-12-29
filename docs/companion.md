@@ -39,7 +39,7 @@ Open **Apps → Client setup** for configuration files that follow the running m
 <details>
 <summary>View the Health screen</summary>
 
-![The Health screen shows storage, free video memory, the CPU and GPU, and the container engine in the demo.](images/companion-health.png)
+![The Health screen shows storage, loop protection limits, and hardware checks in the demo. The side panel has a Stop button next to the running request.](images/companion-health.png)
 
 </details>
 
@@ -185,6 +185,28 @@ The local schema subset supports JSON types, objects (`properties`, `required`, 
 The proxy sends only the query and JSON format to SearXNG. It never forwards inference credentials, follows redirects or fetches result pages. It gives the model up to five titles, snippets and URLs per call, with a maximum of four sequential searches per request. Responses returns `web_search_call` items with sources. Messages returns `server_tool_use` and `web_search_tool_result` blocks with clear snippets and empty `encrypted_content`. Replay does not repeat the search. Cached-only search, domain and location filters, hosted code execution, file stores and other cloud tools are unavailable. The standalone collector has no search permission.
 
 Inspect `/api/status` for `agent_routes` and `agent_capabilities`. Activity records request metadata by default. Only the standalone collector’s explicit text logging option saves prompt and answer previews.
+
+## Stop a looping agent
+
+RDNA4 Lab watches Chat Completions, Responses and Messages on port 8097 for three kinds of loop. The same limits apply to Codex and Claude Code. Token counts are exempt. It ends only the stuck request. The model stays loaded and other requests carry on.
+
+| Limit | Default | What it catches |
+|:---|---:|:---|
+| **Repeated output** | 7 | A streamed reply that ends in the same block of text 7 times in a row. Blocks under 120 characters need 12 repeats, and those from 4,097 to 32,768 characters need 4. These change in proportion to the limit. The repetition must also be at least 1,600 characters long. |
+| **Identical tool calls** | 6 | The same tool call with the same result 6 times in a row, with no user message in between. Memory addresses and durations in the results are ignored. |
+| **Empty replies** | 4 | 4 replies in a row with no text and no tool call. Replies cut off by a `max_tokens` below 1,024 don’t count. |
+
+Change the limits under **Health → Loop protection**. They apply to the next request, with no restart, and 0 turns a check off. To stop a request yourself, use **Stop** next to it in the **GPU and activity** panel. This works while it's still reading the prompt, too.
+
+The agent gets an error that says why it was stopped. In OpenCode 2.6.7 that ends the turn without a retry. Send a new message to carry on. Stopped requests show the reason in **Activity**.
+
+The defaults come from the [OpenCode evaluation](../notes/opencode-eval.md#method). Some limits to know about:
+
+- An agent that polls with the same command and keeps getting the same answer looks like a loop. Raise **Identical tool calls** if yours does that.
+- Output that really does repeat, such as a long table of zeros, can be cut off. Raise **Repeated output** or turn it off for that work.
+- Repetition inside a tool call's arguments isn't checked, and neither is a reply that isn't streamed. You can still stop both by hand.
+- Requests sent straight to port 8096 aren't covered.
+- Clients leave empty replies out of the history they send. RDNA4 Lab remembers a salted hash of those conversations in memory for a minute, and never their text. It tells sessions apart by API key, client, run ID, session headers and the `user` field. If a client sends neither of the last two, separate runs of an identical prompt within that minute can count together. Give each its own [run ID](../dashboard/README.md#measuring-agents-and-evals) to avoid that.
 
 ## Stop the server
 

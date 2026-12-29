@@ -64,11 +64,25 @@ curl -s 'http://127.0.0.1:8097/api/logs?run_id=eval-42&format=jsonl'
 
 Harnesses that read their own config can use the base URL `http://127.0.0.1:8097/run/<run-id>/v1`. Any client can tag requests with the `X-Run-Id`, `X-Client` and `X-Tag` headers, which the collector removes before forwarding. See the docstring in [`serve/tabby_telemetry.py`](../serve/tabby_telemetry.py) for the full API.
 
+## Loop protection
+
+The collector has the same [loop protection](../docs/companion.md#stop-a-looping-agent) as the app. Limits are saved in its log directory.
+
+```bash
+python3 serve/tabby_telemetry.py protection                            # show the limits
+python3 serve/tabby_telemetry.py protection --identical-tool-calls 10  # change one; 0 turns it off
+python3 serve/tabby_telemetry.py requests                              # what is running, with ids
+python3 serve/tabby_telemetry.py stop req-0123456789ab                 # end one of them
+```
+
+These call `GET` and `POST /api/protection`, `GET /api/requests` and `POST /api/requests/<id>/stop`. If RDNA4 Lab is running instead of the plain collector, make changes in the app. Its `POST` routes need the app's token.
+
 ## Validate and test
 
 ```bash
 python3 dashboard/scripts/validate_data.py      # schema, sources, commit pins, served ids/drafters/templates vs serve/config*.yml
 python3 serve/test_tabby_telemetry.py           # the collector: passthrough, logging, summary, series, probe, CLI
+python3 serve/test_loop_protection.py           # loops, stopping one request, limits, sessions
 ```
 
 `scripts/mock_tabby.py` is a stdlib test double of TabbyAPI e0a192d8. It covers routes, auth, CORS, CRLF SSE, `usage` and `timings`, tool-call deltas, `/v1/status`, and admin load and unload with progress. Use it to try Activity without a GPU.
