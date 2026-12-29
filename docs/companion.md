@@ -136,7 +136,7 @@ To undo it, clear the launch options, then run `exl3-companion game-hook --remov
 ### Limits
 
 - RDNA4 Lab only pauses servers in its own container. It never stops a host install.
-- Requests sent straight to port 8096 are waited for, but new ones can't be refused, so they can prolong the wait. **Pause now** ends it.
+- Requests sent straight to port 8096 are waited for, but new ones can't be refused, so they can prolong the wait. **Pause now** ends it. If the model server stops answering, the pause gives up and the model keeps running.
 - Pausing isn't possible while a model is loading. Cancel the start instead.
 - The buttons need `notify-send` 0.8 or newer and a desktop that shows notification actions. Without them, use the tray or the page.
 - A launcher that exits before its game does triggers the Resume offer early. Choose **Dismiss** and resume later.

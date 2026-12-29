@@ -817,6 +817,9 @@ class PauseTest(ServerCase):
         for answer in ("down", "busy"):
             with mock.patch.object(self.state, "poll_status_once", return_value=answer), mock.patch("companion.models.SILENT_S", 0.2):
                 self.assertEqual(self.pause(when="finish")["error"]["code"], "not_answering")
+        self.state.usage.jobs = [{"stage": "generating"}]  # as it was when the server stopped answering
+        with mock.patch.object(self.state, "poll_status_once", return_value="busy"), mock.patch("companion.models.LONG_PROMPT_S", 0.2):
+            self.assertEqual(self.pause(when="finish")["error"]["code"], "not_answering")
         self.assertTrue((self.bin / "container.json").exists())
 
     def test_a_request_cut_off_while_it_arrives_never_reaches_the_next_model(self) -> None:

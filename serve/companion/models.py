@@ -34,6 +34,7 @@ KILLED = 137  # our own stop deletes the container, so something else killed it:
 OUT_OF_RAM = "The model was stopped, most likely because the computer ran out of RAM. Close other apps or browser tabs, then start it again."
 CONTAINER_TTL_S = 5.0
 SILENT_S = 20.0  # how long a model server may fail to say whether it is busy before a pause gives up
+LONG_PROMPT_S = 900.0  # the same if it was last seen at work: a 1M-token prompt takes over 9 minutes to read
 SPEED_WINDOW_S = 900.0
 SPEED_AFTER_S = 20.0
 MAX_ETA_S = 24 * 3600
@@ -781,11 +782,11 @@ class Models:
             left = self.requests_left()
             if answer == "ok" and not left:
                 return
-            if left or answer == "ok":
+            if answer in (None, "ok"):  # else what is left is what it last said, which may be long over
                 heard = time.monotonic()
             elif answer != "busy" and not (self.container(max_age=0) or {}).get("running"):
                 return  # it ended, which the caller finds out
-            elif time.monotonic() - heard > SILENT_S:
+            elif time.monotonic() - heard > (LONG_PROMPT_S if left else SILENT_S):
                 raise JobFailed("The model server doesn't say whether it is busy, so it keeps running. Pause now would stop it anyway.", "not_answering")
             job.update(message=f"Waiting for {left} request{'' if left == 1 else 's'} to finish" if left else "Waiting for the model to answer")
             job.waiting = True
