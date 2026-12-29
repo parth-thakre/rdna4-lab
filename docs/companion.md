@@ -172,7 +172,7 @@ with client.messages.stream(
         print(text, end="")
 ```
 
-For structured Messages output use `output_config={"format": {"type": "json_schema", "schema": schema}}`. The proxy requests grammar decoding and buffers structured text until the final validation. A mismatched answer fails with HTTP 502 or a stream error. Check the finish status before parsing a token-limited answer. Strict client function arguments are validated before release too.
+For structured Messages output use `output_config={"format": {"type": "json_schema", "schema": schema}}`. The proxy requests grammar decoding and buffers structured text until the final validation. A mismatched answer fails with HTTP 502 or a stream error. Check the finish status before parsing a token-limited answer. The proxy buffers tool arguments until the call completes, validates strict schemas and discards partial calls on a token limit. Messages reports a matched stop sequence only when the server identifies it. Otherwise a normal stop appears as `end_turn`.
 
 The local schema subset supports JSON types, objects (`properties`, `required`, `additionalProperties`), arrays (`items` and size limits), string lengths, numeric bounds, `enum`, `const`, `anyOf`, `oneOf`, `allOf` and nonrecursive local `$defs` references. Unsupported constraints such as `pattern`, `format` and external references fail before inference. The model server may have narrower grammar support.
 

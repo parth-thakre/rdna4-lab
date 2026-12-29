@@ -64,7 +64,7 @@ class AgentTests(unittest.TestCase):
                 if script:
                     for delta in script:
                         send(delta)
-                    send({}, "stop")
+                    send({}, "length" if test.answer == "length" else "stop")
                     self.wfile.write(b"data: " + json.dumps({"choices": [], "usage": usage}).encode() + b"\n\ndata: [DONE]\n\n")
                     return
                 send({"reasoning_content": "hidden"})
@@ -285,9 +285,10 @@ class AgentTests(unittest.TestCase):
         self.assertNotRegex(str(queries), "secret|caller|Authorization|X-Api-Key")
         self.assertEqual(queries[0][0], "/search?format=json&q=test")
         messages = [dict(role="user", content="search")]
-        body = dict(model="m", max_tokens=30, messages=messages,
+        body = dict(model="m", max_tokens=1026, thinking=dict(type="enabled", budget_tokens=1024), messages=messages,
                     tools=[dict(type="web_search_20250305", name="web_search", max_uses=1)])
         blocks = self.post("/v1/messages", body, **auth)["content"]
+        self.assertEqual(self.sent[-1][2]["reasoning_budget_tokens"], 1016)
         self.assertEqual([b["type"] for b in blocks], ["server_tool_use", "web_search_tool_result", "text"])
         self.script = None
         messages.extend([dict(role="assistant", content=blocks), dict(role="user", content="again")])
@@ -314,6 +315,14 @@ class AgentTests(unittest.TestCase):
         self.assertTrue(self.state.req_ring[-1]["error"])
         self.answer = "length"
         self.assertEqual(self.post(path, body, Authorization="Bearer caller")[-1]["type"], "response.incomplete")
+
+        self.script = [dict(tool_calls=[dict(id="c", function=dict(name="write", arguments='{"text":'))])]
+        body["tools"] = [dict(type="function", name="write")]
+        events = self.post(path, body, Authorization="Bearer caller")
+        self.assertEqual(events[-1]["response"]["status"], "incomplete")
+        self.assertEqual(events[-1]["response"]["output"], [])
+        self.assertNotIn("function_call", str(events))
+        self.assertEqual(events[-1]["response"]["usage"]["output_tokens"], 8)
 
     def test_live_delta_and_cancellation(self):
         self.answer = "wait"

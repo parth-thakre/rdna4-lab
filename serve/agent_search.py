@@ -64,8 +64,13 @@ class Search:
             rows = loads(response.read(2_000_000))["results"]
             results = []
             for row in rows:
-                link = row.get("url", "")
-                parsed = urlsplit(link)
+                if not isinstance(row, dict) or not isinstance(row.get("url"), str):
+                    continue
+                link = row["url"]
+                try:
+                    parsed = urlsplit(link)
+                except ValueError:
+                    continue
                 if (parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username is not None
                         or len(link) > 2048):
                     continue

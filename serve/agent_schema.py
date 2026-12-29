@@ -41,7 +41,7 @@ _TYPES = {
     "number": lambda x: type(x) in (int, float), "string": lambda x: isinstance(x, str),
     "object": lambda x: isinstance(x, dict), "array": lambda x: isinstance(x, list),
 }
-_ANNOTATIONS = {"description", "title", "default", "examples"}
+_ANNOTATIONS = {"description", "title", "default", "examples", "$schema", "$comment"}
 _LIMITS = {"minItems", "maxItems", "minLength", "maxLength"}
 _BOUNDS = {"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"}
 _KEYS = _ANNOTATIONS | _LIMITS | _BOUNDS | {

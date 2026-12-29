@@ -23,6 +23,7 @@ RESPONSES = "/v1/responses"
 MESSAGES = "/v1/messages"
 COUNTS = (RESPONSES + "/input_tokens", MESSAGES + "/count_tokens")
 PATHS = (RESPONSES, MESSAGES, *COUNTS)
+MAX_HISTORY = 8 * 1024**2
 
 
 class History:
@@ -46,7 +47,7 @@ class History:
 
     def save(self, key, items):
         data = json.dumps(items).encode()
-        if len(data) > 8 * 1024**2:
+        if len(data) > MAX_HISTORY:
             raise InvalidOutput("Response history exceeded 8 MiB. Send full input with store=false.")
         with self.lock:
             if not self.entries:
@@ -153,6 +154,8 @@ def _responses(body, options, history, scope):
     if body.get("store") is True:
         if history is None:
             raise InvalidRequest("Response history is unavailable.")
+        if len(json.dumps(items)) > MAX_HISTORY:
+            raise InvalidRequest("Response history exceeds 8 MiB. Send full input with store=false.")
         options.store = lambda response: history.save((scope, response["id"]), items + response["output"])
     messages = []
     if body.get("instructions"):
@@ -182,7 +185,14 @@ def _responses(body, options, history, scope):
         elif kind == "function_call_output":
             messages.append(dict(role="tool", tool_call_id=_string(item["call_id"]), content=_content(item["output"], True)))
         elif kind == "web_search_call":
-            messages.extend(agent_search.replay(_string(item["id"]), _string(item["action"]["query"]), item.get("results") or []))
+            action = item["action"]
+            query = action.get("query") or (action.get("queries") or [None])[0]
+            assistant, result = agent_search.replay(_string(item["id"]), _string(query), item.get("results") or [])
+            if messages and messages[-1]["role"] == "assistant":
+                messages[-1].setdefault("tool_calls", []).extend(assistant["tool_calls"])
+            else:
+                messages.append(assistant)
+            messages.append(result)
         else:
             raise InvalidRequest("Unsupported Responses input item. Send messages or local tool and reasoning items.")
     return messages
@@ -215,7 +225,12 @@ def _messages(body):
                 searches[_string(part["id"])] = _string(part["input"]["query"])
             elif role == "assistant" and kind == "web_search_tool_result":
                 key = part["tool_use_id"]
-                messages.extend(agent_search.replay(key, searches.pop(key), part["content"]))
+                assistant, result = agent_search.replay(key, searches.pop(key), part["content"])
+                assistant["content"] = _content(text)
+                if reasoning:
+                    assistant["reasoning_content"] = "".join(reasoning)
+                messages.extend([assistant, result])
+                text, reasoning = [], []
             elif role == "user" and kind == "tool_result":
                 value = part.get("content")
                 result = _content("" if value is None else value, True, "Error: " if part.get("is_error") else "")
@@ -283,7 +298,7 @@ def _generation(body, chat, options, anthropic, counting):
             chat["parallel_tool_calls"] = body["parallel_tool_calls"]
     if effort:
         chat["reasoning_effort"] = _string(effort)
-    for key in ("temperature", "top_p"):
+    for key in ("temperature", "top_p", "top_k"):
         if body.get(key) is not None:
             chat[key] = body[key]
 
@@ -533,10 +548,9 @@ class Reply:
         value = agent_schema.validate(schema, arguments)
         if not isinstance(value, dict):
             raise ValueError("Invalid arguments")
-        if not call["live"]:
-            self._start_call(call)
-        if not call["live"] or not call["parts"]:
-            self._delta(arguments, "input_json")
+        self._start_call(call)
+        for piece in call["parts"] or [arguments]:
+            self._delta(piece, "input_json")
         item = self.output[-1]
         if self.anthropic:
             item["input"] = value
@@ -577,15 +591,12 @@ class Reply:
                 if (choice == "none" or name not in {t["function"]["name"] for t in self.chat.get("tools", [])}
                         or (isinstance(choice, dict) and name != choice["function"]["name"])):
                     raise InvalidOutput("The model requested a tool outside the declared tool choice.")
-                live = not self.calls and name not in self.options.strict and not self.options.search
-                self.calls[index] = dict(name=name, id=tc.get("id") or _id("call"), parts=[], live=live)
-                if live:
-                    self._start_call(self.calls[index])
+                # Don't open an executable client block until the complete arguments
+                # and finish reason are known. Both protocols can stop mid-call.
+                self.calls[index] = dict(name=name, id=tc.get("id") or _id("call"), parts=[])
             piece = fn.get("arguments")
             if piece:
                 self.calls[index]["parts"].append(piece)
-                if self.calls[index]["live"]:
-                    self._delta(piece, "input_json")
 
     def _search(self, search, query):
         index = len(self.output)
@@ -622,10 +633,11 @@ class Reply:
         choice = self.chat.get("tool_choice")
         if reason != "length" and not self.calls and (choice == "required" or isinstance(choice, dict)):
             raise InvalidOutput("The model did not make the required tool call.")
+        if reason == "length" and self.calls:
+            self.calls.clear()
+            self.text.clear()  # buffered commentary after a partial call
         if len(self.calls) > 1 and self.chat.get("parallel_tool_calls") is False:
             raise InvalidOutput("The model returned parallel calls when only one tool was permitted.")
-        if reason == "length" and self.calls:
-            raise ValueError("Truncated tool call")
         self.usage["input_tokens"] += usage.get("prompt_tokens") or 0
         self.usage["output_tokens"] += usage.get("completion_tokens") or 0
         self.cached += (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
@@ -646,6 +658,12 @@ class Reply:
             if type(spent) is not int or spent <= 0 or spent >= chat["max_tokens"]:
                 raise InvalidOutput("No output budget available for the search follow-up.")
             chat["max_tokens"] -= spent
+            if "reasoning_budget_tokens" in chat:
+                # Some servers don't break out reasoning tokens. Charge the
+                # full turn in that case to avoid granting a fresh budget.
+                used = (usage.get("completion_tokens_details") or {}).get("reasoning_tokens")
+                remaining = chat["reasoning_budget_tokens"] - (spent if used is None else used)
+                chat["reasoning_budget_tokens"] = max(0, min(remaining, chat["max_tokens"] - 1))
         exchange = self._search(search, query)
         chat["messages"] = self.chat["messages"] + exchange
         if not search.remaining:
@@ -661,7 +679,7 @@ class Reply:
         return "".join(item["text"] if item["type"] == "text" else item["content"][0]["text"]
                        for item in self.output if item["type"] in ("text", "message"))
 
-    def finish(self, reason: str) -> dict:
+    def finish(self, reason: str, stop_str=None) -> dict:
         status = "incomplete" if reason == "length" else "completed"
         self._close_text(True, status)
         # Parallel calls may interleave. Messages requires ordered, contiguous blocks.
@@ -682,13 +700,16 @@ class Reply:
         self._close_text(status=status)
         if self.anthropic:
             reason = "max_tokens" if reason == "length" else "tool_use" if self.calls else "end_turn"
+            if reason == "end_turn" and stop_str and stop_str in self.chat.get("stop", []):
+                reason = "stop_sequence"
+                self.result["stop_sequence"] = stop_str
             self.result["stop_reason"] = reason
             if self.cached:
                 self.usage["cache_read_input_tokens"] = self.cached
                 self.usage["input_tokens"] = max(0, self.usage["input_tokens"] - self.cached)
             if self.options.search:
                 self.usage["server_tool_use"] = dict(web_search_requests=self.options.search.count, web_fetch_requests=0)
-            self.emit("message_delta", delta={"stop_reason": reason, "stop_sequence": None}, usage=self.usage)
+            self.emit("message_delta", delta={"stop_reason": reason, "stop_sequence": self.result["stop_sequence"]}, usage=self.usage)
             self.emit("message_stop")
         else:
             self.usage["total_tokens"] = self.usage["input_tokens"] + self.usage["output_tokens"]
