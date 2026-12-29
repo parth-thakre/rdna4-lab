@@ -45,6 +45,7 @@ jobs:
           python3 serve/test_controller.py
           python3 serve/test_apps.py
           python3 serve/test_tabby_telemetry.py
+          python3 serve/test_agent_api.py
       - name: Build and verify release files
         run: packaging/build_release.sh
       - name: Try the packages

@@ -534,6 +534,11 @@ async function handle(action, id) {
     case 'chat':
       location.hash = 'apps';
       return send(appPath(id) + (app.actions.includes('start') ? '/start' : '/install'));
+    case 'agent-search':
+      if (!app.agent_search && !await dialog('Allow web search for local API clients?',
+        '<p>Until you turn this off or quit RDNA4 Lab, clients that declare web search can send model-generated queries to ' +
+        esc(app.url) + ' and its search engines. Queries can include private details from the conversation.</p>', 'Allow search')) return;
+      return send(appPath(id) + '/agent_search', {enabled:!app.agent_search, url:app.url});
     case 'app-undo':
       if (await dialog('Restore previous settings?', '<p>Restore the last backup for ' + esc(appName(app)) + '.</p>', 'Restore')) {
         s.drafts.delete(id);
