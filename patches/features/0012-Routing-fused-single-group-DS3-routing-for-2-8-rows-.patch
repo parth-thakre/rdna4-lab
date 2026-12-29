@@ -1,4 +1,4 @@
-From 28f7f3fa824557088b69d411480aeb555b7c8882 Mon Sep 17 00:00:00 2001
+From 98df04b24366542ac84752f403debe3b5b974c43 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 00:25:35 +0530
 Subject: [PATCH 12/46] Routing: fused single-group DS3 routing for 2-8 rows
@@ -191,7 +191,7 @@ index 6e6ab739..fcf5f9ce 100644
      (
          (const half*) hidden.data_ptr(),
 diff --git a/exllamav3/modules/block_sparse_mlp_routing.py b/exllamav3/modules/block_sparse_mlp_routing.py
-index 330b62da..c417eaf1 100644
+index 7582a935..ebb1a303 100644
 --- a/exllamav3/modules/block_sparse_mlp_routing.py
 +++ b/exllamav3/modules/block_sparse_mlp_routing.py
 @@ -25,6 +25,7 @@ _ROUTING_F32_FAST_MIN_R = 64

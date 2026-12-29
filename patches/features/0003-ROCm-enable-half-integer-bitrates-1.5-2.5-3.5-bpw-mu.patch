@@ -1,4 +1,4 @@
-From c3c124f02b246902935fc976445909ef80da89f5 Mon Sep 17 00:00:00 2001
+From 737ecc42b8039b7a357dc5ccc498fc942e4e4135 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 17:43:04 +0530
 Subject: [PATCH 03/46] ROCm: enable half-integer bitrates (1.5/2.5/3.5 bpw

@@ -1,4 +1,4 @@
-From 5fa6fac334f278258772838ed73eab3b5c52fdca Mon Sep 17 00:00:00 2001
+From db57d41ef8161585cca2bacd229e94383f780c22 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 05:44:11 +0530
 Subject: [PATCH 22/46] rocm: single-launch fused-had GEMV, vec4 hgemm_narrow,
@@ -13,10 +13,10 @@ Subject: [PATCH 22/46] rocm: single-launch fused-had GEMV, vec4 hgemm_narrow,
  5 files changed, 455 insertions(+), 20 deletions(-)
 
 diff --git a/exllamav3/exllamav3_ext/dflash2.cu b/exllamav3/exllamav3_ext/dflash2.cu
-index 0d8020df..d0cab9c4 100644
+index 344de3b7..e56f690b 100644
 --- a/exllamav3/exllamav3_ext/dflash2.cu
 +++ b/exllamav3/exllamav3_ext/dflash2.cu
-@@ -160,10 +160,10 @@ void dflash2_dynconv
+@@ -161,10 +161,10 @@ void dflash2_dynconv
  // out[:, 1:] the path, matching the module's [anchor, path...] layout; conf (optional) gets the
  // winning score per row with a leading zero
  
@@ -29,7 +29,7 @@ index 0d8020df..d0cab9c4 100644
  void dflash2_selector_walk_kernel
  (
      const float* __restrict__ unary,        // [bsz, rows, k]
-@@ -186,7 +186,9 @@ void dflash2_selector_walk_kernel
+@@ -191,7 +191,9 @@ void dflash2_selector_walk_kernel
  
      const int b = blockIdx.x;
      const int t = threadIdx.x;
@@ -39,7 +39,7 @@ index 0d8020df..d0cab9c4 100644
  
      if (t == 0)
      {
-@@ -201,13 +203,13 @@ void dflash2_selector_walk_kernel
+@@ -206,13 +208,13 @@ void dflash2_selector_walk_kernel
          const int64_t pred = s_pred;
          const TC* a_row = pred_cb + pred * rank;
          const TG* g_row = gate + ((int64_t) b * rows + i) * rank;
@@ -55,10 +55,10 @@ index 0d8020df..d0cab9c4 100644
          {
              const TC* b_row = succ_cb + c_row[c] * rank;
              float dot = 0.0f;
-@@ -293,9 +295,10 @@ void dflash2_selector_walk
- 
-     size_t smem = (rank + k) * sizeof(float);
-     float* conf_ptr = conf.has_value() ? (float*) conf.value().data_ptr() : nullptr;
+@@ -356,9 +358,10 @@ void dflash2_selector_walk
+     const float* it_ptr = inv_temp.has_value() ? (const float*) inv_temp.value().data_ptr() : nullptr;
+     const float* mp_ptr = minp_log.has_value() ? (const float*) minp_log.value().data_ptr() : nullptr;
+     float* prob_ptr = out_probs.has_value() ? (float*) out_probs.value().data_ptr() : nullptr;
 +    const int walk_threads = k >= 32 ? 1024 : (k >= 16 ? 512 : 256);
  
      #define LAUNCH(TG, TC) \

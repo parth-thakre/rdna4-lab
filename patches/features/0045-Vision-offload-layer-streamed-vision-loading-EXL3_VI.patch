@@ -1,4 +1,4 @@
-From 4ad078c7cddfb6ad2639082f2ac8a34c82704615 Mon Sep 17 00:00:00 2001
+From bcd0fcb2af4eee3171786364f241eed71509a380 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 20:32:01 +0530
 Subject: [PATCH 45/46] Vision offload: layer-streamed vision loading
@@ -40,10 +40,10 @@ index 325a02c3..f0db02ff 100644
          # per-forward row gathers instead of loading the whole table into system RAM (tens of
          # GB). Set before loading the model
 diff --git a/exllamav3/model/model.py b/exllamav3/model/model.py
-index 3b265a50..8eda4174 100644
+index f00a3c19..e3ac7102 100644
 --- a/exllamav3/model/model.py
 +++ b/exllamav3/model/model.py
-@@ -520,6 +520,7 @@ class Model(Model_TPMixin, Model_LSMixin):
+@@ -553,6 +553,7 @@ class Model(Model_TPMixin, Model_LSMixin):
  
  
      def unload(self):
@@ -51,7 +51,7 @@ index 3b265a50..8eda4174 100644
          if self.pipeline is not None:
              self.pipeline.flush()
          for module in self.modules:
-@@ -730,7 +731,7 @@ class Model(Model_TPMixin, Model_LSMixin):
+@@ -765,7 +766,7 @@ class Model(Model_TPMixin, Model_LSMixin):
              # Load to single device
              if device is not None:
                  self._load_single(progressbar, device, self.config, self.modules, verbose, attached)
@@ -60,7 +60,7 @@ index 3b265a50..8eda4174 100644
  
              # Use/reserve
              else:
-@@ -794,7 +795,7 @@ class Model(Model_TPMixin, Model_LSMixin):
+@@ -829,7 +830,7 @@ class Model(Model_TPMixin, Model_LSMixin):
                          attn_device,
                          verifier_params.get("export_state_norm_keys"),
                      )
@@ -70,7 +70,7 @@ index 3b265a50..8eda4174 100644
                  # Tensor-P load:
                  else:
 diff --git a/exllamav3/model/model_ls.py b/exllamav3/model/model_ls.py
-index 4666ac19..a5a9edf6 100644
+index 01d3184e..98f071c5 100644
 --- a/exllamav3/model/model_ls.py
 +++ b/exllamav3/model/model_ls.py
 @@ -120,6 +120,29 @@ class Model_LSMixin(ABC):
@@ -139,7 +139,7 @@ index 4666ac19..a5a9edf6 100644
          touched_devices = []
          params = self.default_load_params(max_chunk_size)
          completed = False
-@@ -681,6 +726,37 @@ class Model_LSMixin(ABC):
+@@ -687,6 +732,37 @@ class Model_LSMixin(ABC):
                  resid_flush(x, params)
                  return x
  

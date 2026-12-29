@@ -26,7 +26,7 @@ From an existing clone, run `MODEL=nemochonk container/run.sh`. See [container/R
 
 ### Host install
 
-After running the [host build steps](setup.md#host-install) (ExLlamaV3 `2ebd5193` + TabbyAPI `e0a192d8`), download the weights and launch:
+After running the [host build steps](setup.md#host-install) (ExLlamaV3 `4794e06d` + TabbyAPI `e0a192d8`), download the weights and launch:
 
 ```bash
 setup/download_models.sh nemochonk     # ~34.1 GB / 31.8 GiB (MTP head + Pixtral vision included)

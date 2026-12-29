@@ -1,4 +1,4 @@
-From 409c072911650ac2b7e7f85ef7c8047c8b19da01 Mon Sep 17 00:00:00 2001
+From f1c82117018e56c27163f06f41e5aa7a2405aa94 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 00:17:39 +0530
 Subject: [PATCH 10/46] Routing: fixed-order fp32 projection for
@@ -26,7 +26,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 16 insertions(+), 4 deletions(-)
 
 diff --git a/exllamav3/modules/block_sparse_mlp_routing.py b/exllamav3/modules/block_sparse_mlp_routing.py
-index 641f93f3..73db5fe8 100644
+index 7efb434b..579a5009 100644
 --- a/exllamav3/modules/block_sparse_mlp_routing.py
 +++ b/exllamav3/modules/block_sparse_mlp_routing.py
 @@ -22,6 +22,10 @@ ROUTING_CACHE_ROWS = 128

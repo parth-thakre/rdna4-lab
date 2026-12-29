@@ -1,4 +1,4 @@
-From 2fe9e791489e1d19adc977d478a6ae80b9baaf52 Mon Sep 17 00:00:00 2001
+From 0462c48947cbaae1aea3a027d6d94be8ec626211 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 04:09:24 +0530
 Subject: [PATCH 16/46] moe_cpu: global-greedy heterogeneous per-layer GPU/CPU
@@ -21,7 +21,7 @@ Also adds 3 unit tests in tests/moe_cpu/test_split_balance.py.
  create mode 100644 tests/moe_cpu/test_split_balance.py
 
 diff --git a/exllamav3/model/model_ls.py b/exllamav3/model/model_ls.py
-index 5d3f9f6e..c92570d3 100644
+index 2db0d014..ff0485d5 100644
 --- a/exllamav3/model/model_ls.py
 +++ b/exllamav3/model/model_ls.py
 @@ -129,6 +129,8 @@ class Model_LSMixin(ABC):
@@ -44,7 +44,7 @@ index 5d3f9f6e..c92570d3 100644
          # K/V pools and selections owned by earlier layers) load first, all on the attention device, and
          # the main loop below leaves them where they are: Module.load skips a placed child, and a block
 diff --git a/exllamav3/modules/block_sparse_mlp_cpu.py b/exllamav3/modules/block_sparse_mlp_cpu.py
-index dbf01cd8..3417eefd 100644
+index 6c1355da..8f1926d8 100644
 --- a/exllamav3/modules/block_sparse_mlp_cpu.py
 +++ b/exllamav3/modules/block_sparse_mlp_cpu.py
 @@ -481,6 +481,159 @@ def _split_promote_verify(m, t):

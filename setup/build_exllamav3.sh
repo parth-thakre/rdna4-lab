@@ -27,7 +27,7 @@ patches=("$EXLLAMAV3_PATCH")
 if [ "$WITH_PR423" = 1 ]; then
     case $EXLLAMAV3_COMMIT in
         0662fac*) ;;
-        *) echo "WITH_PR423=1: the PR #423 patch is only ported to the previous base; set" >&2
+        *) echo "WITH_PR423=1: the historical PR #423 patch only applies to 0662fac; set" >&2
            echo "  EXLLAMAV3_COMMIT=0662fac591992c6d5f11d041b1cf2136d62e536d EXLLAMAV3_PATCH=patches/previous/exllamav3-rdna4-0662fac.patch" >&2
            exit 1 ;;
     esac

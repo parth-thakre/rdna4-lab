@@ -1,4 +1,4 @@
-From 8c751c6d31ec32e23e1fa468f47f1063858a5f2d Mon Sep 17 00:00:00 2001
+From 992e2aa42bc2cb03ad0700e678e5853e28fc11c0 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 20:59:54 +0530
 Subject: [PATCH 42/46] DSA/QSA selection: running-threshold dsa_topk_filter
@@ -18,7 +18,7 @@ restores per-tile radix select + merge).
  create mode 100644 tests/kernels/dsa/test_dsa_topk_filter.py
 
 diff --git a/exllamav3/exllamav3_ext/bindings.cpp b/exllamav3/exllamav3_ext/bindings.cpp
-index 50c9ba6f..755fda2e 100644
+index 6a54a92b..db260e30 100644
 --- a/exllamav3/exllamav3_ext/bindings.cpp
 +++ b/exllamav3/exllamav3_ext/bindings.cpp
 @@ -166,6 +166,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
@@ -31,10 +31,10 @@ index 50c9ba6f..755fda2e 100644
            py::arg(), py::arg(), py::arg(), py::arg(), py::arg(), py::arg(), py::arg(),
            py::arg(), py::arg(), py::arg(), py::arg(),
 diff --git a/exllamav3/exllamav3_ext/dsa_topk.cu b/exllamav3/exllamav3_ext/dsa_topk.cu
-index d575305c..b880786f 100644
+index 9e493e11..cad5ac7b 100644
 --- a/exllamav3/exllamav3_ext/dsa_topk.cu
 +++ b/exllamav3/exllamav3_ext/dsa_topk.cu
-@@ -930,6 +930,289 @@ void dsa_topk_merge_tiles
+@@ -953,6 +953,289 @@ void dsa_topk_merge_tiles
      cuda_check(cudaPeekAtLastError());
  }
  
@@ -325,10 +325,10 @@ index d575305c..b880786f 100644
  // MULTIROW slots): row 0 = q_pos0 (past length), row 1 = past + q_len, the scoring scan
  // width / causal clamp and the per-job top-k bound. Derived on device from the (graph-
 diff --git a/exllamav3/exllamav3_ext/dsa_topk.cuh b/exllamav3/exllamav3_ext/dsa_topk.cuh
-index 26abfbf7..262ff0a8 100644
+index c3cea77c..b883c4fd 100644
 --- a/exllamav3/exllamav3_ext/dsa_topk.cuh
 +++ b/exllamav3/exllamav3_ext/dsa_topk.cuh
-@@ -45,6 +45,25 @@ void dsa_topk_merge_tiles
+@@ -48,6 +48,25 @@ void dsa_topk_merge_tiles
      const c10::optional<at::Tensor>& out_cnt,
      int64_t k
  );
@@ -355,7 +355,7 @@ index 26abfbf7..262ff0a8 100644
  (
      const at::Tensor& cache_seqlens,
 diff --git a/exllamav3/modules/qsa_indexer.py b/exllamav3/modules/qsa_indexer.py
-index b996bbdc..9f15ff49 100644
+index c239932a..749aef34 100644
 --- a/exllamav3/modules/qsa_indexer.py
 +++ b/exllamav3/modules/qsa_indexer.py
 @@ -40,6 +40,52 @@ def _rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor
@@ -442,7 +442,7 @@ index b996bbdc..9f15ff49 100644
              if expand:
                  with torch.cuda.device(dev):
                      _dsa_pool_expand_kernel[(rows, triton.cdiv(k_pad, 256))](
-@@ -1221,23 +1247,8 @@ class DSAIndexer(Module):
+@@ -1211,23 +1237,8 @@ class DSAIndexer(Module):
                  sc = tile_scores(q_slab, w_slab, rows, r0, 0, T_slab)
                  ext.dsa_topk(sc, out[r0:r1], min(k_sel, T_slab), None, 0)
              else:

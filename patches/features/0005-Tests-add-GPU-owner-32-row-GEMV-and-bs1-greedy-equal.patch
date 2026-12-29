@@ -1,4 +1,4 @@
-From f9563a53f4fa7de5469c232e709650663e22d956 Mon Sep 17 00:00:00 2001
+From 2e0326a2a8be6f90515cb02ba14b0614217018bf Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 00:47:39 +0530
 Subject: [PATCH 05/46] Tests: add GPU-owner 32-row GEMV and bs1 greedy

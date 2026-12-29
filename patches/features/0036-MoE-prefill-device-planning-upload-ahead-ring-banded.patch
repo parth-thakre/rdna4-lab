@@ -1,4 +1,4 @@
-From 414ea633559108feefd9207bb05164b91470df7b Mon Sep 17 00:00:00 2001
+From 6df1a4948495b69b24a5a114529187cc34dfe594 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 20:59:54 +0530
 Subject: [PATCH 36/46] MoE prefill: device planning, upload-ahead ring, banded
@@ -52,7 +52,7 @@ Subject: [PATCH 36/46] MoE prefill: device planning, upload-ahead ring, banded
  create mode 100644 tests/moe_cpu/test_stream_ahead.py
 
 diff --git a/exllamav3/exllamav3_ext/bindings.cpp b/exllamav3/exllamav3_ext/bindings.cpp
-index 032f74c9..2f7e739b 100644
+index 2f77f5f5..fb1daf50 100644
 --- a/exllamav3/exllamav3_ext/bindings.cpp
 +++ b/exllamav3/exllamav3_ext/bindings.cpp
 @@ -36,6 +36,7 @@
@@ -71,7 +71,7 @@ index 032f74c9..2f7e739b 100644
      m.def("hip_q_attn_supported_device", &hip_q_attn_supported_device, py::arg("device") = 0);
  #if defined(USE_ROCM)
      m.def("q_attn_split_hip", &q_attn_split_hip, "q_attn_split_hip",
-@@ -496,6 +498,17 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
+@@ -503,6 +505,17 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
            py::arg("x"), py::arg("token_sorted"), py::arg("seg_start"), py::arg("seg_count"),
            py::arg("out"), py::arg("cmax") = 0);
      m.def("exl3_moe_coop", &exl3_moe_coop, "exl3_moe_coop");
@@ -1188,10 +1188,10 @@ index 00000000..bdb7516b
 +
 +}  // namespace moe_rows
 diff --git a/exllamav3/generator/generator.py b/exllamav3/generator/generator.py
-index 2c6f47a7..9dc62089 100644
+index 7503274c..49ae1d10 100644
 --- a/exllamav3/generator/generator.py
 +++ b/exllamav3/generator/generator.py
-@@ -12,7 +12,7 @@ from ..util import cuda_sync_active
+@@ -13,7 +13,7 @@ from ..util import cuda_sync_active
  from ..ext import exllamav3_ext as ext
  
  logger = logging.getLogger(__name__)
@@ -1200,7 +1200,7 @@ index 2c6f47a7..9dc62089 100644
  from .pagetable import PageTable, is_content_hash
  from .cpu_cache import CPUPageCache
  from .disk_cache import DiskPageCache
-@@ -43,6 +43,12 @@ _NO_BATCH_READBACK = False
+@@ -45,6 +45,12 @@ _NO_BATCH_READBACK = False
  # Hot CPU MoE polling through plain (non-speculative) decode, see iterate(); EXL3_MOE_CPU_DECODE_HOT=0 disables
  _DECODE_HOT = os.environ.get("EXL3_MOE_CPU_DECODE_HOT", "1") != "0"
  
@@ -1213,7 +1213,7 @@ index 2c6f47a7..9dc62089 100644
  class Generator:
  
      # Sparse drafting head and its per-round flag (set up in the constructor when enabled; class-level
-@@ -875,11 +881,16 @@ class Generator:
+@@ -885,11 +891,16 @@ class Generator:
                      deferred = [job for job in prefilling if job is not selected]
              else:
                  self.prefill_cooldown_left = 0
@@ -1231,7 +1231,7 @@ index 2c6f47a7..9dc62089 100644
                  except Exception as e:
                      self.reap_failed_job(job, e, results)
  
-@@ -3105,6 +3116,25 @@ class Generator:
+@@ -3327,6 +3338,25 @@ class Generator:
              self.on_queue_drained()
  
  
@@ -1258,7 +1258,7 @@ index 2c6f47a7..9dc62089 100644
          """Fail the jobs whose work in the prefill pipeline raised, which only comes out once it has moved on"""
          for job, error in self.pipeline.take_failures():
 diff --git a/exllamav3/generator/job.py b/exllamav3/generator/job.py
-index 72ce2160..5b9c0fb2 100644
+index 283a3a9e..502a0764 100644
 --- a/exllamav3/generator/job.py
 +++ b/exllamav3/generator/job.py
 @@ -321,6 +321,8 @@ class Job:
@@ -1271,7 +1271,7 @@ index 72ce2160..5b9c0fb2 100644
  
          # Loop detector. A requeued job continues the detector of its first pass (whose input is the original
 diff --git a/exllamav3/model/model.py b/exllamav3/model/model.py
-index 08ab0d26..3b265a50 100644
+index 92133141..f00a3c19 100644
 --- a/exllamav3/model/model.py
 +++ b/exllamav3/model/model.py
 @@ -29,6 +29,7 @@ class Model(Model_TPMixin, Model_LSMixin):
@@ -1282,16 +1282,16 @@ index 08ab0d26..3b265a50 100644
          self.cache_weakrefs = {}
          self.recurrent_state_cls = None
          self.draft_verifier_params = {}
-@@ -529,6 +530,7 @@ class Model(Model_TPMixin, Model_LSMixin):
-         self.active_devices = []
-         self.unload_tp()
+@@ -564,6 +565,7 @@ class Model(Model_TPMixin, Model_LSMixin):
          self.output_device = None
+         # Release global shared static buffers now that the modules holding them are unloaded
+         g_tensor_cache.drop_all()
 +        self.prefill_transient = None
          # Attached caches lose their layer tensors with the modules that allocated them
          for ref in self.cache_weakrefs.values():
              cache = ref()
 diff --git a/exllamav3/model/model_ls.py b/exllamav3/model/model_ls.py
-index 29275e81..4666ac19 100644
+index 36dc1165..01d3184e 100644
 --- a/exllamav3/model/model_ls.py
 +++ b/exllamav3/model/model_ls.py
 @@ -299,12 +299,18 @@ class Model_LSMixin(ABC):
@@ -1313,7 +1313,7 @@ index 29275e81..4666ac19 100644
  
          from ..modules.block_sparse_mlp_cpu import plan_heterogeneous_cpu_split
          plan_heterogeneous_cpu_split(config, modules)
-@@ -441,6 +447,11 @@ class Model_LSMixin(ABC):
+@@ -442,6 +448,11 @@ class Model_LSMixin(ABC):
                                  torch.cuda.reset_peak_memory_stats(load_device)
                                  alloc_before = torch.cuda.memory_allocated(load_device)
                                  in_bytes = dummy_state.untyped_storage().nbytes() if dummy_state.device == load_device else 0
@@ -1325,7 +1325,7 @@ index 29275e81..4666ac19 100644
                                  statics_before = set(g_tensor_cache.cache)
                              dummy_state = module.prepare_for_device(dummy_state, params)
                              dummy_state = module.forward(dummy_state, params)
-@@ -494,6 +505,7 @@ class Model_LSMixin(ABC):
+@@ -495,6 +506,7 @@ class Model_LSMixin(ABC):
                                          params["export_states"].append(torch.empty_like(exported))
  
                                  max_transient[i] = max(max_transient.get(i, 0), transient)
@@ -1333,7 +1333,7 @@ index 29275e81..4666ac19 100644
                                  # Models with mixed layer type and dramatically different transient memory requirements
                                  # per layer break the assumption that if layer n fits and subsequently layer n+1 also
                                  # fits, then layer n will continue to work even with the weights of layer n+1 loaded
-@@ -519,6 +531,8 @@ class Model_LSMixin(ABC):
+@@ -520,6 +532,8 @@ class Model_LSMixin(ABC):
                                          f"({max_transient[i] >> 20} MiB) plus the {autosplit_margin >> 20} MiB "
                                          f"margin (EXL3_AUTOSPLIT_MARGIN_MB)"
                                      )
@@ -1342,7 +1342,7 @@ index 29275e81..4666ac19 100644
  
                          # Modules riding along on this device: loaded now, so the headroom check
                          # below sees them (they run no measuring forward of their own)
-@@ -621,6 +635,7 @@ class Model_LSMixin(ABC):
+@@ -627,6 +641,7 @@ class Model_LSMixin(ABC):
                            f"{torch.cuda.mem_get_info(i)[0] >> 20} MiB free after load")
  
          self.active_devices = active_devices
@@ -1893,7 +1893,7 @@ index 00000000..0e8c449c
 +        self.live[layer_idx] = region
 +        return region
 diff --git a/exllamav3/modules/block_sparse_mlp.py b/exllamav3/modules/block_sparse_mlp.py
-index 264efe05..659ad510 100644
+index f86d2dc4..d850ab4f 100644
 --- a/exllamav3/modules/block_sparse_mlp.py
 +++ b/exllamav3/modules/block_sparse_mlp.py
 @@ -9,13 +9,14 @@ from ..util.tensor import to2
@@ -1912,7 +1912,7 @@ index 264efe05..659ad510 100644
  from .moe_batch_recon import PAD_MAX, RECON_ROWS, worst_case_bytes
  from ..model.model_tp_alloc import TPAllocation
  from ..util import profile_opt
-@@ -904,7 +905,7 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
+@@ -910,7 +911,7 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
                  self.mtile_ok = MTILE and bool(self.multi_up.mul1)
                  self.fused_rows = FUSED_ROWS_WIDE if self.mtile_ok else TEMP_ROWS_FUSED
                  R = self.fused_rows
@@ -1921,7 +1921,7 @@ index 264efe05..659ad510 100644
                  self.fused_mode_buffers = FusedBuffers(
                      temp_state_g = g_tensor_cache.get(device, (C, R, H), torch.half, "moe2_temp_state_g"),
                      temp_state_u = g_tensor_cache.get(device, (C, R, H), torch.half, "moe2_temp_state_u"),
-@@ -1143,8 +1144,13 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
+@@ -1149,8 +1150,13 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
  
      def _autosplit_worst_case(self, rows: int) -> int:
          """Upper bound on this layer's prefill transient for a `rows`-token chunk, in bytes"""
@@ -1936,7 +1936,7 @@ index 264efe05..659ad510 100644
          if host is not None and getattr(self, "cpu_layer_idx", None) is not None:
              # Split layers: the assignments divide between GPU-resident and CPU-resident
              # experts. Both sides' whole-call buffers live at once; the CPU side's group
-@@ -1485,6 +1491,7 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
+@@ -1491,6 +1497,7 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
              y = x.view(-1, self.hidden_size)
          bsz = y.shape[0]
          bc_sh_exp = False
@@ -1944,7 +1944,7 @@ index 264efe05..659ad510 100644
          if params.get("autosplit_measure"):
              self._measure_rows = bsz
          # Shape of the routed sum: the experts' width is the latent width in a latent MoE
-@@ -1646,12 +1653,17 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
+@@ -1655,12 +1662,17 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
                          f"{self.key}: runtime LoRA on routed expert projections is not supported "
                          f"with CPU expert split (tail expert weights are not resident on GPU)"
                      )
@@ -1965,7 +1965,7 @@ index 264efe05..659ad510 100644
                  raise RuntimeError(
                      f"{self.key}: runtime LoRA on routed expert projections is not supported "
 diff --git a/exllamav3/modules/block_sparse_mlp_cpu.py b/exllamav3/modules/block_sparse_mlp_cpu.py
-index d6efec93..1c384a34 100644
+index 81308655..39c10cab 100644
 --- a/exllamav3/modules/block_sparse_mlp_cpu.py
 +++ b/exllamav3/modules/block_sparse_mlp_cpu.py
 @@ -744,6 +744,8 @@ class BlockSparseMLP_CPU:
@@ -1977,7 +1977,7 @@ index d6efec93..1c384a34 100644
          self._split_pending = None
          self._split_submit_rows = 0
          self.cpu_offload = False
-@@ -893,6 +895,8 @@ class BlockSparseMLP_CPU:
+@@ -896,6 +898,8 @@ class BlockSparseMLP_CPU:
                  self._split_long = self._split_folded = None
                  self._split_pending = None
                  self.config.infer_params.moe_cpu_promote_state = None

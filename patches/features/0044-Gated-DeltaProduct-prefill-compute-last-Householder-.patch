@@ -1,4 +1,4 @@
-From 0e41a574daecee574a8e8b4b26e02f2740fe2ef0 Mon Sep 17 00:00:00 2001
+From 2afb1468eae23294899e19a020f106f5bfadfcee Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 20:29:46 +0530
 Subject: [PATCH 44/46] Gated DeltaProduct prefill: compute last Householder

@@ -1,4 +1,4 @@
-From c4b2b7124794b3e23fd33631013196144ae8c542 Mon Sep 17 00:00:00 2001
+From c1d86c2bc629e97632ab97312ba9ed2df691e2ae Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 00:47:39 +0530
 Subject: [PATCH 01/46] Split-decode attention: EXL3_DEC_* tuning, Q4W kernel,
@@ -19,7 +19,7 @@ tests/kernels/attention/test_paged_decode_layout.py and env var docs in doc/env_
  4 files changed, 350 insertions(+), 35 deletions(-)
 
 diff --git a/doc/env_vars.md b/doc/env_vars.md
-index 45844843..ce6dd731 100644
+index 73a2ecdf..f012816c 100644
 --- a/doc/env_vars.md
 +++ b/doc/env_vars.md
 @@ -48,6 +48,34 @@ span-heads head norms, non-EXL3 projections, compander-enabled quant cache, ...)
@@ -58,10 +58,10 @@ index 45844843..ce6dd731 100644
  
  Print one line per attention module/cache-layer pair when the graph-captured decode path is
 diff --git a/exllamav3/modules/attention_fn/bc_attn.py b/exllamav3/modules/attention_fn/bc_attn.py
-index 0ce39490..b95db64d 100644
+index 2a3f13d0..20dfb406 100644
 --- a/exllamav3/modules/attention_fn/bc_attn.py
 +++ b/exllamav3/modules/attention_fn/bc_attn.py
-@@ -507,7 +507,7 @@ class BCAttn:
+@@ -528,7 +528,7 @@ class BCAttn:
  
      def _dense_geometry(self, bsz: int, q_len: int):
          import triton
@@ -70,7 +70,7 @@ index 0ce39490..b95db64d 100644
          hd_pad = triton.next_power_of_2(self.head_dim)
          kvh = self.num_kv_heads
          wide = decode_wide_config(
-@@ -516,13 +516,17 @@ class BCAttn:
+@@ -537,13 +537,17 @@ class BCAttn:
              per_query = self.per_query, hot = (self.hot is not None or self.qsa),
          )
          if wide is not None:
@@ -91,7 +91,7 @@ index 0ce39490..b95db64d 100644
          splits_cap = max(1, min(target // programs, 128))
          return hd_pad, block_n, split_warps, split_stages, block_rows, programs, splits_cap, fp16_qk, fp16_pv
  
-@@ -557,7 +561,7 @@ class BCAttn:
+@@ -578,7 +582,7 @@ class BCAttn:
              _HAS_GATHER,
              combine_subtiles,
              decode_row_layout,
@@ -100,7 +100,7 @@ index 0ce39490..b95db64d 100644
              _paged_attn_decode_combine_kernel,
              _paged_attn_decode_split_kernel_pq,
              _paged_attn_decode_combine_kernel_pq,
-@@ -596,7 +600,8 @@ class BCAttn:
+@@ -617,7 +621,8 @@ class BCAttn:
              SOFTCAP = float(self.softcap or 0.0), FINAL = False, HAS_SINKS = False,
              BLOCK_ROWS = block_rows, BLOCK_N = block_n,
          )
@@ -110,7 +110,7 @@ index 0ce39490..b95db64d 100644
          if self.per_query:
              # Per-query forms: factored relative states + flipped fp16 bank, sinks per (row, head) in the combine
              rb = self.module.rel_bias
-@@ -620,8 +625,15 @@ class BCAttn:
+@@ -641,8 +646,15 @@ class BCAttn:
          else:
              sig = sig | {"FP16_QK": "constexpr", "FP16_PV": "constexpr"}
              consts = consts | dict(FP16_QK = fp16_qk, FP16_PV = fp16_pv)
