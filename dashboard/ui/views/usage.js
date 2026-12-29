@@ -57,11 +57,13 @@ export function usage(s) {
   running(s.bar.running);
   const {state, speed = {}, hour = {}, server = {}, gpu, model} = s.bar;
   const failing = s.bar.failing && s.active?.state === 'ready';
-  const live = state === 'generating';
+  const draining = s.active?.draining;
+  const paused = s.active?.state === 'paused';
+  const live = state === 'generating' || (draining && speed.now_tps != null);
   const reading = state === 'reading';
   const on = s.active?.state === 'ready';
   const name = on ? modelName(model || s.models.find(m => m.id === s.active.id) || s.active)
-    : ({starting:'Starting…',stopping:'Stopping…',failed:s.active?.error?.code === 'server_exited' ? 'Model stopped' : 'Start failed'}[s.active?.state] || 'Server off');
+    : ({starting:'Starting…',stopping:s.active?.pausing ? 'Pausing…' : 'Stopping…',paused:modelName(s.models.find(m => m.id === s.active?.id)),failed:s.active?.error?.code === 'server_exited' ? 'Model stopped' : 'Start failed'}[s.active?.state] || 'Server off');
   $('#model-name').textContent = failing ? name + ' isn’t answering' : name;
   $('#model-name').title = failing ? 'The last requests to ' + name + ' all failed. It may have run out of graphics memory: close apps that use the GPU, then restart it.' : name;
   $('#server-state').className = 'dot ' + (failing ? 'bad' : on ? 'ok' : state === 'error' ? 'bad' : state === 'loading' ? 'warn' : '');
@@ -101,16 +103,20 @@ export function usage(s) {
   const start = !s.system.blockers?.length ? target : null;
   const quick = failing ? mutate('restart','Restart',s.active.id,'mini') : on ? mutate('stop','Stop','','mini')
     : ['starting','stopping'].includes(s.active?.state) ? '<button class="mini" disabled>Wait…</button>'
-    : start ? mutate('start','Start',start.id,'mini') : '';
+    : !paused && start ? mutate('start','Start',start.id,'mini') : '';
   if (!on && start && s.active?.state === 'stopped') {
     $('#model-name').textContent = modelName(start);
     $('#model-name').title = 'Stopped';
   }
   $('#phase').parentElement.hidden = !on;
   update('#quick', quick);
+  update('#pause', paused ? `<p>Paused. ${esc(s.active.summary)}</p>${mutate('resume','Resume','','primary')}`
+    : draining ? '<p>Finishing current requests before the pause</p>'
+    : on && !failing ? mutate('pause','Pause for gaming','') : '');
+  $('#pause').title = on ? 'Frees the GPU for a game or any other app. Resume brings back the same model and settings.' : '';
 }
 
-const phases = {checking:'Checking requirements', pulling_image:'Downloading runtime', downloading_model:'Downloading model',
+const phases = {draining:'Finishing requests', pausing:'Freeing the GPU', checking:'Checking requirements', pulling_image:'Downloading runtime', downloading_model:'Downloading model',
   checking_weights:'Checking downloaded file',
   downloading:'Downloading', installing:'Installing', starting:'Starting', loading_model:'Loading model', configuring:'Configuring', verifying:'Checking connection'};
 const states = {queued:'Queued', failed:'Failed', needs_action:'Needs attention', cancelled:'Cancelled'};
@@ -139,7 +145,9 @@ export function jobs(s) {
       row.innerHTML = `${ended ? '' : '<progress aria-label="' + esc(stage) + '"></progress>'}
         <div class="line"><strong>${esc(title)}</strong><span class="message"></span>
         <div class="actions">${button('logs','Logs',job.id,'quiet mini')}
-        ${ended ? button('dismiss','Dismiss',job.id,'mini') : mutate('cancel','Cancel',job.id,'mini')}</div></div>`;
+        ${ended ? button('dismiss','Dismiss',job.id,'mini') : job.cancellable === false ? ''
+          : job.phase === 'draining' ? mutate('pause-now','Pause now','','mini') + mutate('cancel','Keep running',job.id,'mini')
+          : mutate('cancel','Cancel',job.id,'mini')}</div></div>`;
     }
     const progress = row.querySelector('progress');
     const details = [];

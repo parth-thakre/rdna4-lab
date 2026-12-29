@@ -25,7 +25,7 @@ stage() {
     local app=$1/usr/lib/exl3-companion file
     rm -rf "$1"
     mkdir -p "$app/bin" "$app/recipe" "$1/usr/share/applications" "$1/usr/share/icons/hicolor/scalable/apps"
-    cp "$PACKAGING/exl3-companion" "$PACKAGING/launcher.py" "$app/bin/"
+    cp "$PACKAGING/exl3-companion" "$PACKAGING/launcher.py" "$PACKAGING/pause-for-game" "$app/bin/"
     [ ! -x "$TRAY" ] || cp "$TRAY" "$app/bin/"
     cp "$PACKAGING/exl3-companion.desktop" "$1/usr/share/applications/"
     cp "$ROOT/dashboard/ui/nemo.svg" "$1/usr/share/icons/hicolor/scalable/apps/exl3-companion.svg"

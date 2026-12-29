@@ -116,12 +116,13 @@ const protection = {limits:{repeated_output:7, identical_tool_calls:6, empty_rep
 let tick = 0;
 let stopped = -1;
 function usage() {
-  const model = models.find(m => m.id === active.id);
-  const state = !model ? 'off' : tick % 18 < 10 ? 'generating' : tick % 18 < 15 ? 'idle' : 'reading';
+  const paused = active.state === 'paused';
+  const model = paused ? null : models.find(m => m.id === active.id);
+  const state = paused ? 'paused' : active.state === 'draining' ? 'draining' : !model ? 'off' : tick % 18 < 10 ? 'generating' : tick % 18 < 15 ? 'idle' : 'reading';
   const base = model?.modes[active.mode]?.speed_tps || 126;
   const running = state === 'generating' && stopped !== Math.floor(tick / 18)
     ? [{id:'demo-' + Math.floor(tick / 18), client:'opencode', elapsed_s:tick % 18}] : [];
-  return {model,state,running, speed:{now_tps:base + 2.4 * Math.sin(Math.max(0, tick - 3)), last_tps:model ? base - 2 : null, prefill_pct:42},
+  return {model:model || (paused ? models.find(m => m.id === active.id) : null),state,running, speed:{now_tps:base + 2.4 * Math.sin(Math.max(0, tick - 3)), last_tps:model ? base - 2 : null, prefill_pct:42},
     hour:!model && !tasks.some(t => t.kind === 'start_model' && t.state === 'succeeded')
       ? {tokens:0,requests:0,generated:0,read:0,buckets:Array(12).fill(0)}
       : {tokens:48210,requests:23,generated:31200,read:17010,buckets:[1100,2800,1200,5400,3300,1800,8100,6900,4210,7700,2100,3600]},
@@ -152,7 +153,11 @@ export async function request(path, body) {
     return structuredClone(protection);
   }
   if (area === 'requests') stopped = Number(id.split('-')[1]);
-  if (area === 'jobs') tasks.find(t => t.id === id).state = 'cancelled';
+  if (area === 'jobs') {
+    const task = tasks.find(t => t.id === id);
+    task.state = 'cancelled';
+    if (task.kind === 'pause_model') active.state = 'ready';
+  }
   if (area === 'apps') {
     const app = apps.find(a => a.id === id);
     const web = id === 'open-webui';
@@ -205,9 +210,24 @@ export async function request(path, body) {
   }
   if (area === 'models') {
     if (id === 'stop') active = {state:'stopped'};
+    else if (id === 'pause') {
+      const waiting = tasks.find(t => t.kind === 'pause_model' && ['queued','running'].includes(t.state));
+      if (waiting) return Object.assign(waiting, {step:9}), {job_id:waiting.id};
+      if (usage().state !== 'idle' && !body.when) {
+        throw Object.assign(new Error('2 requests are still running.'), {status:409,code:'needs_confirm',choices:['finish','now'],requests:2});
+      }
+      const job_id = String(tasks.length + 1);
+      tasks.push({id:job_id,target:active.id,kind:'pause_model',state:'queued',phase:'draining',step:body.when === 'finish' ? 0 : 9});
+      active.state = 'draining';
+      return {job_id};
+    } else if (id === 'resume') {
+      const job_id = String(tasks.length + 1);
+      tasks.push({id:job_id,target:active.id,kind:'start_model',mode:active.mode,state:'queued'});
+      return {job_id};
+    }
     else {
       const m = models.find(m => m.id === id);
-      const confirmation = !m.downloaded ? 'large_download' : active.id ? 'replace_running' : null;
+      const confirmation = !m.downloaded ? 'large_download' : active.state === 'ready' ? 'replace_running' : null;
       if (action === 'start' && confirmation && !body.confirm.includes(confirmation)) {
         const current = models.find(item => item.id === active.id);
         throw Object.assign(new Error(m.downloaded ? current.name + ' will stop first.' : 'Download ' + m.download_gb + ' GB to ' + system.storage.models_dir + '?'),
@@ -227,6 +247,23 @@ export function subscribe(path, handlers) {
   }
   const job = tasks.find(t => t.id === path.split('/')[1]);
   const m = models.find(item => item.id === job.target);
+  if (job.kind === 'pause_model') {
+    const timer = setInterval(() => {
+      if (job.state === 'cancelled') return handlers.done({...job});
+      job.state = 'running';
+      const left = job.step < 5 ? 2 : 1;
+      if (++job.step < 9) return handlers.progress(Object.assign(job, {message:`Waiting for ${left} request${left === 1 ? '' : 's'} to finish`}));
+      if (job.step < 12) {
+        active.state = 'pausing';
+        return handlers.progress(Object.assign(job, {phase:'pausing',cancellable:false,message:'Freeing the graphics card'}));
+      }
+      job.state = 'succeeded';
+      job.message = m.name + ' is paused';
+      active = {...active, state:'paused', summary:`${active.mode === 'desktop' ? 'Desktop headroom' : 'Full GPU'} · ${Math.round(active.context / 1024)}k context · ${active.slots} slot${active.slots === 1 ? '' : 's'}`};
+      handlers.done({...job});
+    }, 600);
+    return () => clearInterval(timer);
+  }
   let step = m.downloaded ? 9 : 0;
   const timer = setInterval(() => {
     if (job.state === 'cancelled') return handlers.done(job);

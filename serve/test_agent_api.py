@@ -298,6 +298,30 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(http_req(self.port, "POST", path, auth, request)[0], 400)
         self.assertEqual(len(queries), 2)
 
+    def test_pause_during_search_never_replays_on_the_next_model(self):
+        gate = self.state.models.gate
+
+        class Search(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                gate.cut("Paused")
+                gate.open()
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"results":[]}')
+
+        url = f"http://127.0.0.1:{self.enterContext(serve_http(Search, threaded=True))}"
+        self.state.agent_search = lambda: url
+        self.script = [dict(tool_calls=[dict(id="c", function=dict(name="web_search", arguments='{"query":"test"}'))])]
+        body = dict(model="m", input="search", tools=[dict(type="web_search")], stream=True)
+        events = self.post("/v1/responses", body, Authorization="Bearer caller")
+        self.assertEqual(events[-1]["type"], "response.failed")
+        self.assertIn("paused", events[-1]["response"]["error"]["message"])
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(gate.count, 0)
+
     def test_failures(self):
         body = dict(model="exl3-local", input="secret prompt", stream=True)
         path = "/v1/responses"

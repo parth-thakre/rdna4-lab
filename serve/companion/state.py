@@ -24,6 +24,7 @@ DEFAULTS: dict[str, Any] = {
     "web_search": "off",  # nothing leaves the machine until the user turns it on
     "last_idle": None,  # {"held_mib", "at"}: card memory in use while no model was loaded
     "last_start": None,  # {"profile_id", "mode", "env", "context", "vision", "at"}, the last two as the model reported them
+    "paused": None,  # what Resume brings back; Models._remember writes it
     "apps": {},
 }
 

@@ -13,6 +13,8 @@ and the routes behind it:
   GET /v1/models     one stable model name, exl3-local, so switching models never breaks an app that uses it
   /api/system/*      auth, launch-code, redeem, detect, onboarding, folders, storage
   /api/models        list, {id}/start (mode: desktop or full_gpu), {id}/download, stop
+                     pause (when: finish or now), resume: free the card and bring back exactly what ran
+  /api/game          start, end: for packaging/pause-for-game, whose token opens nothing else
   /api/jobs          list, {id}/events (SSE), {id}/logs, {id}/cancel
   /api/usage/bar     also sent every second as the event "bar" on /api/stream
   /api/diagnostics/* run, {report_id}
@@ -42,10 +44,12 @@ import json
 import os
 import posixpath
 import re
+import select
 import signal
 import socket
 import sys
 import threading
+import time
 import urllib.parse
 import webbrowser
 from pathlib import Path
@@ -60,6 +64,7 @@ from companion.detect import System, choose_models_dir, list_folder  # noqa: E40
 from companion.diagnostics import Diagnostics  # noqa: E402
 from companion.jobs import FINISHED, JobFailed, Jobs  # noqa: E402
 from companion.models import Models  # noqa: E402
+from companion.pause import GameHook  # noqa: E402
 from companion.profiles import Catalog  # noqa: E402
 from companion.state import Sessions, Store  # noqa: E402
 from companion.usage import usage_bar  # noqa: E402
@@ -93,6 +98,7 @@ class CompanionState(tabby_telemetry.TelemetryState):
         )
         self.models = Models(self, self.store, self.jobs, self.system, Catalog(), args.recipe, args.models_dir)
         self.apps = Apps(self.store, self.models)
+        self.games = GameHook(self.models, self.store.root)
         self.diagnostics = Diagnostics(self.models, self.apps, 0)  # the port is known once the server listens
         self._bar_thread: threading.Thread | None = None
 
@@ -109,7 +115,8 @@ class CompanionState(tabby_telemetry.TelemetryState):
 
     def _secret_values(self) -> list[str]:
         """What to keep out of job logs and reports."""
-        return [*self.store.secret_values(), *self.sessions.values(), *self.apps.executor.secrets()]
+        hook = self.games.token()
+        return [*self.store.secret_values(), *self.sessions.values(), *self.apps.executor.secrets(), *([hook] if hook else [])]
 
     def bind(self, port: int) -> None:
         self.listen = f"127.0.0.1:{port}"
@@ -137,11 +144,16 @@ class CompanionState(tabby_telemetry.TelemetryState):
 Route = tuple[str, re.Pattern[str], Callable[..., Any]]
 
 
+class CutOff(Exception):
+    """The model was paused at once while a request was still arriving."""
+
+
 class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
     state: CompanionState
     server_version = "EXL3Companion"
     sys_version = ""
     _answered = False
+    _ticket: int | None = None  # from the gate, while it lets this request through
 
     # ---- Dispatch ----
 
@@ -198,8 +210,11 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
         if not page and self.headers.get("Sec-Fetch-Site", "none") not in ("none", "same-origin"):
             raise ApiError("forbidden_origin", "Other websites can't use RDNA4 Lab")
 
+    def _sent_token(self) -> bytes:
+        return (self.headers.get("X-EXL3-Token") or "").encode("utf-8", "replace")
+
     def _has_token(self) -> bool:
-        token = (self.headers.get("X-EXL3-Token") or "").encode("utf-8", "replace")
+        token = self._sent_token()
         return hmac.compare_digest(token, self.state.store.token.encode()) or self.state.sessions.valid(token)
 
     def _require_token(self) -> None:
@@ -235,7 +250,8 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
             if verb != method and not (verb == "GET" and method == "HEAD"):
                 continue
             if verb == "POST":
-                if action is not CompanionHandler.post_redeem:  # its code stands in for the token
+                hook = action is CompanionHandler.post_game and self.state.games.allows(self._sent_token())
+                if action is not CompanionHandler.post_redeem and not hook:  # its code stands in for the token
                     self._require_token()
                 result = self._run(action, self._json_body(), query, *m.groups())
             else:
@@ -329,10 +345,82 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
         elif code is None and "timed out" in (err or "") and self.state.usage.ready:
             # It answers nothing while it reads a long prompt. An app that saw an empty list would drop the model.
             rows.append({**row, "max_model_len": self.state.models.limits(ask=False)[0]})
+        elif paused := self.state.models.paused():  # keep it too: a chat request then says why there is no answer
+            rows.append({**row, "max_model_len": paused["context"], "status": "paused"})
         self._send_json(200, {"object": "list", "data": rows})
         return True
 
     # ---- Overrides of tabby_telemetry.py ----
+
+    def _proxy_request(self) -> None:
+        if self.command in ("GET", "HEAD", "OPTIONS"):
+            return super()._proxy_request()
+        self._ticket, reason = self.state.models.admit()
+        if self._ticket is not None:
+            try:
+                return super()._proxy_request()
+            except CutOff:
+                return self._send_paused("The model was paused while this request was being sent. Try again.")
+            finally:
+                self.state.models.gate.leave(self._ticket)
+                self._ticket = None  # the connection may bring more requests
+        try:
+            super()._read_request_body(64 * 1024**2 if self._agent_route() else None)
+        except tabby_telemetry.BadRequestBody:
+            self.close_connection = True
+        self._send_paused(reason)
+
+    def _read_request_body(self, limit: int | None = None) -> bytes:
+        body = super()._read_request_body(limit)
+        if self._ticket is not None and not self.state.models.gate.valid(self._ticket):  # it was meant for a model that is gone
+            raise CutOff
+        return body
+
+    def _agent_paused(self) -> str | None:
+        if self._ticket is not None and not self.state.models.gate.valid(self._ticket):
+            return self.state.models.refusal() or "The model was paused during this request. Try again."
+        return None
+
+    def _send_paused(self, reason: str) -> None:
+        # OpenAI's and Anthropic's clients would try again by themselves, which can't help
+        body = self._paused_error(reason)
+        if self._agent_route():
+            path = urllib.parse.urlsplit(self.path).path
+            run = tabby_telemetry.RUN_PATH_RE.match(path)
+            body = tabby_telemetry.agent_api.error(run[2] if run else path, 503, reason)
+            body["error"]["code"] = "model_paused"
+        self._send_json(503, body, {"X-Should-Retry": "false", "Cache-Control": "no-store"})
+
+    @staticmethod
+    def _paused_error(reason: str) -> dict[str, Any]:
+        return {"error": {"message": reason, "type": "service_unavailable", "code": "model_paused"}}
+
+    def _fail_upstream(self, err_msg: str) -> None:
+        reason = self.state.models.refusal()
+        if reason is None or self._client_gone():
+            return super()._fail_upstream(err_msg)
+        self._record_bad_gateway("model paused", status=503)
+        self._send_paused(reason)
+
+    def _stream_upstream_sse(self, *, resp: Any, is_completion: bool, **kwargs: Any) -> None:
+        """An answer that pausing cuts off ends with an error, so that it doesn't look complete."""
+        tail, read = b"", resp.read1
+
+        def read_and_remember(size: int) -> bytes:
+            nonlocal tail
+            chunk = read(size)
+            tail = (tail + chunk)[-64:]
+            return chunk
+
+        resp.read1 = read_and_remember
+        super()._stream_upstream_sse(resp=resp, is_completion=is_completion, **kwargs)
+        reason = self.state.models.refusal() if is_completion and b"[DONE]" not in tail else None
+        if reason and not self._client_gone():
+            try:
+                self.wfile.write(b"\n\ndata: " + json.dumps(self._paused_error(reason)).encode() + b"\n\n")
+                self.wfile.flush()
+            except OSError:
+                pass
 
     def status_payload(self) -> dict[str, Any]:
         return {**super().status_payload(), "companion": True}
@@ -457,6 +545,40 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
     def post_stop(self, body: dict[str, Any], query: dict[str, list[str]]) -> Any:
         return 202, {"job_id": self.state.models.stop(body).id}
 
+    def post_pause(self, body: dict[str, Any], query: dict[str, list[str]]) -> Any:
+        return 202, {"job_id": self.state.models.pause(body).id}
+
+    def post_resume(self, body: dict[str, Any], query: dict[str, list[str]]) -> Any:
+        return 202, {"job_id": self.state.models.resume(body).id}
+
+    def post_game(self, body: dict[str, Any], query: dict[str, list[str]], event: str) -> Any:
+        if event == "end":
+            return self.state.games.end()
+        # The game waits for this. A byte now and then tells it that we are still at it.
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        last = time.monotonic()
+
+        def still_there() -> bool:
+            nonlocal last
+            try:
+                if select.select([self.connection], [], [], 0)[0] and not self.connection.recv(1, socket.MSG_PEEK):
+                    return False
+                if time.monotonic() - last >= 1.0:
+                    last = time.monotonic()
+                    self.wfile.write(b"  ")
+                    self.wfile.flush()
+            except OSError:
+                return False
+            return True
+
+        self.wfile.write(json.dumps(self.state.games.start(still_there)).encode())
+        return None
+
     def post_cancel(self, body: dict[str, Any], query: dict[str, list[str]], job_id: str) -> Any:
         return 202, self.state.jobs.cancel(job_id)
 
@@ -488,6 +610,9 @@ ROUTES: list[Route] = [
         ("POST", r"/api/system/storage", H.post_storage),
         ("GET", r"/api/models", H.get_models),
         ("POST", r"/api/models/stop", H.post_stop),
+        ("POST", r"/api/models/pause", H.post_pause),
+        ("POST", r"/api/models/resume", H.post_resume),
+        ("POST", r"/api/game/(start|end)", H.post_game),
         ("POST", r"/api/models/([\w.-]+)/start", H.post_start),
         ("POST", r"/api/models/([\w.-]+)/ablation", H.post_ablation),
         ("POST", r"/api/models/([\w.-]+)/download", H.post_download),

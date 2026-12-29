@@ -3306,6 +3306,10 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
         scope = [client, ua, run_id, tag, *(self.headers.get(h) for h in ("Authorization", "X-API-Key", *loop_protection.SESSION_HEADERS))]
         return loop_protection.RequestGuard(self.state.limits(), self.state.empties, path, body, scope)
 
+    def _agent_paused(self) -> Optional[str]:
+        """The standalone collector has no pause gate."""
+        return None
+
     def _serve_agent(self, path, body, client, ua, run_id, tag):
         if self.headers.get_content_type() != "application/json":
             self._client_write(self._send_json, 415, agent_api.error(path, 415, "Send application/json."))
@@ -3315,7 +3319,7 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
 
         def search_url():
             resolve = self.state.agent_search
-            return resolve() if resolve and not self._client_gone() and not self._user_stop() else None
+            return resolve() if resolve and not self._client_gone() and not self._user_stop() and not self._agent_paused() else None
 
         try:
             chat, options = agent_api.translate(path, body, auth=auth, history=self.state.agent_history,
@@ -3362,6 +3366,9 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
             if not counting:
                 self._guard = self._request_guard(target, chat, client, ua, run_id, tag)
             while payload is not None:
+                # A search may finish after the user has resumed a different model.
+                if self._agent_paused():
+                    raise ValueError("Model paused")
                 if stop := self._user_stop():
                     raise stop
                 if self._watch:
@@ -3446,19 +3453,26 @@ class TelemetryProxyHandler(http.server.BaseHTTPRequestHandler):
                 self._client_write(self._send_json, 200, result, response_headers)
         except (Stopped, OSError, http.client.HTTPException, AttributeError, IndexError, KeyError, TypeError, ValueError, RecursionError) as exc:
             stop = exc if isinstance(exc, Stopped) else self._user_stop()
+            paused = self._agent_paused()
             if stop:
                 status, message = 400, str(stop)
                 if stop.code == "repeated_output":
                     self._guard.finished(stop.code, parser.visible)
             elif self._client_gone():
                 raise ClientDisconnected from None
+            elif paused:
+                status, message = 503, paused
+                response_headers["X-Should-Retry"] = "false"
             elif isinstance(exc, agent_api.InvalidOutput):
                 message = str(exc)
             self._record_bad_gateway(message, status, stopped=stop.code if stop else None)
             if sent:
                 reply.fail(message, stopped=bool(stop))
             else:
-                self._client_write(self._send_json, status, agent_api.error(path, status, message))
+                error = agent_api.error(path, status, message)
+                if paused and not stop:
+                    error["error"]["code"] = "model_paused"
+                self._client_write(self._send_json, status, error, response_headers)
             return
 
         # A hosted tool may have made several generations. Record one client request.

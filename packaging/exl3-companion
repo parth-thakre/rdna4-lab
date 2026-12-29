@@ -1,6 +1,6 @@
 #!/bin/bash
 # RDNA4 Lab's command, the same in the AppImage, the .rpm, the .deb and a checkout:
-#   exl3-companion open | daemon | tray | stop [--all] | status
+#   exl3-companion open | daemon | tray | stop [--all] | status | game-hook [--remove]
 # This part only cleans the environment and finds a Python; launcher.py next to it does the work.
 set -euo pipefail
 here=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")

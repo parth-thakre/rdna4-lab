@@ -24,6 +24,7 @@ The installed command and package name remain `exl3-companion`. For the AppImage
 | `exl3-companion stop` | stops the service and the tray icon; a running model stays up |
 | `exl3-companion stop --all` | stops the model and chat too, like Quit in the tray |
 | `exl3-companion status` | says what is running; exit code 3 if the service isn't |
+| `exl3-companion game-hook` | makes the script that [pauses the model while you play](../docs/companion.md#pause-when-a-steam-game-starts) and prints the Steam launch options; `--remove` deletes it |
 | `exl3-companion daemon`, `tray` | run one of them in the foreground |
 
 - **The service** runs as the user unit `exl3-companion` (`journalctl --user -u 'exl3-companion*'`; after a restart it may have a number at the end). Without systemd it is a

@@ -157,6 +157,13 @@ main:has(#tools[hidden]) #subnav {max-width:840px}
 .recommendation strong {font-size:15px}
 .recommendation .spec {margin-top:4px}
 .recommendation > button {margin-left:18px}
+.paused {
+  display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:14px 16px;margin-bottom:22px;border:1px solid var(--line);
+  border-radius:12px;background:var(--rail)
+}
+.paused > div {flex:1 1 240px;min-width:0}
+.paused > :is(img,svg) {width:24px;height:24px;object-fit:contain}
+.paused a {text-decoration:underline}
 .welcome .fit-note {max-width:410px;text-align:center;color:var(--muted);font-size:13px;line-height:1.5}
 .welcome .recommendation > svg {color:var(--muted)}
 .welcome > .actions {color:var(--muted);font-size:12px;gap:2px}
@@ -182,7 +189,8 @@ main:has(#tools[hidden]) #subnav {max-width:840px}
 .spec,.size,.recipe,.mode-change {color:var(--muted);font-size:13px}
 .spec {display:block;margin-top:3px}
 .model .spec > span {display:inline-block}
-#canvas:has(#inspector:not([hidden])) .inline-stop {display:none}
+/* The panel has these already */
+#canvas:has(#inspector:not([hidden])) :is(.inline-stop,.paused) {display:none}
 .model .actions {min-height:66px;gap:14px;justify-content:end}
 .model .actions button:not(.primary,.quiet) {font-size:13px;min-width:106px;color:var(--ink);background:var(--rail);border-color:var(--line)}
 .model .actions button:hover:enabled:not(.primary) {background:var(--selected)}
@@ -284,6 +292,11 @@ input[role=switch]:checked::after {transform:translateX(13px)}
 #free,#uptime:not(:empty) {margin-top:7px;font-size:12px}
 .server:has(+ [hidden]) {margin-bottom:0}
 #speed {text-align:right}
+#pause:not(:empty) {margin-top:12px}
+#pause button {width:100%}
+#pause button:not(.primary) {border-color:var(--outline);background:var(--canvas)}
+#pause p {margin:0 0 10px;color:var(--muted);font-size:12px;line-height:1.5}
+#pause p:last-child {margin:0}
 #activity-link {display:inline-flex;align-items:center;gap:3px}
 #activity-link svg {width:12px;height:12px}
 #chart {cursor:pointer;height:48px;position:relative;display:flex;align-items:end;gap:3px;margin:9px 0}
