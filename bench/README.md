@@ -2,6 +2,20 @@
 
 Run every script from the repo root with the environment active (`source setup/env.sh`). Outputs go to `logs/` and `gpqa/`.
 
+## Sampled and greedy decode
+
+Run one profile per process on an idle GPU. Use the patched source and extension from the same checkout.
+
+```bash
+source setup/env.sh
+mkdir -p logs
+for profile in qwen4 qwen4-mtp nemochonk glimmer; do
+    PYTHONPATH="$PWD/exllamav3" python3 bench/rejection_ab.py "$profile" > "logs/$profile-ab.log" || break
+done
+```
+
+Each JSON line records a 256-token decode. The three modes rotate across three seeds for code and prose. Compare `reject` with `match` to isolate rejection sampling. Both use temperature 0.8, top-p 0.95 and top-k 20. Only `match` disables the sampled draft proposal. The separate `greedy` run uses argmax. The script checks that `reject` reaches the batched verifier with 16 candidates. It disables Tree-16 for this comparison. See [measurements](../notes/measurements.md#sampled-decode-on-4794e06d).
+
 ## Glimmer and Qwen4 runtime checks
 
 For a native server with authentication enabled, set `TABBY_API_KEY` in the benchmark environment for both scripts.
