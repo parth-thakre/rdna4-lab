@@ -189,7 +189,8 @@ main:has(#tools[hidden]) #subnav {max-width:840px}
 .spec,.size,.recipe,.mode-change {color:var(--muted);font-size:13px}
 .spec {display:block;margin-top:3px}
 .model .spec > span {display:inline-block}
-#canvas:has(#inspector:not([hidden])) .inline-stop {display:none}
+/* The panel has these already */
+#canvas:has(#inspector:not([hidden])) :is(.inline-stop,.paused) {display:none}
 .model .actions {min-height:66px;gap:14px;justify-content:end}
 .model .actions button:not(.primary,.quiet) {font-size:13px;min-width:106px;color:var(--ink);background:var(--rail);border-color:var(--line)}
 .model .actions button:hover:enabled:not(.primary) {background:var(--selected)}

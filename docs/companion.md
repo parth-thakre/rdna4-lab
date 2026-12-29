@@ -94,7 +94,7 @@ Use **Local API** in the sidebar to copy the connection details. For OpenAI-comp
 
 ## Pause for gaming
 
-**Pause for gaming** frees the VRAM and RAM for a game, a render or anything else that needs the card. RDNA4 Lab and its API address stay up. Find it in the **GPU and activity** panel, on the running model's row, and in the tray menu.
+**Pause for gaming** frees the VRAM and RAM for a game, a render or anything else that needs the card. RDNA4 Lab and its API address stay up. Find it in the **GPU and activity** panel and the tray menu. If the panel is closed, it's on the running model's row.
 
 If requests are running, choose **Finish current requests** or **Pause now**, or cancel. While it waits you can still pause now or keep the model running.
 
