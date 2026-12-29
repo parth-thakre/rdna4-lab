@@ -5,7 +5,7 @@ TabbyAPI needs no patch because it accepts ROCm GPUs natively since `2fd6cc7` (t
 
 | File | Applied by `setup/build_exllamav3.sh` | Contents |
 |---|---|---|
-| `exllamav3-rdna4.patch` | Always | Full combined diff: `git diff 4794e06d 2f9037fb` (132 files). |
+| `exllamav3-rdna4.patch` | Always | Full combined diff: `git diff 4794e06d cffef1fb` (132 files). |
 | `features/*.patch` | No | Same changes split into 46 atomic commits for reading and review. |
 | `previous/exllamav3-rdna4-2ebd5193.patch` | Only with the `2ebd5193` base | Unchanged 46-commit patch through `2b05a43b` (tree `34c95394`). |
 | `previous/exllamav3-rdna4-62258151.patch` | Only if you select the `62258151` base (`setup/versions.sh`) | Unchanged 30-commit patch for the previous `62258151` (`v1.7.5+53`) base. |
@@ -14,7 +14,9 @@ TabbyAPI needs no patch because it accepts ROCm GPUs natively since `2fd6cc7` (t
 | `previous/exllamav3-rdna4-0662fac.patch` | Only if you select the `0662fac` base (`setup/versions.sh`) | Unchanged patch for the older `0662fac` base. |
 | `previous/pr423-dflash2-rejection-sampling-0662fac.patch` | Only with `WITH_PR423=1` on the `0662fac` base | Historical PR #423 by Rafa ([@rafatxf](https://github.com/rafatxf)), including review fixes. |
 
-The `rdna4-4794e06d` branch ends at `2f9037fb`. Applying the combined patch with `git apply` or all 46 feature patches in order with `git am` to `4794e06d` gives tree `ff53ae7e`. Use the combined patch for builds.
+The `rdna4-4794e06d` branch ends at `cffef1fb`. Applying the combined patch with `git apply` or all 46 feature patches in order with `git am` to `4794e06d` gives tree `ff53ae7e`. Use the combined patch for builds.
+
+On the archived `2ebd5193` stack, single-wave dense Q4/Q8 verification can attend to masked tokens when a KV head has at most 16 query rows. Set `EXL3_HIP_Q_ATTN=0` on that stack to use the fallback. Patch `0031` fixes this on the current base.
 
 ## Commit breakdown
 
@@ -89,26 +91,26 @@ All fixes from the independent adversarial reviews are folded into the first 28 
 - `0039` (`5e663cb3`): specialized 2.5 bpw gateless `clamped_relu2` MoE kernels (`EXL3_ROCM_MOE_ACT=0` disables) and `(7, 6)` Padé `tanh` approximant on ROCm.
 - `0040` (`14b6b404`): `malloc_trim()` in the CPU MoE worker after loading weights to return freed buffers to the OS.
 
-### Long-context QSA/DSA & Gated DeltaProduct prefill (`0041`–`0044`, `2afb1468`)
+### Long-context QSA/DSA & Gated DeltaProduct prefill (`0041`–`0044`, `15f42cc5`)
 
-- `0041` (`ec14f5e3`): QSA block union lists built in shared memory (`ext.qsa_union_build`, `EXL3_QSA_UNION_LIST_MB=40` for unstaged calls) without `torch.sort` or VRAM bitmap scratch, keeping unwritten tail rows out of union attention.
-- `0042` (`992e2aa4`): running-threshold `dsa_topk_filter` for tiled DSA/QSA selection (`EXL3_DSA_TOPK_FILTER=0` restores per-tile radix merges; same indices in the same order).
-- `0043` (`04d09437`): fused Triton `causal_conv1d_gdp_expand_qkv` (pure ExLlamaV3 + MIT FLA, bit-exact, removes `torch.cat` / `mixed_qkv`, `-132 MiB` VRAM, `2.39×` faster).
-- `0044` (`2afb1468`): last-step-only Gated DeltaProduct scan (`gdp_scan.py`, bit-exact, `EXL3_GDP_LAST_STEP=0` restores full scan).
+- `0041` (`921f296f`): QSA block union lists built in shared memory (`ext.qsa_union_build`, `EXL3_QSA_UNION_LIST_MB=40` for unstaged calls) without `torch.sort` or VRAM bitmap scratch, keeping unwritten tail rows out of union attention.
+- `0042` (`1bed87e4`): running-threshold `dsa_topk_filter` for tiled DSA/QSA selection (`EXL3_DSA_TOPK_FILTER=0` restores per-tile radix merges; same indices in the same order).
+- `0043` (`ed69c423`): fused Triton `causal_conv1d_gdp_expand_qkv` (pure ExLlamaV3 + MIT FLA, bit-exact, removes `torch.cat` / `mixed_qkv`, `-132 MiB` VRAM, `2.39×` faster).
+- `0044` (`15f42cc5`): last-step-only Gated DeltaProduct scan (`gdp_scan.py`, bit-exact, `EXL3_GDP_LAST_STEP=0` restores full scan).
 
-### Layer-streamed vision offload (`0045`, `bcd0fcb2`)
+### Layer-streamed vision offload (`0045`, `f43bc5b6`)
 
-- `0045` (`bcd0fcb2`): layer-streamed vision offload (`EXL3_VISION_STREAM=auto|1|0` in `config.py`, `model.py`, `model_ls.py`, plus `tests/loader/test_vision_stream.py`). Keeps 0 MiB idle RAM/pinned RAM/VRAM and streams one vision module at a time onto GPU during `get_image_embeddings()`, auto-activating when `vision_offload` (`vision_pinned`) is paired with CPU-split/offloaded MoE or `EXL3_MOE_EXPERT_CACHE=1`.
+- `0045` (`f43bc5b6`): layer-streamed vision offload (`EXL3_VISION_STREAM=auto|1|0` in `config.py`, `model.py`, `model_ls.py`, plus `tests/loader/test_vision_stream.py`). Keeps 0 MiB idle RAM/pinned RAM/VRAM and streams one vision module at a time onto GPU during `get_image_embeddings()`, auto-activating when `vision_offload` (`vision_pinned`) is paired with CPU-split/offloaded MoE or `EXL3_MOE_EXPERT_CACHE=1`.
 
-### AVX2 & AVX-VNNI half-rate, 8-row & `clamped_relu2` CPU MoE (`0046`, `2f9037fb`, 2026-12-28)
+### AVX2 & AVX-VNNI half-rate, 8-row & `clamped_relu2` CPU MoE (`0046`, `cffef1fb`, 2026-12-28)
 
-- `0046` (`2f9037fb`): unified paired-row 16-bit AVX2 kernel (`moe_mul1_avx2.cpp`, `moe_mul1_avx2_planar.h`) covering all integer and half-integer rates (`1.5`/`2.5`/`3.5 bpw`) on both native and band-2 planar layouts, with on-demand halfword windows (eliminating the `K=3.5` `EXL3_MOE_CPU_FRACTIONAL_SWIZZLE=1` register spill), single-pass `m=1..8` via a 512-byte L1 bytesum buffer, and half-rate Split-K; direct 256-bit VEX `vpdpbusd` kernels for native & swizzled half-rates + single-pass `m=1..8` + Clang 22 accumulator `asm` barrier (`moe_mul1_avx_vnni.cpp`); 8-wide vectorized `clamped_relu2_avx2`, `CHUNK_MAX_M=8` dispatch, half-rate `split_k_avx2`, removal of redundant `splat_dup` / half-rate `splat_pair` writes (`moe_mul1.cpp`, `moe_mul1_common.h`), and 1.25–1.5× faster AVX2 prep/output transforms (`moe_mul1_prep.cpp`); updated `doc/env_vars.md`; plus `tests/moe_cpu/test_avx2_optimizations.py` (`118/118` CPU MoE tests passing, `304/304` bit-identical on real Intel Core i7-13620H). Across the tested Qwen4 (`K=3.5`) and NemoChonk (`K=2.5`) configs, native default (`FRAC_SWZ=0`) now ties or beats `FRAC_SWZ=1` with 0 MiB additional VRAM / 0 prefill penalty. See [AVX2 & AVX-VNNI measurements](../notes/measurements.md#avx2--avx-vnni-cpu-moe-optimizations-2026-12-28).
+- `0046` (`cffef1fb`): unified paired-row 16-bit AVX2 kernel (`moe_mul1_avx2.cpp`, `moe_mul1_avx2_planar.h`) covering all integer and half-integer rates (`1.5`/`2.5`/`3.5 bpw`) on both native and band-2 planar layouts, with on-demand halfword windows (eliminating the `K=3.5` `EXL3_MOE_CPU_FRACTIONAL_SWIZZLE=1` register spill), single-pass `m=1..8` via a 512-byte L1 bytesum buffer, and half-rate Split-K; direct 256-bit VEX `vpdpbusd` kernels for native & swizzled half-rates + single-pass `m=1..8` + Clang 22 accumulator `asm` barrier (`moe_mul1_avx_vnni.cpp`); 8-wide vectorized `clamped_relu2_avx2`, `CHUNK_MAX_M=8` dispatch, half-rate `split_k_avx2`, removal of redundant `splat_dup` / half-rate `splat_pair` writes (`moe_mul1.cpp`, `moe_mul1_common.h`), and 1.25–1.5× faster AVX2 prep/output transforms (`moe_mul1_prep.cpp`); updated `doc/env_vars.md`; plus `tests/moe_cpu/test_avx2_optimizations.py` (`118/118` CPU MoE tests passing, `304/304` bit-identical on real Intel Core i7-13620H). Across the tested Qwen4 (`K=3.5`) and NemoChonk (`K=2.5`) configs, native default (`FRAC_SWZ=0`) now ties or beats `FRAC_SWZ=1` with 0 MiB additional VRAM / 0 prefill penalty. See [AVX2 & AVX-VNNI measurements](../notes/measurements.md#avx2--avx-vnni-cpu-moe-optimizations-2026-12-28).
 
 ## Porting history
 
 Earlier bases are in this repo's git history: `a7c9ade2` (`v1.7.6+2`, PRs `#19`, `#20`, `#22`–`#25`) and `62258151` (`v1.7.5+53`) before 2026-12-26, `603c31c4` (`v1.7.5`) before 2026-12-24, `7c6c5b1f` (`v1.7.4` + 77) before 2026-12-21, `889cdeb9` (v1.7.1 + 29) before 2026-12-20, `e900f844` (v1.7.1 + 10) before 2026-12-09, `ee128030` (v1.7.0 plus 15 commits) before 2026-12-08, `ba40190` (v1.6.9 plus 12 commits) before 2026-12-06, `b053208` (v1.6.9 plus one commit) before 2026-12-04, v1.6.7 (`8c593e4`) before 2026-12-03, v1.6.6 (`bd1f519`) before 2026-11-17, v1.6.5 (`cdc785d`) before 2026-11-02, and `dev` `0f685aa` (v1.6.1 plus two days) before 2026-10-27.
 
-- **4794e06d (`dev`, `v1.7.6` + 50 commits, 2026-12-29).** All 46 changes still apply in substance. No commit matched upstream by patch ID. The 27 overlapping files include these changes.
+- **4794e06d (`dev`, `v1.7.6` + 50 commits, 2026-12-29).** All 46 changes still apply in substance. No commit matched upstream by patch ID. Upstream touched 27 files in the old stack. The rebased stack overlaps in 28 files including the new test change in `test_qsa_union_dispatch.py`.
   - `0014`, `0022`, `0025`–`0026`, `0032` preserve hybrid skip/resync and CPU worker cleanup. Upstream `a3ba8beb` supersedes historical #423, which was never part of the 46. Linear DFlash2 uses the new stochastic walk with the RDNA4 thread count. Opt-in Tree-16 still samples visited target rows directly and skips linear proposal sampling.
   - `0031` passes both the dynamic QSA score buffer and the tree mask through the attention bindings. Upstream #862 handles ROCm MQA DSA for MLA. Our dense Q4/Q8 HIP kernel stays off QSA/DSA.
   - The full run exposed a single-wave `gfx12` mask bug in `0031`. Bound the bit index before shifting so predicated lanes always have a defined shift. Ten new Q4/Q8 tests compare causal, tree and bidirectional visibility with FP32 attention. In `0013`, the shared-expert scheduling stub now binds the real `_forward_impl` called by the CPU split cleanup wrapper.

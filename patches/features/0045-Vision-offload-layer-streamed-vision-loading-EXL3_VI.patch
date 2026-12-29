@@ -1,4 +1,4 @@
-From bcd0fcb2af4eee3171786364f241eed71509a380 Mon Sep 17 00:00:00 2001
+From f43bc5b6c64de441ccb158c1e7987b3d236304a1 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 20:32:01 +0530
 Subject: [PATCH 45/46] Vision offload: layer-streamed vision loading

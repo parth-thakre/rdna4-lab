@@ -28,11 +28,11 @@ def main():
     # The optional tree walk samples visited rows directly and bypasses linear rejection.
     os.environ["EXL3_DFLASH2_TREE"] = "0"
     if split:
-        os.environ["EXL3_DEC_Q4W"] = "0"
+        os.environ.update(EXL3_DEC_Q4W="0", EXL3_MOE_CPU_SWAP="0", EXL3_MOE_SPLIT_BALANCE="1",
+                          EXL3_MOE_EXPERT_CACHE="1" if args.profile == "nemochonk" else "0")
         os.environ.setdefault("EXL3_MOE_CPU_THREADS", "7")
     if args.profile == "nemochonk":
-        os.environ.update(EXL3_MOE_CPU_SWAP="0", EXL3_MOE_SPLIT_BALANCE="1", EXL3_MOE_EXPERT_CACHE="1",
-                          EXL3_ROCM_GDN_PREFILL="0", EXL3_EMBED_STREAM="1")
+        os.environ.update(EXL3_ROCM_GDN_PREFILL="0", EXL3_EMBED_STREAM="1")
 
     import torch
     from exllamav3 import ArgmaxSampler, Generator, Job, model_init
@@ -83,7 +83,7 @@ def main():
         assert end and end["new_tokens"] == length and end["time_generate"] > 0
         assert mode != "reject" or calls > 0, "no fused verification observed"
         return dict(profile=args.profile, mode=mode, seed=seed, tokens=length, seconds=end["time_generate"],
-                    tps=(length - 1) / end["time_generate"], accepted=job.accepted_draft_tokens,
+                    tps=length / end["time_generate"], accepted=job.accepted_draft_tokens,
                     rejected=job.rejected_draft_tokens, fused_calls=calls)
 
     with torch.inference_mode():

@@ -14,7 +14,7 @@ for profile in qwen4 qwen4-mtp nemochonk glimmer; do
 done
 ```
 
-Each JSON line records a 256-token decode. The three modes rotate across three seeds for code and prose. Compare `reject` with `match` to isolate rejection sampling. Both use temperature 0.8, top-p 0.95 and top-k 20. Only `match` disables the sampled draft proposal. The separate `greedy` run uses argmax. The script checks that `reject` reaches the batched verifier with 16 candidates. It disables Tree-16 for this comparison. See [measurements](../notes/measurements.md#sampled-decode-on-4794e06d).
+Use `grep -h '^{"profile":' logs/*-ab.log` to separate JSON rows from model diagnostics. Each row records a 256-token decode. Qwen4 fixes expert placement for both drafters. NemoChonk keeps its moving expert cache. The three modes rotate across three seeds for code and prose. Compare `reject` with `match` to isolate rejection sampling. Both use temperature 0.8, top-p 0.95 and top-k 20. Only `match` disables the sampled draft proposal. The separate `greedy` run uses argmax. The script checks that `reject` reaches the batched verifier with 16 candidates. It disables Tree-16 for this comparison. See [measurements](../notes/measurements.md#sampled-decode-on-4794e06d).
 
 ## Glimmer and Qwen4 runtime checks
 

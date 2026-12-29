@@ -5,7 +5,7 @@
 
 # ExLlamaV3 dev at 4794e06d (2026-12-29, v1.7.6 + 50 commits). Includes top-16 rejection sampling,
 # hybrid draft skip/resync, KV-sliced QSA staging, ROCm MQA DSA for MLA, and vision scratch reductions.
-# Our patch is git diff 4794e06d 2f9037fb (46 commits on rdna4-4794e06d). See patches/README.md.
+# Our patch is git diff 4794e06d cffef1fb (46 commits on rdna4-4794e06d). See patches/README.md.
 # Previous bases are still available:
 #   EXLLAMAV3_COMMIT=2ebd5193b936b4bee1851efd77520883f60919c2 EXLLAMAV3_PATCH=patches/previous/exllamav3-rdna4-2ebd5193.patch
 #   EXLLAMAV3_COMMIT=622581511f8c06dbf4392d07084910752101bb58 EXLLAMAV3_PATCH=patches/previous/exllamav3-rdna4-62258151.patch
@@ -16,8 +16,8 @@ EXLLAMAV3_GIT_URL=${EXLLAMAV3_GIT_URL:-https://github.com/turboderp-org/exllamav
 EXLLAMAV3_COMMIT=${EXLLAMAV3_COMMIT:-4794e06df7038407df57cc15ba26d8bf3323097c}
 EXLLAMAV3_PATCH=${EXLLAMAV3_PATCH:-patches/exllamav3-rdna4.patch}   # paths are relative to the repo root
 
-# Optional: upstream PR #423 (DFlash2 rejection sampling, by @rafatxf), applied after the main patch. Off by default
-# (patches/README.md). Only ported to the 0662fac base so far: WITH_PR423=1 needs the 0662fac settings above.
+# Historical PR #423 (DFlash2 rejection sampling by @rafatxf) requires the 0662fac settings above.
+# Current dev includes top-16 rejection sampling in a3ba8beb. Leave WITH_PR423 off on this base.
 WITH_PR423=${WITH_PR423:-0}
 PR423_PATCH=${PR423_PATCH:-patches/previous/pr423-dflash2-rejection-sampling-0662fac.patch}
 
