@@ -1,4 +1,4 @@
-From 88c4ed2b1880731640b43142fc288f8a7f68d32e Mon Sep 17 00:00:00 2001
+From 75b4718ac28c99a629d2b13bc42b0b2b4d7c5a05 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 02:31:53 +0530
 Subject: [PATCH 13/46] Phase 0: harden CPU split ring, WideResidual, and DS3
@@ -48,16 +48,17 @@ Fixes every P0 and P1 finding from the 1bec38bf..118c7d3c audit:
  exllamav3/modules/module.py                   |   5 +
  exllamav3/modules/transformer.py              | 321 +++++++++---------
  exllamav3/util/tensor.py                      |  13 +-
- .../kernels/hyperconnections/test_wr_site.py  |  90 ++++-
+ .../kernels/hyperconnections/test_wr_site.py  |  89 ++++-
  .../kernels/routing/test_routing_ds3_fused.py | 140 ++++++++
- tests/modules/test_nemochonk_moe_early.py     | 180 ++++++++++
+ .../moe/test_shared_expert_schedule.py        |  11 +-
+ tests/modules/test_nemochonk_moe_early.py     | 179 ++++++++++
  tests/moe_cpu/test_moe_split_safety.py        | 301 ++++++++++++++++
- 21 files changed, 1687 insertions(+), 380 deletions(-)
+ 22 files changed, 1693 insertions(+), 383 deletions(-)
  create mode 100644 tests/kernels/routing/test_routing_ds3_fused.py
  create mode 100644 tests/moe_cpu/test_moe_split_safety.py
 
 diff --git a/exllamav3/exllamav3_ext/bindings.cpp b/exllamav3/exllamav3_ext/bindings.cpp
-index 061020c5..07747498 100644
+index ef6189f1..6a84f70f 100644
 --- a/exllamav3/exllamav3_ext/bindings.cpp
 +++ b/exllamav3/exllamav3_ext/bindings.cpp
 @@ -139,7 +139,9 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
@@ -1135,10 +1136,10 @@ index 93896c19..31fffb55 100644
  
  void routing_sel_norm
 diff --git a/exllamav3/generator/generator.py b/exllamav3/generator/generator.py
-index 3006cff7..92085095 100644
+index 8a0c1ab1..6afff160 100644
 --- a/exllamav3/generator/generator.py
 +++ b/exllamav3/generator/generator.py
-@@ -1931,6 +1931,9 @@ class Generator:
+@@ -2077,6 +2077,9 @@ class Generator:
              set_moe_cpu_hot(config, text = False, draft = False)
          promote_tick(config.infer_params)
          torch.cuda.current_stream(device).synchronize()
@@ -1149,10 +1150,10 @@ index 3006cff7..92085095 100644
              set_moe_cpu_hot(config, text = False, draft = True)
  
 diff --git a/exllamav3/model/model_ls.py b/exllamav3/model/model_ls.py
-index b585d0ef..5d3f9f6e 100644
+index 089232c8..2db0d014 100644
 --- a/exllamav3/model/model_ls.py
 +++ b/exllamav3/model/model_ls.py
-@@ -703,6 +703,8 @@ class Model_LSMixin(ABC):
+@@ -709,6 +709,8 @@ class Model_LSMixin(ABC):
          hc_flush(params)
          params.pop("_gr_export_next", None)
          del params["prefill"]
@@ -1161,7 +1162,7 @@ index b585d0ef..5d3f9f6e 100644
          return None
  
  
-@@ -726,5 +728,7 @@ class Model_LSMixin(ABC):
+@@ -732,5 +734,7 @@ class Model_LSMixin(ABC):
          pending = params.pop("resid_pending", None)
          if pending is not None:
              x += pending
@@ -1585,10 +1586,10 @@ index 5e5dbb0d..c5a1a6fc 100644
          # Last counted host out releases the process-wide placement: restore the mask
          # saved at apply time so processes spawned afterwards (and a later load, which
 diff --git a/exllamav3/modules/block_sparse_mlp.py b/exllamav3/modules/block_sparse_mlp.py
-index ce7a2e6a..5d2da070 100644
+index ad044c72..ba9ce4b1 100644
 --- a/exllamav3/modules/block_sparse_mlp.py
 +++ b/exllamav3/modules/block_sparse_mlp.py
-@@ -1459,9 +1459,25 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
+@@ -1465,9 +1465,25 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
          params: dict,
          out_dtype: torch.dtype | None = None
      ) -> torch.Tensor:
@@ -1616,7 +1617,7 @@ index ce7a2e6a..5d2da070 100644
  
          if self.alt_residual_channel:
              y = params["residual"].view(-1, self.hidden_size)
-@@ -1632,6 +1648,7 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
+@@ -1641,6 +1657,7 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
                      )
                  if not params.get("autosplit_measure"):
                      cpu_partial, cpu_pending = self.cpu_split_submit(y, bsz, selected_experts, routing_weights)
@@ -1624,7 +1625,7 @@ index ce7a2e6a..5d2da070 100644
  
          fhs_ext = None
          if self.cpu_offload:
-@@ -1642,6 +1659,7 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
+@@ -1651,6 +1668,7 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
                  )
              final_hidden_states, cpu_pending = self.cpu_offload_issue(
                  eshape, y, selected_experts, routing_weights, params)
@@ -1632,7 +1633,7 @@ index ce7a2e6a..5d2da070 100644
  
          # Empty slice
          elif self.intermediate_size == 0 or self.num_local_experts == 0:
-@@ -2144,6 +2162,7 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
+@@ -2153,6 +2171,7 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
              final_hidden_states = self.cpu_split_combine(
                  final_hidden_states, cpu_partial, cpu_pending, eshape
              )
@@ -1641,10 +1642,10 @@ index ce7a2e6a..5d2da070 100644
          # Latent MoE: optional RMSNorm on the routed latent sum before projecting back to residual width
          latent_reduced = False
 diff --git a/exllamav3/modules/block_sparse_mlp_cpu.py b/exllamav3/modules/block_sparse_mlp_cpu.py
-index 7ddff081..dbf01cd8 100644
+index 8ee54a31..6c1355da 100644
 --- a/exllamav3/modules/block_sparse_mlp_cpu.py
 +++ b/exllamav3/modules/block_sparse_mlp_cpu.py
-@@ -804,6 +804,18 @@ class BlockSparseMLP_CPU:
+@@ -807,6 +807,18 @@ class BlockSparseMLP_CPU:
          final_hidden_states, cpu_pending = self.cpu_offload_issue(shape, y, selected_experts, routing_weights, params)
          return self.cpu_split_combine(final_hidden_states, None, cpu_pending, shape)
  
@@ -1664,7 +1665,7 @@ index 7ddff081..dbf01cd8 100644
          """Fold the CPU tail partial into the routed sum (stream-ordered: the collect
          enqueues a flag wait ahead of the readback, so the add consumes the worker's output
 diff --git a/exllamav3/modules/block_sparse_mlp_routing.py b/exllamav3/modules/block_sparse_mlp_routing.py
-index c417eaf1..1864b694 100644
+index ebb1a303..45d439e3 100644
 --- a/exllamav3/modules/block_sparse_mlp_routing.py
 +++ b/exllamav3/modules/block_sparse_mlp_routing.py
 @@ -10,6 +10,7 @@ import torch
@@ -2364,7 +2365,7 @@ index 33b90227..a03af480 100644
              if entry is not None:
                  refc, v = entry
 diff --git a/tests/kernels/hyperconnections/test_wr_site.py b/tests/kernels/hyperconnections/test_wr_site.py
-index 77bca120..56c969ce 100644
+index 77bca120..e6149933 100644
 --- a/tests/kernels/hyperconnections/test_wr_site.py
 +++ b/tests/kernels/hyperconnections/test_wr_site.py
 @@ -34,8 +34,6 @@ def norm_ref(s, w, eps, cb, cs):
@@ -2376,7 +2377,7 @@ index 77bca120..56c969ce 100644
      g = torch.Generator(device = device).manual_seed(rows * 131 + dim + H)
      x0 = torch.randn((rows, H, dim), device = device, generator = g) * 3
      y = (torch.randn((rows, dim), device = device, generator = g) * 2).to(y_dtype)
-@@ -145,3 +143,91 @@ def test_wide_residual_fused_sites_match_eager(device, monkeypatch, rows):
+@@ -145,3 +143,90 @@ def test_wide_residual_fused_sites_match_eager(device, monkeypatch, rows):
      assert "hc_pending" not in params
      for a, b in zip(ref, fused):
          assert torch.equal(a, b)
@@ -2467,7 +2468,6 @@ index 77bca120..56c969ce 100644
 +    hc.mix_norm(xf2, params2, None)
 +    assert "hc_pending" not in params2
 +    assert torch.equal(xf2, xr)
-+
 diff --git a/tests/kernels/routing/test_routing_ds3_fused.py b/tests/kernels/routing/test_routing_ds3_fused.py
 new file mode 100644
 index 00000000..24e45b2f
@@ -2614,11 +2614,54 @@ index 00000000..24e45b2f
 +            torch.empty((1, E), dtype = torch.float, device = device),
 +            None, idx[:1], w[:1], 1.0, 0, ctr,
 +        )
+diff --git a/tests/modules/moe/test_shared_expert_schedule.py b/tests/modules/moe/test_shared_expert_schedule.py
+index 3e2496ee..2b93a6e0 100644
+--- a/tests/modules/moe/test_shared_expert_schedule.py
++++ b/tests/modules/moe/test_shared_expert_schedule.py
+@@ -16,6 +16,11 @@ from exllamav3.modules.linear import lora_epoch
+ pytestmark = pytest.mark.nogpu
+ 
+ 
++class _Layer(SimpleNamespace):
++    # Keep the real forward wrapper and its exception-safe CPU job cleanup.
++    _forward_impl = BlockSparseMLP._forward_impl
++
++
+ @pytest.mark.parametrize("rows, pending", [(1, True), (1, False), (MAX_BSZN + 1, True)])
+ @pytest.mark.parametrize("tp", [False, True])
+ @pytest.mark.parametrize("offload", [False, True])
+@@ -45,7 +50,7 @@ def test_shared_schedule(rows, pending, tp, offload):
+     def collect(*args):
+         events.append("tp")
+ 
+-    layer = SimpleNamespace(
++    layer = _Layer(
+         alt_residual_channel = False, hidden_size = 4, expert_size = 4, _bszn_max = lambda: 32, bc = None, bc_routable = False,
+         _lora_epoch = lora_epoch.value, _experts_lora = False, _sh_fused_lora = False, _router_lora_cfg = None,
+         router_pre_norm = None, routed_pre_norm = None, latent_in = None, latent_out = None,
+@@ -84,7 +89,7 @@ def test_fused_shared_expert_is_not_run_twice():
+     def unexpected(*args):
+         pytest.fail("shared expert was already evaluated by the fused path")
+ 
+-    layer = SimpleNamespace(
++    layer = _Layer(
+         alt_residual_channel = False, hidden_size = 4, expert_size = 4, _bszn_max = lambda: 32,
+         bc = SimpleNamespace(run_bszN = fused), bc_sh_exp = True, bc_routable = False,
+         _lora_epoch = lora_epoch.value, _experts_lora = False, _sh_fused_lora = False, _router_lora_cfg = None,
+@@ -120,7 +125,7 @@ def test_rocm_cpu_split_disables_aux_stream(monkeypatch, hip, pending, expect_di
+         calls.append(args)
+         output.fill_(1)
+ 
+-    layer = SimpleNamespace(
++    layer = _Layer(
+         alt_residual_channel = False, hidden_size = 4, expert_size = 4, _bszn_max = lambda: 32,
+         bc = SimpleNamespace(run_bszN = fused), bc_sh_exp = True, bc_routable = False,
+         _lora_epoch = lora_epoch.value, _experts_lora = False, _sh_fused_lora = False, _router_lora_cfg = None,
 diff --git a/tests/modules/test_nemochonk_moe_early.py b/tests/modules/test_nemochonk_moe_early.py
-index 400bf60c..534d1bae 100644
+index 400bf60c..077c40c4 100644
 --- a/tests/modules/test_nemochonk_moe_early.py
 +++ b/tests/modules/test_nemochonk_moe_early.py
-@@ -88,3 +88,183 @@ def test_moe_early_issue_disabled_by_env(monkeypatch):
+@@ -88,3 +88,182 @@ def test_moe_early_issue_disabled_by_env(monkeypatch):
      m.alt_residual_channel = True
      m.cpu_split_first = 16
      assert not m.can_issue_early(1, {})
@@ -2801,7 +2844,6 @@ index 400bf60c..534d1bae 100644
 +        blk.forward(x.clone(), params2)
 +    assert "moe_defer_shared" not in params2
 +    assert "moe_shared_out" not in params2
-+
 diff --git a/tests/moe_cpu/test_moe_split_safety.py b/tests/moe_cpu/test_moe_split_safety.py
 new file mode 100644
 index 00000000..188e671d

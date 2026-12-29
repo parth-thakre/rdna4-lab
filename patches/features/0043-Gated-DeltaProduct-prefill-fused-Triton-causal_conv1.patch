@@ -1,4 +1,4 @@
-From 584a63d5f31c482607be588a63013eb0c8c2a3a3 Mon Sep 17 00:00:00 2001
+From b2fbee36c1b8eaa21df1caf775e8588b00d4604c Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 20:59:54 +0530
 Subject: [PATCH 43/46] Gated DeltaProduct prefill: fused Triton

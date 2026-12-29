@@ -2,6 +2,27 @@
 
 Run every script from the repo root with the environment active (`source setup/env.sh`). Outputs go to `logs/` and `gpqa/`.
 
+## Sampled and greedy decode
+
+Run one profile per process on an idle GPU. Use the patched source and extension from the same checkout.
+
+```bash
+source setup/env.sh
+mkdir -p logs
+for profile in qwen4 qwen4-mtp nemochonk glimmer; do
+    PYTHONPATH="$PWD/exllamav3" python3 bench/rejection_ab.py "$profile" > "logs/$profile-ab.log" || break
+done
+```
+
+Use `grep -h '^{"profile":' logs/*-ab.log` to separate JSON rows from model diagnostics. Each row records a 256-token decode. Qwen4 fixes expert placement for both drafters. NemoChonk keeps its moving expert cache. The three modes rotate across three seeds for code and prose. Compare `reject` with `match` to isolate rejection sampling. Both use temperature 0.8, top-p 0.95 and top-k 20. Only `match` disables the sampled draft proposal. The separate `greedy` run uses argmax. The script checks that `reject` reaches the batched verifier with 16 candidates. It disables Tree-16 for this comparison. See [measurements](../notes/measurements.md#sampled-decode-on-43705b78).
+
+For the extended NemoChonk comparison on Linux, keep the benchmark out of swap as the host launcher does. The shorter control uses `--repeats 3`.
+
+```bash
+PYTHONPATH="$PWD/exllamav3" systemd-run --user --scope -q -p MemorySwapMax=0 \
+    python3 bench/rejection_ab.py nemochonk --repeats 12 > logs/nemochonk-noswap12.log
+```
+
 ## Glimmer and Qwen4 runtime checks
 
 For a native server with authentication enabled, set `TABBY_API_KEY` in the benchmark environment for both scripts.

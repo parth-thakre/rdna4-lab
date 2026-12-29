@@ -166,6 +166,48 @@ class ProxyTest(unittest.TestCase):
         self.assertEqual(self.state.running_requests(), [])
         self.assertEqual([p.name for p in self.dir.iterdir() if p.is_file() and SECRET in p.read_text()], [])
 
+    def test_native_requests_use_the_same_guards(self) -> None:
+        self.state.set_limits({"empty_replies": 2, "identical_tool_calls": 3})
+        for path, key, terminal in (("/v1/responses", "input", "response.failed"), ("/v1/messages", "messages", "error")):
+            def ask(prompt, stream=True):
+                body = {"model": "m", key: [{"role": "user", "content": prompt}], "stream": stream}
+                if key == "messages":
+                    body["max_tokens"] = 4096
+                return http_req(self.port, "POST", path, body=body, timeout=4)
+
+            code, _, raw = ask("loop " + key)
+            event = json.loads(parse_sse_data_frames(raw)[-1])
+            self.assertEqual((code, event["type"]), (200, terminal))
+            self.assertIn("repeated", event.get("response", event)["error"]["message"])
+            self.wait(lambda: "loop " + key in self.gone)
+            self.assertEqual([ask("empty", stream)[0] for stream in (True, False, True)], [200, 200, 400])
+            self.assertEqual(self.state.req_ring[-1]["stopped"], "empty_replies")
+            self.assertEqual(ask("healthy", False)[0], 200)
+
+        items = [{"role": "user", "content": "healthy"}]
+        for i in range(3):
+            items.extend([dict(type="function_call", call_id=str(i), name="read", arguments="{}"),
+                          dict(type="function_call_output", call_id=str(i), output="unchanged")])
+        before = len(self.seen)
+        status, _, raw = http_req(self.port, "POST", "/v1/responses", body=dict(model="m", input=items))
+        self.assertEqual(status, 400)
+        self.assertIn(b"tool calls", raw)
+        self.assertEqual(len(self.seen), before)
+
+    def test_stop_native_request_during_prefill(self) -> None:
+        body = dict(model="m", input="prefill", stream=True)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=4)
+        self.addCleanup(conn.close)
+        conn.request("POST", "/v1/responses", json.dumps(body), {"Content-Type": "application/json"})
+        self.wait(lambda: "prefill" in self.seen)
+        request_id = self.state.running_requests()[0]["id"]
+        self.assertTrue(self.state.stop_request(request_id))
+        response = conn.getresponse()
+        self.assertEqual(response.status, 400)
+        self.assertIn(b"stopped by hand", response.read())
+        self.wait(lambda: "prefill" in self.gone)
+        self.assertEqual(self.state.running_requests(), [])
+
     def test_a_finished_choice_does_not_hide_a_loop_in_another(self) -> None:
         body = {"n": 2, "stream": True, "messages": [{"role": "user", "content": "two"}]}
         self.assertEqual(self.error(http_req(self.port, "POST", "/v1/chat/completions", body=body)[2])["code"], "repeated_output")

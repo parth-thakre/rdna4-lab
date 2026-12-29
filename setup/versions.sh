@@ -3,29 +3,21 @@
 # environment, e.g. EXLLAMAV3_GIT_URL=/path/to/local/mirror setup/build_exllamav3.sh
 # (TABBY_URL, without GIT, is the running server's address in the bench scripts; it isn't used here.)
 
-# ExLlamaV3 dev at 2ebd5193 (2026-12-26, v1.7.6 + 11 commits): adds upstream PRs #797 (ROCm gated-residual decode
-# finalize CPB sharing, EXL3_ROCM_GR_FIN_CPB), #815 (bit-identical dequant_block_x4), #843 (FP8 n-gram tables),
-# #845 (NemoChonk logit-space router bias routing_ds3_logit & Flash conversion fixes), #847 (MoE CPU split long-run
-# routing counts), #848 (CPU tier test fix), #849 (MoE CPU decode under host load), #850 (banned-string rewind into
-# shared page), and #851 (fixed-order Split-K GEMM) on top of a7c9ade2 (v1.7.6 + 2 commits).
-# Our patch is `git diff <commit> 2b05a43b`: 46 atomic commits (feat/avx2-opt-2ebd5193 on top of pr/all-2ebd5193),
-# combining the 5-commit RDNA4 base (split-decode Q4W/tuning, gfx12 WMMA multi-row GEMV including half-integer
-# 1.5/2.5/3.5 bpw, 32-row GatedMLP, GPU-owner tests) with 23 RDNA4 + Zen 5 AVX-512 performance and hardening commits,
-# 2 vetted upstream picks (fused sandwich norms, 3 bpw unpack), 2 clean-room Muse-Glimmer additions (native gfx12 Q4/Q8
-# KV flash-decoding and opt-in DFlash-2 Tree-16), moving expert cache/checkpoint staging, RDNA4 MoE prefill/DPP Hadamard,
-# QSA/DSA/GDP prefill, layer-streamed vision offload, and AVX2/AVX-VNNI half-rate/8-row/clamped_relu2 CPU MoE kernels;
-# see patches/README.md.
+# ExLlamaV3 dev at 43705b78 (2026-12-29, v1.7.6 + 56 commits). Includes top-16 rejection sampling,
+# hybrid draft skip/resync, KV-sliced QSA staging, ROCm MQA DSA for MLA, and vision scratch reductions.
+# Our patch is git diff 43705b78 763aa68f (46 commits on rdna4-43705b78). See patches/README.md.
 # Previous bases are still available:
+#   EXLLAMAV3_COMMIT=2ebd5193b936b4bee1851efd77520883f60919c2 EXLLAMAV3_PATCH=patches/previous/exllamav3-rdna4-2ebd5193.patch
 #   EXLLAMAV3_COMMIT=622581511f8c06dbf4392d07084910752101bb58 EXLLAMAV3_PATCH=patches/previous/exllamav3-rdna4-62258151.patch
 #   EXLLAMAV3_COMMIT=603c31c4bc6c209b9893dbdfcbaebba8753c3807 EXLLAMAV3_PATCH=patches/previous/exllamav3-rdna4-603c31c4.patch
 #   EXLLAMAV3_COMMIT=7c6c5b1f0abbce20ef7ef2c33148d8914f3fdbaa EXLLAMAV3_PATCH=patches/previous/exllamav3-rdna4-7c6c5b1f.patch
 #   EXLLAMAV3_COMMIT=0662fac591992c6d5f11d041b1cf2136d62e536d EXLLAMAV3_PATCH=patches/previous/exllamav3-rdna4-0662fac.patch
 EXLLAMAV3_GIT_URL=${EXLLAMAV3_GIT_URL:-https://github.com/turboderp-org/exllamav3}
-EXLLAMAV3_COMMIT=${EXLLAMAV3_COMMIT:-2ebd5193b936b4bee1851efd77520883f60919c2}
+EXLLAMAV3_COMMIT=${EXLLAMAV3_COMMIT:-43705b78ae8ebe2ef1e23d47e1c5714f97cea1f3}
 EXLLAMAV3_PATCH=${EXLLAMAV3_PATCH:-patches/exllamav3-rdna4.patch}   # paths are relative to the repo root
 
-# Optional: upstream PR #423 (DFlash2 rejection sampling, by @rafatxf), applied after the main patch. Off by default
-# (patches/README.md). Only ported to the 0662fac base so far: WITH_PR423=1 needs the 0662fac settings above.
+# Historical PR #423 (DFlash2 rejection sampling by @rafatxf) requires the 0662fac settings above.
+# Current dev includes top-16 rejection sampling in a3ba8beb. Leave WITH_PR423 off on this base.
 WITH_PR423=${WITH_PR423:-0}
 PR423_PATCH=${PR423_PATCH:-patches/previous/pr423-dflash2-rejection-sampling-0662fac.patch}
 

@@ -1,4 +1,4 @@
-From 2f2fbd9809b782caf556027a33de3d880552b8f7 Mon Sep 17 00:00:00 2001
+From 0c619dd037f09066d626eae880ca1b7267cef9ba Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 20:29:46 +0530
 Subject: [PATCH 41/46] QSA prefill: build block union lists in shared memory
@@ -6,22 +6,24 @@ Subject: [PATCH 41/46] QSA prefill: build block union lists in shared memory
 
 - Replace the torch.sort-based block union builder with ext.qsa_union_build
   using a shared-memory byte map windowed over blocks (zero VRAM bitmap
-  scratch; slabbing follows EXL3_QSA_UNION_LIST_MB, default 40).
+  scratch). EXL3_QSA_UNION_LIST_MB (default 40) limits query slabs only
+  on unstaged calls. Staged calls slice along KV blocks.
 - Keep unwritten tail values behind the call's last row out of union attention
   (test_qsa_union_unwritten_tail.py).
 ---
  exllamav3/exllamav3_ext/bindings.cpp          |   5 +
  exllamav3/exllamav3_ext/qsa_union.cu          | 183 ++++++++++++++++++
  exllamav3/exllamav3_ext/qsa_union.cuh         |  21 ++
- exllamav3/modules/attention_fn/qsa_triton.py  |  74 +++++--
+ exllamav3/modules/attention_fn/qsa_triton.py  |  76 ++++++--
+ .../attention/test_qsa_union_dispatch.py      |   4 +
  .../test_qsa_union_unwritten_tail.py          |  44 +++++
- 5 files changed, 310 insertions(+), 17 deletions(-)
+ 6 files changed, 316 insertions(+), 17 deletions(-)
  create mode 100644 exllamav3/exllamav3_ext/qsa_union.cu
  create mode 100644 exllamav3/exllamav3_ext/qsa_union.cuh
  create mode 100644 tests/kernels/attention/test_qsa_union_unwritten_tail.py
 
 diff --git a/exllamav3/exllamav3_ext/bindings.cpp b/exllamav3/exllamav3_ext/bindings.cpp
-index 2f7e739b..50c9ba6f 100644
+index fb1daf50..6a54a92b 100644
 --- a/exllamav3/exllamav3_ext/bindings.cpp
 +++ b/exllamav3/exllamav3_ext/bindings.cpp
 @@ -38,6 +38,7 @@
@@ -32,7 +34,7 @@ index 2f7e739b..50c9ba6f 100644
  
  #include "generator/strings.h"
  #include "generator/staging.h"
-@@ -498,6 +499,10 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
+@@ -505,6 +506,10 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
            py::arg("x"), py::arg("token_sorted"), py::arg("seg_start"), py::arg("seg_count"),
            py::arg("out"), py::arg("cmax") = 0);
      m.def("exl3_moe_coop", &exl3_moe_coop, "exl3_moe_coop");
@@ -260,7 +262,7 @@ index 00000000..1a9e8fa3
 +    int64_t page_size
 +);
 diff --git a/exllamav3/modules/attention_fn/qsa_triton.py b/exllamav3/modules/attention_fn/qsa_triton.py
-index 2afc6948..be32b283 100644
+index 45750cb4..1429c4d6 100644
 --- a/exllamav3/modules/attention_fn/qsa_triton.py
 +++ b/exllamav3/modules/attention_fn/qsa_triton.py
 @@ -29,12 +29,14 @@ paged/BC form runs decode rows (q_len == 1), the flat form any (B * S) row set.
@@ -288,7 +290,7 @@ index 2afc6948..be32b283 100644
  
  @triton.jit(do_not_specialize = ["R"])
  def _qsa_stage_kernel(
-@@ -772,7 +777,11 @@ def _qsa_union_attn_kernel(
+@@ -833,7 +838,11 @@ def _qsa_union_attn_kernel(
          valid = valid_m[:, None] & kv_valid[None, :] & ((bmask[None, :] & q_bit[:, None]) != 0)
          if u0 + BLOCK_BLKS + TAIL_GUARD >= U:
              blk = tl.load(ub_base + u_off, mask = u_valid, other = 0)
@@ -301,7 +303,7 @@ index 2afc6948..be32b283 100644
          scores = tl.where(valid, scores, -float("inf"))
  
          m_new = tl.maximum(m, tl.max(scores, axis = 1))
-@@ -952,6 +961,9 @@ def qsa_sparse_attend_union(
+@@ -1038,6 +1047,9 @@ def qsa_sparse_attend_union(
      ps = page_size if paged else 1
      o = out if out is not None else torch.empty((R, H, hd), dtype = torch.half, device = dev)
  
@@ -311,7 +313,7 @@ index 2afc6948..be32b283 100644
      is_quant = k_bits > 0 or v_bits > 0
      split_d = hd >= 256
  
-@@ -967,6 +979,27 @@ def qsa_sparse_attend_union(
+@@ -1053,6 +1065,29 @@ def qsa_sparse_attend_union(
      else:
          bm_list = (64,)
  
@@ -324,7 +326,9 @@ index 2afc6948..be32b283 100644
 +        triton.cdiv(R, g) * 9 * (triton.cdiv(max(1, min(nb, g * (k_sel + 1))), 4) * 4)
 +        for g in g_cands
 +    )
-+    if worst_list_bytes > UNION_LIST_BYTES and R > g_step:
++    # Staged calls slice along KV instead. Splitting their query rows would read and
++    # dequantize shared blocks repeatedly and lose the caller's per-slice budget.
++    if not stage_unique and dequant_layer is None and worst_list_bytes > UNION_LIST_BYTES and R > g_step:
 +        r_step = max(g_step, (R * UNION_LIST_BYTES // worst_list_bytes) // g_step * g_step)
 +        if r_step < R:
 +            for r0 in range(0, R, r_step):
@@ -339,7 +343,7 @@ index 2afc6948..be32b283 100644
      cands = []
      for bm in bm_list:
          if ROCM:
-@@ -1024,29 +1057,36 @@ def qsa_sparse_attend_union(
+@@ -1191,29 +1226,36 @@ def qsa_sparse_attend_union(
              L = G * (k_sel + 1)
              max_u = triton.cdiv(max(1, min(nb, L)), 4) * 4
  
@@ -390,8 +394,23 @@ index 2afc6948..be32b283 100644
 +                    pos0, nb, k_sel, cr, G, ps,
 +                )
              k_use, v_use, ks_use, vs_use, kv_rows_use = k, v, k_scales, v_scales, kv_rows
+             u_cuts = None
              if mark_any:
-                 # Host-backed KV bypasses GPU L2: gather only the unique CR-token blocks referenced by
+diff --git a/tests/kernels/attention/test_qsa_union_dispatch.py b/tests/kernels/attention/test_qsa_union_dispatch.py
+index 62375434..042d40c5 100644
+--- a/tests/kernels/attention/test_qsa_union_dispatch.py
++++ b/tests/kernels/attention/test_qsa_union_dispatch.py
+@@ -334,6 +334,10 @@ def test_qsa_union_kv_slicing_parity_and_single_read(device, monkeypatch, hd, cr
+         ref_blocks = sum(d for _, d in idx.last_dequant_slabs) if idx.last_dequant_slabs else None
+ 
+         # Force >= 4 disjoint KV slices (tiny budget)
++        # Even if the union list exceeds the row-slab threshold, staged calls must
++        # retain the KV budget and read shared blocks only once across all queries.
++        from exllamav3.modules.attention_fn import qsa_triton
++        monkeypatch.setattr(qsa_triton, "UNION_LIST_BYTES", 4096)
+         tiny_budget = 64 * cr
+         monkeypatch.setattr(QSAIndexer, "DEQUANT_TOKENS", tiny_budget)
+         idx.last_dequant_slabs = None
 diff --git a/tests/kernels/attention/test_qsa_union_unwritten_tail.py b/tests/kernels/attention/test_qsa_union_unwritten_tail.py
 new file mode 100644
 index 00000000..bc69a4c8

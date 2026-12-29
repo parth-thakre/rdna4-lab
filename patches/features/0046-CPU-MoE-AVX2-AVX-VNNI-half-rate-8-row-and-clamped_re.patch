@@ -1,4 +1,4 @@
-From 2b05a43bd39710fc68ecea50f44f2d45c1e7eaa5 Mon Sep 17 00:00:00 2001
+From 763aa68f42e4602343921c7822da8230e2bd3f5d Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 15:12:45 +0530
 Subject: [PATCH 46/46] CPU MoE: AVX2 & AVX-VNNI half-rate, 8-row, and
@@ -38,10 +38,10 @@ and gateless clamped_relu2:
  create mode 100644 tests/moe_cpu/test_avx2_optimizations.py
 
 diff --git a/doc/env_vars.md b/doc/env_vars.md
-index 56dbed80..e1ce9283 100644
+index a58cda1e..895199d9 100644
 --- a/doc/env_vars.md
 +++ b/doc/env_vars.md
-@@ -684,9 +684,9 @@ Selects the CPU MoE kernel tier:
+@@ -693,9 +693,9 @@ Selects the CPU MoE kernel tier:
    `avx2_sk`, `scalar`: pins a specific kernel tier directly (falls back to `heuristic` if
    unsupported on the current CPU or capped by `EXL3_MOE_CPU_MAX_ISA`).
    - `avx_vnni` / `avx_vnni_sk`: 256-bit VEX AVX-VNNI (`vpdpbusd`) over the band-2 planar layout
@@ -54,7 +54,7 @@ index 56dbed80..e1ce9283 100644
  
  ### `EXL3_MOE_POOL_SPIN_US` (default: `4000`, on Linux `300` while other programs compete for the cores)
  
-@@ -756,9 +756,9 @@ second VRAM ring allocated only when a layer's
+@@ -765,9 +765,9 @@ second VRAM ring allocated only when a layer's
  experts arrive packed, so staged bytes reaching the GPU dequant are unaffected. Set to `0` to
  keep the native layout.
  

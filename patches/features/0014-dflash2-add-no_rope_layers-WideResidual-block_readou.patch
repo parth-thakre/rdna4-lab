@@ -1,4 +1,4 @@
-From 4eec4f1b971c9c7f5dce56cc7b360277cb511366 Mon Sep 17 00:00:00 2001
+From e875d149b1dd12d5ba0a34dc5aa28584a56b9786 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 03:10:06 +0530
 Subject: [PATCH 14/46] dflash2: add no_rope_layers, WideResidual block_readout
@@ -9,8 +9,8 @@ Subject: [PATCH 14/46] dflash2: add no_rope_layers, WideResidual block_readout
  exllamav3/architecture/dflash2.py     |  26 +++++-
  exllamav3/generator/generator.py      |  21 +++--
  exllamav3/modules/hyperconnections.py |  10 ++-
- tests/modules/draft/test_dflash2.py   | 116 ++++++++++++++++++++++++++
- 5 files changed, 195 insertions(+), 25 deletions(-)
+ tests/modules/draft/test_dflash2.py   | 115 ++++++++++++++++++++++++++
+ 5 files changed, 194 insertions(+), 25 deletions(-)
 
 diff --git a/exllamav3/architecture/dflash.py b/exllamav3/architecture/dflash.py
 index 3b46801c..61a8251c 100644
@@ -95,7 +95,7 @@ index 3b46801c..61a8251c 100644
                  key_k = "k_proj",
                  key_v = "v_proj",
 diff --git a/exllamav3/architecture/dflash2.py b/exllamav3/architecture/dflash2.py
-index 4b61322d..34721397 100644
+index 17ec44cb..66af40ac 100644
 --- a/exllamav3/architecture/dflash2.py
 +++ b/exllamav3/architecture/dflash2.py
 @@ -132,7 +132,7 @@ class DFlash2Model(Model):
@@ -139,13 +139,13 @@ index 4b61322d..34721397 100644
  
  
 diff --git a/exllamav3/generator/generator.py b/exllamav3/generator/generator.py
-index 92085095..ca5a4361 100644
+index 6afff160..01f964f9 100644
 --- a/exllamav3/generator/generator.py
 +++ b/exllamav3/generator/generator.py
-@@ -874,20 +874,29 @@ class Generator:
-             self._sparse_flag = self.sparse_head.round_flag()
-             round_start = time.perf_counter()
-         if self.draft_model and draft_window > 0:
+@@ -898,20 +898,29 @@ class Generator:
+             if self.sparse_head is not None:
+                 self._sparse_flag = self.sparse_head.round_flag()
+                 round_start = time.perf_counter()
 -            if self.solospec_draft:
 -                draft_tokens = self.iterate_draftmodel_solospec_gen(results, draft_window)
 -            elif self.dflash_draft:
@@ -207,10 +207,10 @@ index a22bbc7c..5f2092cb 100644
  
      @override
 diff --git a/tests/modules/draft/test_dflash2.py b/tests/modules/draft/test_dflash2.py
-index dde43b1f..649946d8 100644
+index dde43b1f..05ccd02c 100644
 --- a/tests/modules/draft/test_dflash2.py
 +++ b/tests/modules/draft/test_dflash2.py
-@@ -586,3 +586,119 @@ def test_selector_host_codebooks_parity_and_export(device, monkeypatch):
+@@ -586,3 +586,118 @@ def test_selector_host_codebooks_parity_and_export(device, monkeypatch):
      out_fb, conf_fb = sel_fb.walk_block(state[:, 1:], logits[:, 1:], anchor, return_confidence = True)
      assert torch.equal(out_v, out_fb) and torch.equal(conf_v, conf_fb)
  
@@ -329,4 +329,3 @@ index dde43b1f..649946d8 100644
 +    assert normed is True
 +    assert "export_states" in params and len(params["export_states"]) == 1
 +    torch.testing.assert_close(params["export_states"][0], y.half())
-+

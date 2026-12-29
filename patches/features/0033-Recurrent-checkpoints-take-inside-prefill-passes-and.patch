@@ -1,4 +1,4 @@
-From 5bb78aa72a6e61af41cc85edb9864690085999cb Mon Sep 17 00:00:00 2001
+From 393021e20aab3b6367e4a3e71a794ad4a9309d02 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 20:24:14 +0530
 Subject: [PATCH 33/46] Recurrent checkpoints: take inside prefill passes and
@@ -441,10 +441,10 @@ index 38bfee66..b5da0f7e 100644
          if self.disk_tier is not None:
              self.disk_tier.release_after_write(stashed, self._release_now)
 diff --git a/exllamav3/generator/generator.py b/exllamav3/generator/generator.py
-index dbe80216..5401d20f 100644
+index e592a384..e3005a9d 100644
 --- a/exllamav3/generator/generator.py
 +++ b/exllamav3/generator/generator.py
-@@ -5,7 +5,7 @@ import os
+@@ -6,7 +6,7 @@ import os
  from ..model.model import Model
  from ..model.prefill_pipeline import PrefillPipeline
  from ..cache.cache import Cache
@@ -453,7 +453,7 @@ index dbe80216..5401d20f 100644
  from ..tokenizer.tokenizer import Tokenizer
  from ..constants import PAGE_SIZE
  from ..util import cuda_sync_active
-@@ -1192,6 +1192,7 @@ class Generator:
+@@ -1216,6 +1216,7 @@ class Generator:
          if self.pipeline is not None:
              self.pipeline.flush()
          if self.recurrent_cache is not None:
@@ -461,7 +461,7 @@ index dbe80216..5401d20f 100644
              # The pruned checkpoints' buffers went back to the stash pool; drop them so the RAM
              # is actually returned (the next stash reallocates once). Without pruning the pool holds
              # about one checkpoint per job that just ended, which the next turn's stashes reuse
-@@ -1210,8 +1211,15 @@ class Generator:
+@@ -1234,8 +1235,15 @@ class Generator:
  
      def recurrent_checkpoint(self):
          for job in self.active_jobs:
@@ -479,7 +479,7 @@ index dbe80216..5401d20f 100644
  
  
      def update_visualizer(self):
-@@ -1904,6 +1912,7 @@ class Generator:
+@@ -2022,6 +2030,7 @@ class Generator:
  
      def recurrent_state_from_stashed(self, stashed: dict, position: int) -> PairedState:
          """The pair restored from a checkpoint stash (PairedState.stash) at `position`"""
@@ -487,7 +487,7 @@ index dbe80216..5401d20f 100644
          target = draft = None
          try:
              target = self.cache.new_from_stashed(stashed["target"], position) if self.target_recurrent else None
-@@ -2088,6 +2097,8 @@ class Generator:
+@@ -2236,6 +2245,8 @@ class Generator:
          if handoff_hot:
              set_moe_cpu_hot(config, text = False, draft = False)
          promote_tick(config.infer_params)
@@ -497,7 +497,7 @@ index dbe80216..5401d20f 100644
          if hosts:
              for h in hosts.values():
 diff --git a/exllamav3/generator/job.py b/exllamav3/generator/job.py
-index d2591cff..72ce2160 100644
+index 3a599414..283a3a9e 100644
 --- a/exllamav3/generator/job.py
 +++ b/exllamav3/generator/job.py
 @@ -14,6 +14,7 @@ from ..ext import exllamav3_ext as ext
@@ -508,7 +508,7 @@ index d2591cff..72ce2160 100644
  from ..tokenizer import MMEmbedding
  from functools import lru_cache, partial
  from ..util import profile_opt
-@@ -1571,14 +1572,25 @@ class Job:
+@@ -1577,14 +1578,25 @@ class Job:
                      progress += best_match
  
              # For recurrent models, do a separate forward pass for the last page to get the latest possible checkpoint
@@ -537,7 +537,7 @@ index d2591cff..72ce2160 100644
  
              # Exact multimodal chunking (DeepSeek-V4 vision): an image span is prefilled as
              # exactly one chunk (non-causal within itself) and never re-fed, since the
-@@ -1660,6 +1672,8 @@ class Job:
+@@ -1666,6 +1678,8 @@ class Job:
                  gen = self.generator
                  if gen.prev_ids:
                      params["prev_ids"] = prev_ids([seq], [prefill_start], gen.prev_ids)
@@ -546,7 +546,7 @@ index d2591cff..72ce2160 100644
                  dm = gen.draft_model
                  if dm:
                      params.update(dm.draft_verifier_params)
-@@ -1675,6 +1689,9 @@ class Job:
+@@ -1681,6 +1695,9 @@ class Job:
                  then = None
                  if dm:
                      then = partial(self.update_draft_from_prefill, seq, prefill_ids, prefill_start, prefill_end)
@@ -556,7 +556,7 @@ index d2591cff..72ce2160 100644
                  if gen.pipeline is not None and len(self.sequences) == 1:
                      gen.pipeline.prefill(prefill_ids, params, self, to_output, then)
                  else:
-@@ -1734,6 +1751,8 @@ class Job:
+@@ -1740,6 +1757,8 @@ class Job:
  
                  if recurrent_last_page:
                      self.maybe_stash_recurrent(self.generator.recurrent_cache, PAGE_SIZE)
@@ -565,7 +565,7 @@ index d2591cff..72ce2160 100644
  
  
          if progress:
-@@ -1750,6 +1769,27 @@ class Job:
+@@ -1756,6 +1775,27 @@ class Job:
              results.append(r)
  
  
@@ -593,7 +593,7 @@ index d2591cff..72ce2160 100644
      def update_draft_from_prefill(
          self, seq, prefill_ids: torch.Tensor, prefill_start: int, prefill_end: int, params: dict
      ):
-@@ -1952,6 +1992,19 @@ class Job:
+@@ -1958,6 +1998,19 @@ class Job:
              self._mm_exact_spans = spans
          return spans
  
@@ -613,7 +613,7 @@ index d2591cff..72ce2160 100644
      def maybe_stash_recurrent(self, cache, interval = None):
          """
          Store the current recurrent state if the sequence is at a checkpoint boundary.
-@@ -2009,7 +2062,8 @@ class Job:
+@@ -2015,7 +2068,8 @@ class Job:
          self.drop_rolling_checkpoint()
          if self.last_recurrent_checkpoint_pos != pos:
              self.pipeline_flush()
@@ -623,7 +623,7 @@ index d2591cff..72ce2160 100644
  
  
      def drop_rolling_checkpoint(self):
-@@ -2071,7 +2125,12 @@ class Job:
+@@ -2077,7 +2131,12 @@ class Job:
          position in the recurrent cache, or None if no eligible stash remains.
          """
          if self.rolling_stash is not None and self.rolling_stash["position"] <= target_pos:
@@ -721,7 +721,7 @@ index 9af2fa99..66a9ac93 100644
          else:
              x = self._forward_chunk(
 diff --git a/exllamav3/modules/ple.py b/exllamav3/modules/ple.py
-index c94e437f..55496f55 100644
+index 6ddfc113..de314b5e 100644
 --- a/exllamav3/modules/ple.py
 +++ b/exllamav3/modules/ple.py
 @@ -120,6 +120,11 @@ class PLELayerState:
@@ -736,7 +736,7 @@ index c94e437f..55496f55 100644
      def stash(self, slot, position: int = 0):
          return (host_copy(self.conv_state[slot, :, :self.win]), host_copy(self.id_state[slot, :self.ctx]))
  
-@@ -529,13 +534,15 @@ class PLELayer(Module):
+@@ -532,13 +537,15 @@ class PLELayer(Module):
          token_history: torch.Tensor,
          params: dict,
          conv_state: torch.Tensor | None = None,
@@ -753,7 +753,7 @@ index c94e437f..55496f55 100644
          host-bound issued op-by-op from python; the whole sequence runs as one ext call
          (ple_forward_streams), with the op-by-op form kept below as the reference.
          """
-@@ -567,6 +574,9 @@ class PLELayer(Module):
+@@ -570,6 +577,9 @@ class PLELayer(Module):
              # keeps (state and history writes)
              sub = _ple_sub_range if _ple_sub_range > 0 else seq
              slabs = [(0, seq)] if bsz > 1 or seq <= sub else [(t0, min(t0 + sub, seq)) for t0 in range(0, seq, sub)]
@@ -763,7 +763,7 @@ index c94e437f..55496f55 100644
              cs = conv_state.contiguous() if conv_state is not None else None
              delta = None
              for t0, t1 in slabs:
-@@ -589,6 +599,8 @@ class PLELayer(Module):
+@@ -592,6 +602,8 @@ class PLELayer(Module):
                  streams[:, t0:t1].add_(delta)
                  if len(slabs) > 1:
                      cs = conv_stream[:, :, -self.conv_state_len:].contiguous()
@@ -772,7 +772,7 @@ index c94e437f..55496f55 100644
              return None, conv_stream
          if self.kv_proj is not None and not self.conv_kernel_size and not adapted \
                  and self.kv_proj.quant_type == "fp16" and self.kv_proj.inner.bias is None \
-@@ -612,7 +624,10 @@ class PLELayer(Module):
+@@ -615,7 +627,10 @@ class PLELayer(Module):
                      delta.mul_(keep[:, t0:t1, None, None])
                  streams[:, t0:t1].add_(delta)
              return None, None
@@ -782,9 +782,9 @@ index c94e437f..55496f55 100644
 +            split[1](conv_stream[0, :, split[0] : split[0] + self.conv_state_len])
 +        return delta, conv_stream
  
-     def forward_streams_reference(self, streams, emb, params, conv_state = None):
-         """Op-by-op form of forward_streams (torch + individual ext kernels)."""
-@@ -907,7 +922,12 @@ class PLELayer(Module):
+     def _use_tp_compact(self, x: torch.Tensor, params: dict) -> bool:
+         return (
+@@ -984,7 +999,12 @@ class PLELayer(Module):
          if rsl is not None:
              conv_state, id_state = rsl.get_state_tensors()
              cs = torch.stack([conv_state[s, :, :win] for s in slots]).to(x.device) if win else None
