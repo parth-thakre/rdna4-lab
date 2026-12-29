@@ -2,7 +2,8 @@
 
 Native Fedora Linux, Radeon RX 9070 XT 16 GB, Ryzen 7 9700X and 32 GB DDR5.
 All rates are tokens per second. Context is configured capacity. The short prompts
-do not measure speed at the end of the window.
+do not measure speed at the end of the window. For graded multi-turn agentic results
+and coding/prose speeds across all profiles, see [opencode-eval.md](opencode-eval.md).
 
 - **Low** and **Direct** are medians for the same three Python prompts. Low includes reasoning. Direct minimizes it using the [settings below](#direct-answers). **Visible** counts low-effort replies that reached answer text within 512 tokens. We measured throughput without grading the answers.
 - **Prefill** is the total prompt tokens divided by combined time to first streamed text for one code and one documentation input. This includes local API overhead.

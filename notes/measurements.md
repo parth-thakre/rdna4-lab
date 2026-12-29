@@ -4,6 +4,7 @@ The detail behind the main [`README.md`](../README.md): how each profile and pat
 
 ## Contents
 
+- [OpenCode v2.6.7 real-work evaluation across 17 configurations, 2026-12-29](opencode-eval.md)
 - [Short speed tests for the Linux presets, 2026-12-27](quick-speed.md)
 - [Live ablation checks](#live-ablation-checks)
 - [Glimmer decoding and concurrency](#glimmer-decoding-and-concurrency)
