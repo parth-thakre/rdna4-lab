@@ -62,7 +62,7 @@ from companion import MODEL_ALIAS, ApiError  # noqa: E402
 from companion.apps import Apps  # noqa: E402
 from companion.detect import System, choose_models_dir, list_folder  # noqa: E402
 from companion.diagnostics import Diagnostics  # noqa: E402
-from companion.jobs import FINISHED, Jobs  # noqa: E402
+from companion.jobs import FINISHED, JobFailed, Jobs  # noqa: E402
 from companion.models import Models  # noqa: E402
 from companion.pause import GameHook  # noqa: E402
 from companion.profiles import Catalog  # noqa: E402
@@ -101,6 +101,17 @@ class CompanionState(tabby_telemetry.TelemetryState):
         self.games = GameHook(self.models, self.store.root)
         self.diagnostics = Diagnostics(self.models, self.apps, 0)  # the port is known once the server listens
         self._bar_thread: threading.Thread | None = None
+
+    def search_endpoint(self):
+        search = self.apps.searxng
+        if search.external_url:
+            return search.external_url
+        try:
+            if search.rec.get("port") and search.is_running():
+                return search.url
+        except (ApiError, JobFailed):
+            pass
+        return None
 
     def _secret_values(self) -> list[str]:
         """What to keep out of job logs and reports."""
@@ -354,7 +365,7 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
                 self.state.models.gate.leave(self._ticket)
                 self._ticket = None  # the connection may bring more requests
         try:
-            super()._read_request_body()  # else the client may see a lost connection instead of the answer
+            super()._read_request_body(64 * 1024**2 if self._agent_route() else None)
         except tabby_telemetry.BadRequestBody:
             self.close_connection = True
         self._send_paused(reason)
@@ -365,9 +376,20 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
             raise CutOff
         return body
 
+    def _agent_paused(self) -> str | None:
+        if self._ticket is not None and not self.state.models.gate.valid(self._ticket):
+            return self.state.models.refusal() or "The model was paused during this request. Try again."
+        return None
+
     def _send_paused(self, reason: str) -> None:
         # OpenAI's and Anthropic's clients would try again by themselves, which can't help
-        self._send_json(503, self._paused_error(reason), {"X-Should-Retry": "false", "Cache-Control": "no-store"})
+        body = self._paused_error(reason)
+        if self._agent_route():
+            path = urllib.parse.urlsplit(self.path).path
+            run = tabby_telemetry.RUN_PATH_RE.match(path)
+            body = tabby_telemetry.agent_api.error(run[2] if run else path, 503, reason)
+            body["error"]["code"] = "model_paused"
+        self._send_json(503, body, {"X-Should-Retry": "false", "Cache-Control": "no-store"})
 
     @staticmethod
     def _paused_error(reason: str) -> dict[str, Any]:
@@ -426,7 +448,24 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
         return usage_bar(self.state, self.state.models)
 
     def get_apps(self, query: dict[str, list[str]]) -> Any:
-        return self.state.apps.list(trusted=self._has_token())  # it may hold a password
+        data = self.state.apps.list(trusted=self._has_token())  # it may hold a password
+        for app in data["apps"]:
+            if app["id"] == "searxng":
+                app["agent_search"] = bool(self.state.agent_search)
+        return data
+
+    def post_agent_search(self, body, query):
+        if type(body.get("enabled")) is not bool:
+            raise ApiError("bad_request", "Set enabled to true or false.")
+        if body["enabled"]:
+            url = self.state.search_endpoint()
+            if not url or body.get("url") != url:
+                raise ApiError("conflict", "Start or connect SearXNG and check its address before enabling search.")
+            # Permission is for this service and this run of the companion only.
+            self.state.agent_search = lambda: url if self.state.search_endpoint() == url else None
+        else:
+            self.state.agent_search = None
+        return {"enabled": bool(self.state.agent_search)}
 
     def get_jobs(self, query: dict[str, list[str]]) -> Any:
         return {"jobs": self.state.jobs.list()}
@@ -552,7 +591,10 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
         return 202, {"job_id": job.id}
 
     def post_app(self, body: dict[str, Any], query: dict[str, list[str]], app_id: str, action: str) -> Any:
-        return self.state.apps.act(app_id, action, body, dry_run=query.get("dry_run") == ["1"])
+        result = self.state.apps.act(app_id, action, body, dry_run=query.get("dry_run") == ["1"])
+        if app_id == "searxng" and action in ("stop", "connect", "disconnect"):
+            self.state.agent_search = None
+        return result
 
 
 H = CompanionHandler
@@ -583,6 +625,7 @@ ROUTES: list[Route] = [
         ("POST", r"/api/diagnostics/run", H.post_diagnostics),
         ("GET", r"/api/diagnostics/([0-9a-f]{32})", H.get_report),
         ("GET", r"/api/apps", H.get_apps),
+        ("POST", r"/api/apps/searxng/agent_search", H.post_agent_search),
         ("POST", r"/api/apps/([\w-]+)/(\w+)", H.post_app),
     )
 ]

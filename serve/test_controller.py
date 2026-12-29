@@ -446,7 +446,9 @@ class ServerCase(TempCase):
 
 
 class SecurityTest(ServerCase):
-    CHANGES = ("/api/models/glimmer-256k/ablation", "/api/system/onboarding", "/api/models/qwen4-256k/start", "/api/models/stop", "/api/models/pause", "/api/models/resume", "/api/game/start", "/api/apps/open-webui/install", "/api/system/launch-code")
+    CHANGES = ("/api/models/glimmer-256k/ablation", "/api/system/onboarding", "/api/models/qwen4-256k/start", "/api/models/stop",
+               "/api/models/pause", "/api/models/resume", "/api/game/start", "/api/apps/open-webui/install", "/api/system/launch-code",
+               "/api/protection", "/api/requests/req-0123456789ab/stop")
 
     def assert_refused(self, want: int, code: str, *args: Any, **kw: Any) -> None:
         status_, headers, raw = self.request(*args, **kw)
@@ -757,6 +759,11 @@ class PauseTest(ServerCase):
 
         code, headers, raw = self.request("POST", "/v1/chat/completions", self.CHAT, token=False)
         self.assertEqual((code, headers["X-Should-Retry"], json.loads(raw)["error"]["code"]), (503, "false", "model_paused"))
+        for path in ("/v1/responses", "/run/game/v1/messages"):
+            code, headers, raw = self.request("POST", path, self.CHAT, token=False)
+            self.assertEqual((code, headers["X-Should-Retry"], json.loads(raw)["error"]["code"]), (503, "false", "model_paused"))
+            if path.endswith("/messages"):
+                self.assertEqual(json.loads(raw)["type"], "error")
         self.assertEqual(self.get("/v1/models")["data"][0]["status"], "paused")
         self.assertEqual(self.get("/api/logs")["requests"], [])
         self.assertEqual(Store(self.state.store.root).get("paused")["env"]["SPLIT"], "170", "survives a restart")

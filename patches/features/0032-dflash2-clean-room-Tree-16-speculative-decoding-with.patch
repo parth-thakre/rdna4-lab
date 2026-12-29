@@ -1,4 +1,4 @@
-From 2594f7990d5150bc89e45c6307ef881fadb705ec Mon Sep 17 00:00:00 2001
+From 9ff147744e890c6b5b5da87fb0662a8c49f69479 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 14:11:54 +0530
 Subject: [PATCH 32/46] dflash2: clean-room Tree-16 speculative decoding with
@@ -26,20 +26,20 @@ Clean-room MIT implementation of 16-node tree speculative decoding for DFlash-2:
  exllamav3/exllamav3_ext/bindings.cpp       |    2 +
  exllamav3/exllamav3_ext/dflash2.cu         |  458 ++++++++
  exllamav3/exllamav3_ext/dflash2.cuh        |   25 +
- exllamav3/generator/generator.py           |  507 ++++++++-
+ exllamav3/generator/generator.py           |  515 ++++++++-
  exllamav3/generator/job.py                 |    6 +
  exllamav3/modules/arch_specific/dflash2.py |   78 +-
  exllamav3/util/tree.py                     |  301 ++++++
  tests/test_dflash2_tree16.py               | 1136 ++++++++++++++++++++
- 9 files changed, 2510 insertions(+), 21 deletions(-)
+ 9 files changed, 2515 insertions(+), 24 deletions(-)
  create mode 100644 exllamav3/util/tree.py
  create mode 100644 tests/test_dflash2_tree16.py
 
 diff --git a/exllamav3/architecture/dflash2.py b/exllamav3/architecture/dflash2.py
-index 34721397..e9052f49 100644
+index 66af40ac..51f08de7 100644
 --- a/exllamav3/architecture/dflash2.py
 +++ b/exllamav3/architecture/dflash2.py
-@@ -415,6 +415,7 @@ class DFlash2Model(Model):
+@@ -419,6 +419,7 @@ class DFlash2Model(Model):
  
          sh = getattr(lm, "sparse_head", None)
          flag = params.get("sparse_head") if sh is not None else None
@@ -47,7 +47,7 @@ index 34721397..e9052f49 100644
          # A subset smaller than the selector's top-k would hand it empty candidate slots: dense until it grows
          if flag is True and sh.ready and sh.n_active >= self.selector.top_k:
              # Draft-only sparse vocabulary subset: its top-k candidates go through the same selector walk
-@@ -424,6 +425,13 @@ class DFlash2Model(Model):
+@@ -428,6 +429,13 @@ class DFlash2Model(Model):
                  head_softcap = not raw, head_pre_scale = not raw_unscaled, vocab_size = vocab_size,
              )
              if cands.shape[-1] == self.selector.top_k:
@@ -60,8 +60,8 @@ index 34721397..e9052f49 100644
 +                    return toks
                  out, confidence = self.selector.walk_candidates(
                      to_device(state[:, 1:], dev), to_device(unary, dev), to_device(cands, dev), anchor,
-                     return_confidence = export_conf,
-@@ -438,6 +446,16 @@ class DFlash2Model(Model):
+                     return_confidence = export_conf, **ds_kw,
+@@ -444,6 +452,16 @@ class DFlash2Model(Model):
              full_ids = torch.argmax(logits[:, 1:, :vocab_size], dim = -1)
              sparse_ids, _ = sh.argmax(lm.prepare_for_device(state[:, 1:].half(), params))
              sh.record_probe(full_ids, sparse_ids)
@@ -79,13 +79,13 @@ index 34721397..e9052f49 100644
          # the generator consumes. The head's padded width, the output multiplier and the
          # softcap (Gemma-class targets) are handled inside the selector's top-k. The state
 diff --git a/exllamav3/exllamav3_ext/bindings.cpp b/exllamav3/exllamav3_ext/bindings.cpp
-index 2d560c6a..0f398922 100644
+index 7171f487..e73c81da 100644
 --- a/exllamav3/exllamav3_ext/bindings.cpp
 +++ b/exllamav3/exllamav3_ext/bindings.cpp
-@@ -436,7 +436,9 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
- 
-     m.def("dflash2_dynconv", &dflash2_dynconv, "dflash2_dynconv");
-     m.def("dflash2_selector_walk", &dflash2_selector_walk, "dflash2_selector_walk");
+@@ -443,7 +443,9 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
+           py::arg("anchor"), py::arg("out"), py::arg("conf"),
+           py::arg("inv_temp") = py::none(), py::arg("minp_log") = py::none(),
+           py::arg("out_probs") = py::none(), py::arg("seed") = 0);
 +    m.def("dflash2_selector_tree", &dflash2_selector_tree, "dflash2_selector_tree");
      m.def("dflash2_topk", &dflash2_topk, "dflash2_topk");
 +    m.def("compact_kv_rows_batched", &compact_kv_rows_batched, "compact_kv_rows_batched");
@@ -93,10 +93,10 @@ index 2d560c6a..0f398922 100644
      m.def("dspark_write_rows", &dspark_write_rows, "dspark_write_rows");
      m.def("paged_kv_cache_update", &paged_kv_cache_update, "paged_kv_cache_update");
 diff --git a/exllamav3/exllamav3_ext/dflash2.cu b/exllamav3/exllamav3_ext/dflash2.cu
-index d0cab9c4..8190b892 100644
+index e56f690b..0e1eb3e7 100644
 --- a/exllamav3/exllamav3_ext/dflash2.cu
 +++ b/exllamav3/exllamav3_ext/dflash2.cu
-@@ -553,3 +553,461 @@ void dflash2_topk
+@@ -616,3 +616,461 @@ void dflash2_topk
      #undef LAUNCH
      cuda_check(cudaPeekAtLastError());
  }
@@ -559,10 +559,10 @@ index d0cab9c4..8190b892 100644
 +    cuda_check(cudaPeekAtLastError());
 +}
 diff --git a/exllamav3/exllamav3_ext/dflash2.cuh b/exllamav3/exllamav3_ext/dflash2.cuh
-index 2263eec2..7c96592d 100644
+index 71e42027..dd5845c1 100644
 --- a/exllamav3/exllamav3_ext/dflash2.cuh
 +++ b/exllamav3/exllamav3_ext/dflash2.cuh
-@@ -33,3 +33,28 @@ void dflash2_topk
+@@ -37,3 +37,28 @@ void dflash2_topk
      at::Tensor& values,
      at::Tensor& indices
  );
@@ -592,10 +592,10 @@ index 2263eec2..7c96592d 100644
 +    const at::Tensor& dst_rows
 +);
 diff --git a/exllamav3/generator/generator.py b/exllamav3/generator/generator.py
-index 00bc6ad4..dbe80216 100644
+index f85d3d88..e592a384 100644
 --- a/exllamav3/generator/generator.py
 +++ b/exllamav3/generator/generator.py
-@@ -32,6 +32,8 @@ import threading
+@@ -34,6 +34,8 @@ import threading
  from collections import deque
  from ..tokenizer import MMEmbedding
  from ..util import profile_opt
@@ -604,7 +604,7 @@ index 00bc6ad4..dbe80216 100644
  
  # Test hook: True forces the per-position serial speculative-window readback instead of the batched
  # (launch-all-samplers, one pinned stage, one synchronize) path
-@@ -483,6 +485,7 @@ class Generator:
+@@ -493,6 +495,7 @@ class Generator:
          # leaving the calibrator inert
          self.draft_calibrator = None
          self._draft_conf_round = None
@@ -612,7 +612,7 @@ index 00bc6ad4..dbe80216 100644
          if self.dynamic_draft and self.draft_model is not None:
              if draft_confidence is None:
                  low_step_cost = (
-@@ -1512,16 +1515,118 @@ class Generator:
+@@ -1610,16 +1613,118 @@ class Generator:
          return self.draft_ids_pinned[:, :window]
  
  
@@ -731,10 +731,13 @@ index 00bc6ad4..dbe80216 100644
              max_seq_len = max(
                  max_seq_len,
                  job.get_max_seq_len() + window + 1,
-@@ -1577,12 +1682,26 @@ class Generator:
+@@ -1675,9 +1780,21 @@ class Generator:
              params["recurrent_states"] = [job.recurrent_state.draft for job in self.active_jobs if job.is_prefill_done()]
          if self.draft_calibrator is not None:
              params["export_draft_conf"] = True
+-        draft_sample = self._build_draft_sample()
+-        if draft_sample is not None:
+-            params["draft_sample"] = draft_sample
 +        tree_cfg = self._dflash2_tree_config(ready_jobs, window)
 +        if tree_cfg is not None:
 +            # Invalidate revertibility on every physical page the native draft block can write
@@ -745,12 +748,18 @@ index 00bc6ad4..dbe80216 100644
 +            for pg_i in range(pg0, min(pg1 + 1, len(t_seq.allocated_pages))):
 +                t_seq.allocated_pages[pg_i].can_revert = False
 +            params["dflash2_tree"] = tree_cfg
++        else:
++            # Tree rounds sample visited target rows directly, without a linear proposal.
++            draft_sample = self._build_draft_sample()
++            if draft_sample is not None:
++                params["draft_sample"] = draft_sample
          params["sparse_head"] = self._sparse_flag
          out_state = self.draft_model.forward(
              input_ids = batch_ids,
-             params = params,
+@@ -1685,6 +1802,10 @@ class Generator:
          )
          new_ids = self.draft_model.sample_from_state(out_state, params)
+         raw_len = new_ids.shape[1]
 +        draft_tree = params.get("draft_tree")
 +        if draft_tree is not None:
 +            self._draft_tree_round = draft_tree
@@ -758,16 +767,16 @@ index 00bc6ad4..dbe80216 100644
  
          # Draft models with a confidence head cap the usable draft length per round;
          # 0 means no draft position cleared the threshold, so skip drafting entirely
-@@ -1981,6 +2100,8 @@ class Generator:
-     def iterate_gen(self, results: list, draft_tokens: torch.Tensor | None = None):
-         mtp_stepped = getattr(self, "_mtp_stepped", False)
-         self._mtp_stepped = False
+@@ -2131,6 +2252,8 @@ class Generator:
+         self._draft_probs = None
+         hybrid_skipped_draft = getattr(self, "_hybrid_skipped_draft", False)
+         self._hybrid_skipped_draft = False
 +        tree_round = getattr(self, "_draft_tree_round", None)
 +        self._draft_tree_round = None
  
          # Get shape of active batch
          # Only jobs that have finished prefill can participate in token generation. The maximum sequence length
-@@ -2056,7 +2177,40 @@ class Generator:
+@@ -2206,7 +2329,40 @@ class Generator:
          ext.generator_stage_decode(
              arena[0], max_pages_batch, seq_bi, seq_kvp, seq_rope, batch_ids, dec_ids, dec_pages, dec_offsets
          )
@@ -809,7 +818,7 @@ index 00bc6ad4..dbe80216 100644
              input_ids_list = []
              for job in batch_jobs:
                  input_ids_list += job.get_input_ids_list(draft_tokens, len(input_ids_list), add_to_cache = True)
-@@ -2100,6 +2254,10 @@ class Generator:
+@@ -2250,6 +2406,10 @@ class Generator:
              "moe_cpu_defer_health": True,
          }
          self._upload_arena(arena, batch_size, max_pages_batch, use_offsets, params)
@@ -820,7 +829,7 @@ index 00bc6ad4..dbe80216 100644
          if self.prev_ids:
              params["prev_ids"] = prev_ids([seq for job in batch_jobs for seq in job.sequences], seq_kvp, self.prev_ids)
          if self.draft_model:
-@@ -2170,13 +2328,299 @@ class Generator:
+@@ -2320,13 +2480,299 @@ class Generator:
                      r -= rp
              return num_rejected
  
@@ -1121,7 +1130,7 @@ index 00bc6ad4..dbe80216 100644
              # Single-token results stage through one pinned buffer and one synchronize, so the
              # batch pays one launch-to-readback round trip instead of one per job
              pinned = self.sample_pinned
-@@ -2514,24 +2958,47 @@ class Generator:
+@@ -2734,24 +3180,47 @@ class Generator:
          # Accept new target_hidden if DFlash. DFlash draft models can update their cache from target-model hidden
          # states for the tokens accepted above, keeping draft and target cache layouts aligned.
          if self.dflash_draft:
@@ -1188,7 +1197,7 @@ index 00bc6ad4..dbe80216 100644
          # Accept new target_hidden if MTP. MTP draft models can update their cache from target-model hidden
          # states for the tokens accepted above, keeping draft and target cache layouts aligned.
 diff --git a/exllamav3/generator/job.py b/exllamav3/generator/job.py
-index 943f0117..d2591cff 100644
+index ae2439ea..3a599414 100644
 --- a/exllamav3/generator/job.py
 +++ b/exllamav3/generator/job.py
 @@ -666,6 +666,12 @@ class Job:
@@ -1205,10 +1214,10 @@ index 943f0117..d2591cff 100644
          old_hash = page.phash
  
 diff --git a/exllamav3/modules/arch_specific/dflash2.py b/exllamav3/modules/arch_specific/dflash2.py
-index d1773b1a..f3c7ad56 100644
+index 901def43..1a33629a 100644
 --- a/exllamav3/modules/arch_specific/dflash2.py
 +++ b/exllamav3/modules/arch_specific/dflash2.py
-@@ -389,7 +389,8 @@ class DFlash2Selector(Module):
+@@ -390,7 +390,8 @@ class DFlash2Selector(Module):
          cuda = ext.HAS_DFLASH2 and hidden.is_cuda and self.pred_codebook.dtype in (torch.half, torch.bfloat16)
          if cuda and self.top_k in (8, 16, 32) and logits.stride(-1) == 1:
              tbuf = self._topk_bufs
@@ -1218,8 +1227,8 @@ index d1773b1a..f3c7ad56 100644
              if tbuf is None or tbuf[0] != key:
                  unary = torch.empty((bsz, rows, self.top_k), dtype = torch.float, device = hidden.device)
                  cands = torch.empty((bsz, rows, self.top_k), dtype = torch.long, device = hidden.device)
-@@ -448,3 +449,78 @@ class DFlash2Selector(Module):
-             confidence.append(score)
+@@ -481,3 +482,78 @@ class DFlash2Selector(Module):
+             draft_sample["out_probs"] = (cands, torch.stack(prob_steps, dim = 1))
          out = torch.stack(path, dim = 1)
          return out, (torch.stack(confidence, dim = 1) if return_confidence else None)
 +

@@ -1,4 +1,4 @@
-From 30083478f38ed53fb97fa55a6a9cd4ddde65919b Mon Sep 17 00:00:00 2001
+From 2116ddedd032e75382ece448cfa652044e4195ab Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 14:03:32 +0530
 Subject: [PATCH 26/46] Phase 5.1: fix CUDA memops abort deadlock in watchdog
@@ -10,19 +10,19 @@ Subject: [PATCH 26/46] Phase 5.1: fix CUDA memops abort deadlock in watchdog
 - Generator.iterate() (generator.py): broaden _clear_moe_cpu_hot() try/finally across the entire iterate() body so early checkpoint/pipeline failures and late visualizer/write_behind failures also clear hot-poll
 - Regression tests: add watchdog latched-abort + memop-chain unblock test, wconsumed_ev failure poison test, flat metadata + malformed counts tests, and early/late iterate() hot-poll cleanup tests
 ---
- exllamav3/generator/generator.py          | 171 +++++++++++-----------
+ exllamav3/generator/generator.py          | 169 +++++++++++-----------
  exllamav3/model/moe_cpu_host.py           |  61 ++++++--
  exllamav3/modules/block_sparse_mlp_cpu.py |  52 +++++--
  tests/generator/test_verify_sync.py       |  50 +++++++
  tests/moe_cpu/test_moe_split_safety.py    | 116 +++++++++++++++
  tests/moe_cpu/test_split_balance.py       |  84 +++++++++++
- 6 files changed, 427 insertions(+), 107 deletions(-)
+ 6 files changed, 426 insertions(+), 106 deletions(-)
 
 diff --git a/exllamav3/generator/generator.py b/exllamav3/generator/generator.py
-index 3d1c4d30..00bc6ad4 100644
+index 6d81fc1c..f85d3d88 100644
 --- a/exllamav3/generator/generator.py
 +++ b/exllamav3/generator/generator.py
-@@ -823,77 +823,76 @@ class Generator:
+@@ -833,76 +833,75 @@ class Generator:
              }
          """
  
@@ -141,11 +141,10 @@ index 3d1c4d30..00bc6ad4 100644
  
 -        # Generation with draft model, with the draft window trimmed to the row ceiling (draft_max_rows)
 -        self._mtp_stepped = False
+-        self._draft_probs = None
+-        self._hybrid_skipped_draft = False
 -        draft_window = self.row_limited(self.num_draft_tokens) if self.draft_model else 0
 -        round_start = None
--        if self.sparse_head is not None and draft_window > 0:
--            self._sparse_flag = self.sparse_head.round_flag()
--            round_start = time.perf_counter()
 -        gen_ok = False
 -        try:
 +            # Recurrent checkpoints
@@ -160,15 +159,14 @@ index 3d1c4d30..00bc6ad4 100644
 +
 +            # Generation with draft model, with the draft window trimmed to the row ceiling (draft_max_rows)
 +            self._mtp_stepped = False
++            self._draft_probs = None
++            self._hybrid_skipped_draft = False
 +            draft_window = self.row_limited(self.num_draft_tokens) if self.draft_model else 0
 +            round_start = None
-+            if self.sparse_head is not None and draft_window > 0:
-+                self._sparse_flag = self.sparse_head.round_flag()
-+                round_start = time.perf_counter()
-             if self.draft_model and draft_window > 0:
-                 if self.mtp_draft:
-                     # The main model's CPU MoE worker stays hot through the draft, the head's until it ends
-@@ -939,25 +938,25 @@ class Generator:
+             draft_tokens = None
+ 
+             # Pre-draft hybrid fast path: when all active jobs have a qualifying BC_SAM continuation
+@@ -963,25 +962,25 @@ class Generator:
                  )
  
              self.iterate_gen(results, draft_tokens)
@@ -318,7 +316,7 @@ index 07a9e141..e377b82e 100644
              try:
                  if self.started and self.shm is not None:
 diff --git a/exllamav3/modules/block_sparse_mlp_cpu.py b/exllamav3/modules/block_sparse_mlp_cpu.py
-index 6cf3f21c..7eb3811a 100644
+index 7c1c083e..7d65ee4b 100644
 --- a/exllamav3/modules/block_sparse_mlp_cpu.py
 +++ b/exllamav3/modules/block_sparse_mlp_cpu.py
 @@ -73,9 +73,30 @@ _RECENT_WEIGHT = 0.3
@@ -388,7 +386,7 @@ index 6cf3f21c..7eb3811a 100644
              continue
          tot = float(sum(counts))
          if tot <= 0.0:
-@@ -1237,10 +1268,13 @@ class BlockSparseMLP_CPU:
+@@ -1241,10 +1272,13 @@ class BlockSparseMLP_CPU:
          counts = None
          if not self.tid2eid_key:
              stats_path = os.environ.get("EXL3_MOE_CPU_SPLIT_STATS")

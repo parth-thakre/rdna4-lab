@@ -1,4 +1,4 @@
-From 7fc437a5984683be8b7e2d65aca65631205f97bc Mon Sep 17 00:00:00 2001
+From ae888ff20ec2ea833e1fa0fff4be269d9433db08 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 04:23:05 +0530
 Subject: [PATCH 17/46] mlp: use fused ext.clamped_relu2_mul for rows > 1 and
@@ -85,7 +85,7 @@ index 358b4afe..45bab1f2 100644
          r = clamp_half2_to_finite(r);
          ((half2*) z)[idx] = r;
 diff --git a/exllamav3/modules/mlp.py b/exllamav3/modules/mlp.py
-index c4bf5f43..479e2428 100644
+index 2f099adf..62a35fdd 100644
 --- a/exllamav3/modules/mlp.py
 +++ b/exllamav3/modules/mlp.py
 @@ -354,7 +354,13 @@ class MLP(Module):

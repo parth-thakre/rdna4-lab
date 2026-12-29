@@ -1,4 +1,4 @@
-From f1515b4d55ac389b77c99ed4504a330bb199abc7 Mon Sep 17 00:00:00 2001
+From d35498db88edf3f0edfeba855b18f0c77da70f2f Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 00:47:39 +0530
 Subject: [PATCH 02/46] ROCm: gfx12 WMMA multi-row GEMV (2-32 rows, including
@@ -14,10 +14,10 @@ raising EXL3_GEMV_MAX_M default ceiling to 32 rows for batched speculative verif
  3 files changed, 432 insertions(+), 10 deletions(-)
 
 diff --git a/exllamav3/exllamav3_ext/quant/exl3_gemm.cu b/exllamav3/exllamav3_ext/quant/exl3_gemm.cu
-index a2cc76bc..3895ceb1 100644
+index d0bed11f..214bffad 100644
 --- a/exllamav3/exllamav3_ext/quant/exl3_gemm.cu
 +++ b/exllamav3/exllamav3_ext/quant/exl3_gemm.cu
-@@ -231,9 +231,9 @@ int exl3_gemm_gr
+@@ -234,9 +234,9 @@ int exl3_gemm_gr
      }
  
  #if defined(USE_ROCM)
@@ -29,7 +29,7 @@ index a2cc76bc..3895ceb1 100644
          && (!half_k || exl3_rocm_half_gemv_enabled()))
      {
          if (exl3_gemv_multirow_try_launch
-@@ -985,8 +985,8 @@ int exl3_mgemm_gr
+@@ -988,8 +988,8 @@ int exl3_mgemm_gr
  
  #if defined(USE_ROCM)
      // RDNA: the plain-launch multi-matrix GEMVs (rocm/quant/exl3_gemv_multirow_rdna.cu, exl3_mgemv_rdna.cu)

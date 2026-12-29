@@ -1,4 +1,4 @@
-From 6b1cd7cb1241f17c6f74a889ffd01d33d10bcb05 Mon Sep 17 00:00:00 2001
+From 993bff49491736eef04097ff0c8ba6375d045b23 Mon Sep 17 00:00:00 2001
 From: lazm0 <359418609+lazm0@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 15:37:21 +0530
 Subject: [PATCH 30/46] rocm: 32-bit funnel-shift unpack for 3 bpw in the gfx12

@@ -39,7 +39,7 @@ Open **Apps → Client setup** for configuration files that follow the running m
 <details>
 <summary>View the Health screen</summary>
 
-![The Health screen shows storage, free video memory, the CPU and GPU, and the container engine in the demo.](images/companion-health.png)
+![The Health screen shows storage, loop protection limits, and hardware checks in the demo. The side panel has a Stop button next to the running request.](images/companion-health.png)
 
 </details>
 
@@ -91,6 +91,122 @@ In **Apps**, you can connect an existing Open WebUI instance, add SearXNG for se
 ![The Apps screen with Open WebUI running and an existing Executor.sh installation.](images/companion-apps.png)
 
 Use **Local API** in the sidebar to copy the connection details. For OpenAI-compatible clients, set the base URL to `http://127.0.0.1:8097/v1` and the model to `exl3-local`. RDNA4 Lab routes requests to the active model. The [standalone server](setup.md#calling-the-api) on port 8096 uses each model's own ID.
+
+### Codex and Claude Code
+
+Start a model with tools enabled. In **Apps → Client setup**, select **RDNA4 Lab**, choose **Codex CLI** or **Claude Code** and copy the profile or command. **Check server** tests the selected route. Both use the built-in proxy on port 8097. No LiteLLM process or cloud API key is needed.
+
+For the default 128k Desktop preset, save this as `~/.codex/rdna4.config.toml` and run `codex -p rdna4`.
+
+```toml
+model_provider = "rdna4"
+model = "exl3-local"
+model_context_window = 130816
+web_search = "disabled"
+
+[model_providers.rdna4]
+name = "RDNA4 Lab"
+base_url = "http://127.0.0.1:8097/v1"
+wire_api = "responses"
+```
+
+Claude Code appends `/v1/messages` itself. Run this in a shell to keep the settings local to that session.
+
+```bash
+env -u ANTHROPIC_API_KEY \
+  ANTHROPIC_BASE_URL=http://127.0.0.1:8097 \
+  ANTHROPIC_AUTH_TOKEN=local \
+  ANTHROPIC_MODEL=exl3-local \
+  ANTHROPIC_DEFAULT_HAIKU_MODEL=exl3-local \
+  CLAUDE_CODE_MAX_CONTEXT_TOKENS=130816 \
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+  ENABLE_TOOL_SEARCH=false \
+  claude
+```
+
+Both clients can warn about the unfamiliar model name. Copy the settings again after changing context size. If your server requires a key, select **Required** in Client setup. Use the model server’s API key in `TABBY_API_KEY`, never the Lab control token. The proxy passes caller credentials through. Client tools, including web tools, still run under the client’s permissions and may use the network.
+
+Both routes accept JSON or streaming SSE, report usage and translate client tools and their results to Chat Completions. A client function runs under that client’s permissions. A function named `web_search` is still a client function. Only the separately declared server tool below can ask Lab to search.
+
+- **Screenshots** work on a loaded vision profile. Try `codex exec -p rdna4 -i screenshot.png -- "Describe this screenshot"` or ask Claude Code to read a local PNG. The proxy accepts inline base64 PNG, JPEG, GIF and WebP in user messages and tool results. It rejects remote URLs and file IDs. The encoded limit is 28 MB per image and 64 MiB for the whole request.
+- **Structured replies** use `text.format` in Responses or `output_config.format` in Messages. Codex also accepts `codex exec -p rdna4 --output-schema schema.json "Return the result"`. See [local SDK examples](#local-sdk-examples).
+- **Thinking** uses the local model’s reasoning channel. Responses maps `reasoning.effort` to the template and emits `reasoning_text` in a reasoning item. Messages accepts `thinking.type` set to `adaptive`, `enabled` with a token budget, or `disabled`, and `output_config.effort`. Claude Code can request `display: "omitted"`. Without a request for visible reasoning, the proxy keeps it out of the reply. Effort names, budget enforcement and the ability to disable thinking depend on the backend and model. Local reasoning is plain text. There is no separate generated summary, provider encryption or signature. The required Messages signature field is empty.
+- **History** stays with the client by default. Replay Responses output items or Messages content blocks, including reasoning and tool results. For Responses, explicitly use `store=True` to keep a turn in proxy memory and pass its ID as `previous_response_id` on the next call. Repeat `store=True` on each turn you want to continue. Resend top-level instructions and tools. History expires after ten minutes or on restart, with earlier eviction above 128 entries or 32 MiB total and an 8 MiB limit per transcript. It is scoped to the requested model name and caller credentials. Clients without keys share one scope, so keep response IDs private. There is no persistent conversation or background job service.
+- **Counts and caching** use the local tokenizer via `POST /v1/responses/input_tokens` and `POST /v1/messages/count_tokens`. Template and generation markers can make counts differ from final usage. TabbyAPI receives a caller-scoped digest of `prompt_cache_key` as its cache salt. The backend manages prefix reuse. Messages accepts ephemeral cache hints without reserving breakpoints or guaranteeing a TTL. Usage reports cache reads when available. A zero in Responses reasoning or cache-write counts can mean the server omitted that detail.
+
+### Local SDK examples
+
+Use `openai` or `anthropic` with the companion. Replace `local` with the model server key if required. Neither SDK needs a cloud account.
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:8097/v1", api_key="local")
+schema = {
+    "type": "object", "properties": {"answer": {"type": "integer"}},
+    "required": ["answer"], "additionalProperties": False,
+}
+reply = client.responses.create(
+    model="exl3-local", input="Return 42 under the key answer.",
+    reasoning={"effort": "low"}, max_output_tokens=1024,
+    text={"format": {"type": "json_schema", "name": "result", "schema": schema, "strict": True}},
+)
+print(reply.output_text)
+```
+
+```python
+import base64
+from pathlib import Path
+from anthropic import Anthropic
+
+client = Anthropic(base_url="http://127.0.0.1:8097", api_key="local")
+image = base64.b64encode(Path("screenshot.png").read_bytes()).decode()
+with client.messages.stream(
+    model="exl3-local", max_tokens=2048, thinking={"type": "enabled", "budget_tokens": 1024},
+    messages=[{"role": "user", "content": [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": image}},
+        {"type": "text", "text": "What is on the screen?"},
+    ]}],
+) as stream:
+    for text in stream.text_stream:
+        print(text, end="")
+```
+
+For structured Messages output use `output_config={"format": {"type": "json_schema", "schema": schema}}`. The proxy requests grammar decoding and buffers structured text until the final validation. A mismatched answer fails with HTTP 502 or a stream error. Check the finish status before parsing a token-limited answer. The proxy buffers tool arguments until the call completes, validates strict schemas and discards partial calls on a token limit. Messages reports a matched stop sequence only when the server identifies it. Otherwise a normal stop appears as `end_turn`.
+
+The local schema subset supports JSON types, objects (`properties`, `required`, `additionalProperties`), arrays (`items` and size limits), string lengths, numeric bounds, `enum`, `const`, `anyOf`, `oneOf`, `allOf` and nonrecursive local `$defs` references. Unsupported constraints such as `pattern`, `format` and external references fail before inference. The model server may have narrower grammar support.
+
+### Optional server web search
+
+1. In **Apps → SearXNG**, start the managed instance or connect one you trust with its JSON API enabled.
+2. Select **Enable agent search** and review the address. This lets local API clients send model-generated queries to that instance and its search engines until you disable it or quit Lab. Queries can contain sensitive context. Leave this off for private work.
+3. In the Codex profile change `web_search` to `"live"`, or pass `tools=[{"type": "web_search"}]` to Responses. For Messages pass `tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 1}]`.
+
+The proxy sends only the query and JSON format to SearXNG. It never forwards inference credentials, follows redirects or fetches result pages. It gives the model up to five titles, snippets and URLs per call, with a maximum of four sequential searches per request. Responses returns `web_search_call` items with sources. Messages returns `server_tool_use` and `web_search_tool_result` blocks with clear snippets and empty `encrypted_content`. Replay does not repeat the search. Cached-only search, domain and location filters, hosted code execution, file stores and other cloud tools are unavailable. The standalone collector has no search permission.
+
+Inspect `/api/status` for `agent_routes` and `agent_capabilities`. Activity records request metadata by default. Only the standalone collector’s explicit text logging option saves prompt and answer previews.
+
+## Stop a looping agent
+
+RDNA4 Lab watches Chat Completions, Responses and Messages on port 8097 for three kinds of loop. The same limits apply to Codex and Claude Code. Token counts are exempt. It ends only the stuck request. The model stays loaded and other requests carry on.
+
+| Limit | Default | What it catches |
+|:---|---:|:---|
+| **Repeated output** | 7 | A streamed reply that ends in the same block of text 7 times in a row. Blocks under 120 characters need 12 repeats, and those from 4,097 to 32,768 characters need 4. These change in proportion to the limit. The repetition must also be at least 1,600 characters long. |
+| **Identical tool calls** | 6 | The same tool call with the same result 6 times in a row, with no user message in between. Memory addresses and durations in the results are ignored. |
+| **Empty replies** | 4 | 4 replies in a row with no text and no tool call. Replies cut off by a `max_tokens` below 1,024 don’t count. |
+
+Change the limits under **Health → Loop protection**. They apply to the next request, with no restart, and 0 turns a check off. To stop a request yourself, use **Stop** next to it in the **GPU and activity** panel. This works while it's still reading the prompt, too.
+
+The agent gets an error that says why it was stopped. In OpenCode 2.6.7 that ends the turn without a retry. Send a new message to carry on. Stopped requests show the reason in **Activity**.
+
+The defaults come from the [OpenCode evaluation](../notes/opencode-eval.md#method). Some limits to know about:
+
+- An agent that polls with the same command and keeps getting the same answer looks like a loop. Raise **Identical tool calls** if yours does that.
+- Output that really does repeat, such as a long table of zeros, can be cut off. Raise **Repeated output** or turn it off for that work.
+- Repetition inside a tool call's arguments isn't checked, and neither is a reply that isn't streamed. You can still stop both by hand.
+- Requests sent straight to port 8096 aren't covered.
+- Clients leave empty replies out of the history they send. RDNA4 Lab remembers a salted hash of those conversations in memory for a minute, and never their text. It tells sessions apart by API key, client, run ID, session headers and the `user` field. If a client sends neither of the last two, separate runs of an identical prompt within that minute can count together. Give each its own [run ID](../dashboard/README.md#measuring-agents-and-evals) to avoid that.
 
 ## Pause for gaming
 

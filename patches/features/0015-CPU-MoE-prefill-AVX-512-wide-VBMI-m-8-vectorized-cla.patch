@@ -1,4 +1,4 @@
-From 9d2ebbaced36c686c26012d1f9acb3c93397e728 Mon Sep 17 00:00:00 2001
+From 740b563b1af6db1a3ce7406832e73f4c13d30ef9 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 03:52:59 +0530
 Subject: [PATCH 15/46] CPU MoE & prefill: AVX-512 wide VBMI (m<=8), vectorized

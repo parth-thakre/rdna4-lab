@@ -1,4 +1,4 @@
-From 996eb5d8d55c1307af3d0dde0b69760dbba89290 Mon Sep 17 00:00:00 2001
+From caaed8c91622979ad038cac611df53e37c867b77 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 13:36:23 +0530
 Subject: [PATCH 25/46] Phase 5: harden StagePool, fused RMSNorm, CPU-split
@@ -24,7 +24,7 @@ Resolves all 15 consolidated Astra 6.3 + Fable 5.2 audit findings on feat/rdna4-
  .../libtorch/gated_delta_net.cpp              |  24 +
  .../rocm/quant/exl3_gemv_kernel_rdna.cuh      |  12 +-
  exllamav3/exllamav3_ext/routing.cu            | 199 +++---
- exllamav3/generator/generator.py              | 123 ++--
+ exllamav3/generator/generator.py              | 149 +++--
  exllamav3/generator/job.py                    |   1 +
  exllamav3/model/model_ls.py                   |  15 +-
  exllamav3/model/moe_cpu_host.py               | 602 ++++++++++--------
@@ -32,18 +32,17 @@ Resolves all 15 consolidated Astra 6.3 + Fable 5.2 audit findings on feat/rdna4-
  exllamav3/modules/block_sparse_mlp_routing.py |   8 +-
  exllamav3/modules/hyperconnections.py         |   9 +-
  tests/generator/test_verify_sync.py           |  59 ++
- .../kernels/hyperconnections/test_wr_site.py  |  30 +
+ .../kernels/hyperconnections/test_wr_site.py  |  31 +
  tests/kernels/moe/test_rocm_moe_decode.py     | 107 ++++
  .../recurrent/test_gated_delta_rule.py        | 104 +++
  .../kernels/routing/test_routing_ds3_fused.py |  61 ++
- tests/modules/test_nemochonk_moe_early.py     |   1 -
  tests/moe_cpu/test_avx512_wide.py             |   9 +
  tests/moe_cpu/test_moe_split_safety.py        | 387 +++++++++++
  tests/moe_cpu/test_split_balance.py           |  48 ++
- 26 files changed, 1693 insertions(+), 485 deletions(-)
+ 25 files changed, 1707 insertions(+), 497 deletions(-)
 
 diff --git a/exllamav3/exllamav3_ext/bindings.cpp b/exllamav3/exllamav3_ext/bindings.cpp
-index 0572b887..4d5142d6 100644
+index eeacaf53..b835847f 100644
 --- a/exllamav3/exllamav3_ext/bindings.cpp
 +++ b/exllamav3/exllamav3_ext/bindings.cpp
 @@ -261,7 +261,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
@@ -963,10 +962,10 @@ index 5f081037..57d265d7 100644
  }
  
 diff --git a/exllamav3/generator/generator.py b/exllamav3/generator/generator.py
-index ca5a4361..3d1c4d30 100644
+index 01f964f9..6d81fc1c 100644
 --- a/exllamav3/generator/generator.py
 +++ b/exllamav3/generator/generator.py
-@@ -739,6 +739,24 @@ class Generator:
+@@ -749,6 +749,24 @@ class Generator:
              self.on_queue_drained()
  
  
@@ -991,7 +990,7 @@ index ca5a4361..3d1c4d30 100644
      @torch.inference_mode
      def iterate(self) -> list[dict]:
          """
-@@ -814,6 +832,7 @@ class Generator:
+@@ -824,6 +842,7 @@ class Generator:
              # reused these pages and state slots) and refuse to run
              self.pending_jobs.clear()
              self.active_jobs.clear()
@@ -999,20 +998,48 @@ index ca5a4361..3d1c4d30 100644
              raise RuntimeError(
                  "This Generator no longer owns its Cache: a newer Generator was created over the same "
                  "Cache. Close or discard the old Generator before creating a new one."
-@@ -873,55 +892,57 @@ class Generator:
-         if self.sparse_head is not None and draft_window > 0:
-             self._sparse_flag = self.sparse_head.round_flag()
-             round_start = time.perf_counter()
--        if self.draft_model and draft_window > 0:
+@@ -882,70 +901,72 @@ class Generator:
+         self._hybrid_skipped_draft = False
+         draft_window = self.row_limited(self.num_draft_tokens) if self.draft_model else 0
+         round_start = None
+-        draft_tokens = None
++        gen_ok = False
++        try:
++            draft_tokens = None
+ 
+-        # Pre-draft hybrid fast path: when all active jobs have a qualifying BC_SAM continuation
+-        # and the drafter can be skipped safely (draftless, DFlash, MTP, SoloSpec), bypass the neural draft pass
+-        if self.hybrid_draft_tokens and getattr(self, "_hybrid_can_skip_draft", False):
+-            H_pre = self.row_limited(self.hybrid_draft_tokens)
+-            if H_pre > 0:
+-                draft_tokens = self._try_pre_hybrid_gen(H_pre)
++            # Pre-draft hybrid fast path: when all active jobs have a qualifying BC_SAM continuation
++            # and the drafter can be skipped safely (draftless, DFlash, MTP, SoloSpec), bypass the neural draft pass
++            if self.hybrid_draft_tokens and getattr(self, "_hybrid_can_skip_draft", False):
++                H_pre = self.row_limited(self.hybrid_draft_tokens)
++                if H_pre > 0:
++                    draft_tokens = self._try_pre_hybrid_gen(H_pre)
+ 
+-        if draft_tokens is not None:
+-            if self.draft_model and self.mtp_draft:
+-                set_moe_cpu_hot(self.model.config, text = True, draft = False)
+-        elif self.draft_model and draft_window > 0:
+-            if self.sparse_head is not None:
+-                self._sparse_flag = self.sparse_head.round_flag()
+-                round_start = time.perf_counter()
 -            if self.mtp_draft:
 -                # The main model's CPU MoE worker stays hot through the draft, the head's until it ends
 -                set_moe_cpu_hot(self.model.config, text = True, draft = True)
 -                draft_tokens = self.iterate_draftmodel_mtp_gen(results, draft_window)
 -                set_moe_cpu_hot(self.model.config, text = True, draft = False)
 -            else:
-+        gen_ok = False
-+        try:
-+            if self.draft_model and draft_window > 0:
++            if draft_tokens is not None:
++                if self.draft_model and self.mtp_draft:
++                    set_moe_cpu_hot(self.model.config, text = True, draft = False)
++            elif self.draft_model and draft_window > 0:
++                if self.sparse_head is not None:
++                    self._sparse_flag = self.sparse_head.round_flag()
++                    round_start = time.perf_counter()
 +                if self.mtp_draft:
 +                    # The main model's CPU MoE worker stays hot through the draft, the head's until it ends
 +                    set_moe_cpu_hot(self.model.config, text = True, draft = True)
@@ -1074,13 +1101,13 @@ index ca5a4361..3d1c4d30 100644
 -                set_moe_cpu_hot(self.model.config, text = True, draft = False)
 -                self._decode_hot = True
 -
--        # Long suffix-match draft over the regular one, when a job is repeating its context
--        if self.hybrid_draft_tokens:
+-        # Post-draft hybrid fallback (for autoregressive drafters or partial-batch bsz > 1 matches)
+-        if self.hybrid_draft_tokens and not self._hybrid_skipped_draft:
 -            draft_tokens = self.iterate_hybrid_gen(
 -                draft_tokens, self.row_limited(self.hybrid_draft_tokens)
 -            )
-+            # Long suffix-match draft over the regular one, when a job is repeating its context
-+            if self.hybrid_draft_tokens:
++            # Post-draft hybrid fallback (for autoregressive drafters or partial-batch bsz > 1 matches)
++            if self.hybrid_draft_tokens and not self._hybrid_skipped_draft:
 +                draft_tokens = self.iterate_hybrid_gen(
 +                    draft_tokens, self.row_limited(self.hybrid_draft_tokens)
 +                )
@@ -1100,7 +1127,7 @@ index ca5a4361..3d1c4d30 100644
          if round_start is not None and draft_tokens is not None:
              # MTP drafts one token per head call; DFlash drafters take one head call for the whole block
              drafted = draft_tokens.shape[-1]
-@@ -951,6 +972,7 @@ class Generator:
+@@ -975,6 +996,7 @@ class Generator:
          RAM, in the tensor-parallel ranks too), the CPU page cache tier (cpu_cache_size of pinned memory),
          the pinned staging and draft buffers, and the filter thread pool.
          """
@@ -1108,7 +1135,7 @@ index ca5a4361..3d1c4d30 100644
          if self.pipeline is not None:
              self.pipeline.close()
              self.model.pipeline = None
-@@ -1152,6 +1174,7 @@ class Generator:
+@@ -1176,6 +1198,7 @@ class Generator:
          glibc is retaining from stash/offload churn (issue #277) — sub-threshold residue would otherwise sit
          in the arenas for the whole idle period.
          """
@@ -1116,7 +1143,7 @@ index ca5a4361..3d1c4d30 100644
          if self.sparse_head is not None:
              self.sparse_head.save_profile()
          if self.disk_page_cache is not None:
-@@ -1279,6 +1302,7 @@ class Generator:
+@@ -1347,6 +1370,7 @@ class Generator:
                  "block_table": block_index,
                  "cache": self.draft_cache,
                  "cache_seqlens": cache_seqlens,
@@ -1124,15 +1151,15 @@ index ca5a4361..3d1c4d30 100644
              }
              if draft_states is not None:
                  # One speculative pass over the drafted tokens, fed one step at a time; the round's
-@@ -1311,6 +1335,7 @@ class Generator:
+@@ -1390,6 +1414,7 @@ class Generator:
          # The last drafted token goes into the draft cache too, so a fully accepted round leaves the
          # drafter at the next unprocessed token
          self.draft_model.prefill(input_ids = batch_ids, params = draft_params(window))
 +        self._check_moe_cpu_healthy(self.draft_model)
  
-         if conf_cols:
-             self._draft_conf_round = {
-@@ -1428,6 +1453,7 @@ class Generator:
+         if cand_cols:
+             self._draft_probs = (
+@@ -1515,6 +1540,7 @@ class Generator:
                  "cache_seqlens": kv_seqlens if target_kv else step_seqlens[idx],
                  "draft_step": idx,   # heads specialized per depth pick their head from this
                  "sparse_head": self._sparse_flag,
@@ -1140,15 +1167,15 @@ index ca5a4361..3d1c4d30 100644
              }
              if target_kv:
                  params["positions"] = kv_positions
-@@ -1475,6 +1501,7 @@ class Generator:
+@@ -1568,6 +1594,7 @@ class Generator:
                      window = idx + 1
                      break
          self.draft_ids_pinned[:batch_size, :window].copy_(torch.cat(draft_cols, dim = 1)[:, :window])
 +        self._check_moe_cpu_healthy(self.draft_model)
  
-         if conf_cols and len(conf_cols) == window:
-             self._draft_conf_round = {
-@@ -1545,6 +1572,7 @@ class Generator:
+         if cand_cols:
+             self._draft_probs = (
+@@ -1643,6 +1670,7 @@ class Generator:
              "block_table": block_index,
              "cache": self.draft_cache,
              "cache_seqlens": cache_seqlens,
@@ -1156,15 +1183,15 @@ index ca5a4361..3d1c4d30 100644
          }
          if self.draft_recurrent:
              params["recurrent_states"] = [job.recurrent_state.draft for job in self.active_jobs if job.is_prefill_done()]
-@@ -1587,6 +1615,7 @@ class Generator:
-             window = w_used
+@@ -1696,6 +1724,7 @@ class Generator:
+             self._draft_probs = (dp_c[:batch_size, :window], dp_p[:batch_size, :window])
  
          self.draft_ids_pinned[:batch_size, :window].copy_(new_ids[:batch_size, :window])
 +        self._check_moe_cpu_healthy(self.draft_model)
          return self.draft_ids_pinned[:, :window]
  
  
-@@ -1667,6 +1696,7 @@ class Generator:
+@@ -1776,6 +1805,7 @@ class Generator:
              "use_lora": True,
              "causal": False,
              "skip_lm_head": True,
@@ -1172,15 +1199,15 @@ index ca5a4361..3d1c4d30 100644
          }
          if self.prev_ids:
              seq_list = [seq for job in batch_jobs for seq in job.sequences]
-@@ -1705,6 +1735,7 @@ class Generator:
-             w_out = w_used
+@@ -1821,6 +1851,7 @@ class Generator:
+             self._draft_probs = (dp[0][:batch_size, :w_out], dp[1][:batch_size, :w_out])
  
          self.draft_ids_pinned[:batch_size, :w_out].copy_(new_ids[:batch_size, :w_out])
 +        self._check_moe_cpu_healthy(self.model)
          return self.draft_ids_pinned[:, :w_out]
  
  
-@@ -1942,7 +1973,8 @@ class Generator:
+@@ -2088,7 +2119,8 @@ class Generator:
          torch.cuda.current_stream(device).synchronize()
          if hosts:
              for h in hosts.values():
@@ -1190,7 +1217,7 @@ index ca5a4361..3d1c4d30 100644
          if handoff_hot:
              set_moe_cpu_hot(config, text = False, draft = True)
  
-@@ -2066,6 +2098,7 @@ class Generator:
+@@ -2216,6 +2248,7 @@ class Generator:
              "positions": positions,
              "recurrent_history": draft_tokens is not None,
              "pinned_staging": True,
@@ -1198,7 +1225,7 @@ index ca5a4361..3d1c4d30 100644
          }
          self._upload_arena(arena, batch_size, max_pages_batch, use_offsets, params)
          if self.prev_ids:
-@@ -2616,6 +2649,8 @@ class Generator:
+@@ -2836,6 +2869,8 @@ class Generator:
              )
          if job in self.active_jobs:
              self.active_jobs.remove(job)
@@ -1208,10 +1235,10 @@ index ca5a4361..3d1c4d30 100644
              "job": job,
              "serial": job.serial_number,
 diff --git a/exllamav3/generator/job.py b/exllamav3/generator/job.py
-index 70702192..943f0117 100644
+index 2154e132..ae2439ea 100644
 --- a/exllamav3/generator/job.py
 +++ b/exllamav3/generator/job.py
-@@ -1673,6 +1673,7 @@ class Job:
+@@ -1679,6 +1679,7 @@ class Job:
                      gen.pipeline.prefill(prefill_ids, params, self, to_output, then)
                  else:
                      if to_output:
@@ -1220,10 +1247,10 @@ index 70702192..943f0117 100644
                      else:
                          gen.model.prefill(input_ids = prefill_ids, params = params)
 diff --git a/exllamav3/model/model_ls.py b/exllamav3/model/model_ls.py
-index c92570d3..276a0dc2 100644
+index ff0485d5..7f0453eb 100644
 --- a/exllamav3/model/model_ls.py
 +++ b/exllamav3/model/model_ls.py
-@@ -718,7 +718,9 @@ class Model_LSMixin(ABC):
+@@ -724,7 +724,9 @@ class Model_LSMixin(ABC):
          x: torch.Tensor,
          params: dict,
      ):
@@ -1234,7 +1261,7 @@ index c92570d3..276a0dc2 100644
              h.begin_pass()
          end = len(self.fwd_modules)
          if params.get("skip_lm_head"):
-@@ -733,7 +735,14 @@ class Model_LSMixin(ABC):
+@@ -739,7 +741,14 @@ class Model_LSMixin(ABC):
          pending = params.pop("resid_pending", None)
          if pending is not None:
              x += pending
@@ -2035,7 +2062,7 @@ index 8d1a343e..07a9e141 100644
              self.v_jobs_tail = self.v_jobs_head = self.v_jobs = None
              self.v_stage_tail = self.v_stage_head = self.v_stage_jobs = None
 diff --git a/exllamav3/modules/block_sparse_mlp_cpu.py b/exllamav3/modules/block_sparse_mlp_cpu.py
-index 97d561db..6cf3f21c 100644
+index 08c65a21..7c1c083e 100644
 --- a/exllamav3/modules/block_sparse_mlp_cpu.py
 +++ b/exllamav3/modules/block_sparse_mlp_cpu.py
 @@ -73,14 +73,48 @@ _RECENT_WEIGHT = 0.3
@@ -2123,7 +2150,7 @@ index 97d561db..6cf3f21c 100644
          if not counts or len(counts) != E:
              continue
          tot = float(sum(counts))
-@@ -1218,13 +1237,9 @@ class BlockSparseMLP_CPU:
+@@ -1222,13 +1241,9 @@ class BlockSparseMLP_CPU:
          counts = None
          if not self.tid2eid_key:
              stats_path = os.environ.get("EXL3_MOE_CPU_SPLIT_STATS")
@@ -2141,7 +2168,7 @@ index 97d561db..6cf3f21c 100644
              perm = sorted(range(self.num_experts), key = lambda e: -counts[e])
              self._split_perm = perm
 diff --git a/exllamav3/modules/block_sparse_mlp_routing.py b/exllamav3/modules/block_sparse_mlp_routing.py
-index 1864b694..0273caf1 100644
+index 45d439e3..ff90f31c 100644
 --- a/exllamav3/modules/block_sparse_mlp_routing.py
 +++ b/exllamav3/modules/block_sparse_mlp_routing.py
 @@ -255,7 +255,8 @@ def routing_ds3(bsz, cfg, y, params, bias_on_logits: bool = False):
@@ -2272,13 +2299,14 @@ index a478d74b..269e9f42 100644
 +    assert g._decode_hot is False
 +    assert calls[-1] == (False, False)
 diff --git a/tests/kernels/hyperconnections/test_wr_site.py b/tests/kernels/hyperconnections/test_wr_site.py
-index 56c969ce..47d7f6b2 100644
+index e6149933..47d7f6b2 100644
 --- a/tests/kernels/hyperconnections/test_wr_site.py
 +++ b/tests/kernels/hyperconnections/test_wr_site.py
-@@ -231,3 +231,33 @@ def test_wr_pending_flushed_by_hyperconnection_and_prepare_for_device(device):
+@@ -230,3 +230,34 @@ def test_wr_pending_flushed_by_hyperconnection_and_prepare_for_device(device):
+     hc.mix_norm(xf2, params2, None)
      assert "hc_pending" not in params2
      assert torch.equal(xf2, xr)
- 
++
 +
 +def test_hc_flush_preserves_pending_on_dispatch_failure(device, monkeypatch):
 +    """hc_flush must peek-dispatch-pop so a failing ext.wr_site / ext.hc_apply never drops hc_pending."""
@@ -2605,15 +2633,6 @@ index 24e45b2f..2d68bdaa 100644
 +    torch.cuda.synchronize(device)
 +    assert torch.equal(cap_sel, ref_sel)
 +    assert torch.equal(cap_w, ref_w)
-diff --git a/tests/modules/test_nemochonk_moe_early.py b/tests/modules/test_nemochonk_moe_early.py
-index 534d1bae..077c40c4 100644
---- a/tests/modules/test_nemochonk_moe_early.py
-+++ b/tests/modules/test_nemochonk_moe_early.py
-@@ -267,4 +267,3 @@ def test_mixer_exception_discards_early_handle_and_cleans_defer_shared(device):
-         blk.forward(x.clone(), params2)
-     assert "moe_defer_shared" not in params2
-     assert "moe_shared_out" not in params2
--
 diff --git a/tests/moe_cpu/test_avx512_wide.py b/tests/moe_cpu/test_avx512_wide.py
 index 34043f9b..dfb5db03 100644
 --- a/tests/moe_cpu/test_avx512_wide.py

@@ -23,15 +23,15 @@
   "meta": {
     "repo": "parth-thakre/rdna4-lab",
     "repo_url": "https://github.com/parth-thakre/rdna4-lab",
-    "updated_date": "2026-12-28",
-    "exllamav3_commit": "2ebd5193b936b4bee1851efd77520883f60919c2",
-    "exllamav3_short": "2ebd5193",
-    "exllamav3_version": "v1.7.6+11",
+    "updated_date": "2026-12-29",
+    "exllamav3_commit": "43705b78ae8ebe2ef1e23d47e1c5714f97cea1f3",
+    "exllamav3_short": "43705b78",
+    "exllamav3_version": "v1.7.6+56",
     "patch_commit_count": 46,
     "tabby_commit": "e0a192d84d636be6ed29437994440dcd1c3649f1",
     "tabby_short": "e0a192d8",
     "endpoint_default": "http://127.0.0.1:8096/v1",
-    "note": "Every numeric benchmark value in this file is measured on Parth's RX 9070 XT (gfx1201, 16,304 MiB) + Ryzen 7 9700X (avx512-vbmi) + 32 GB DDR5 on native Fedora 45 Linux (except where another CPU is explicitly named). Each dataset cites its exact repo/log source and notes where separate runs or harnesses differ. The recipe ships ExLlamaV3 2ebd5193 (v1.7.6 + 11 commits) with 46 patches; figures from earlier bases name the base they were measured on."
+    "note": "Every numeric benchmark value in this file is measured on Parth's RX 9070 XT (gfx1201, 16,304 MiB) + Ryzen 7 9700X (avx512-vbmi) + 32 GB DDR5 on native Fedora 45 Linux (except where another CPU is explicitly named). Each dataset cites its exact repo/log source and notes where separate runs or harnesses differ. The recipe ships ExLlamaV3 43705b78 (v1.7.6 + 56 commits) with 46 patches; figures from earlier bases name the base they were measured on."
   },
   "hardware": {
     "gpu": "AMD Radeon RX 9070 XT (16 GB, gfx1201, 16,304 MiB)",
@@ -1686,9 +1686,9 @@
         ],
         "symptom": "Codex CLI or Claude Code fail with 404s against the server.",
         "cause": "Codex CLI speaks the Responses API (`/v1/responses`) and Claude Code the Anthropic Messages API (`/v1/messages`). TabbyAPI e0a192d8 serves neither.",
-        "fix": "Put a translating proxy such as LiteLLM in front; Setup has both configs.",
-        "command": "curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8096/v1/responses; echo",
-        "expect": "404, because TabbyAPI has no /v1/responses; Codex needs the proxy.",
+        "fix": "Open Apps → Client setup and select RDNA4 Lab or Collector. Use the proxy on port 8097. Codex needs a base URL ending in `/v1` and Claude Code needs the server root.",
+        "command": "curl -fsS http://127.0.0.1:8097/api/status | jq '{agent_routes, agent_capabilities}'",
+        "expect": "Both `/v1/responses` and `/v1/messages`. A missing list means you should check the proxy version and address.",
         "keywords": "404 not found codex claude code responses messages proxy litellm"
       },
       {

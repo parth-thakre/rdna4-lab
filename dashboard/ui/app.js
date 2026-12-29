@@ -57,7 +57,7 @@ const jobPath = id => 'jobs/' + segment(id);
 const getApp = id => s.apps.find(app => app.id === id);
 // Which tasks each button has to wait for. An app can install, and a model download, while another model starts or stops.
 const appJobs = ['_app'], modelJobs = ['_model'], runJobs = ['start_model', 'stop_model', 'pause_model'];
-const waits = {pause:runJobs, resume:runJobs, 'pause-now':[], ablation:modelJobs, start:runJobs, restart:runJobs, stop:runJobs, download:modelJobs, folder:modelJobs, configure:appJobs, connect:appJobs, chat:appJobs, saved:appJobs};
+const waits = {pause:runJobs, resume:runJobs, 'pause-now':[], ablation:modelJobs, start:runJobs, restart:runJobs, stop:runJobs, download:modelJobs, folder:modelJobs, configure:appJobs, connect:appJobs, chat:appJobs, saved:appJobs, protection:[], 'stop-request':[]};
 const hasActiveJob = (kinds = ['']) => [...s.jobs.values()].some(j => !finished(j) && (!j.kind || kinds.some(k => j.kind.endsWith(k))));
 const canWrite = () => s.writable && !s.offline;
 const media = matchMedia('(prefers-color-scheme: dark)');
@@ -232,20 +232,20 @@ async function refresh(detect = false) {
   const watched = [...streams.keys()];
   clearTimeout(retry);
   try {
-    const [auth, system, catalog, list, tasks, bar] = await Promise.all([
+    const [auth, system, catalog, list, tasks, bar, protection] = await Promise.all([
       get('system/auth'), get('system/detect' + (detect ? '?refresh=1' : '')), get('models'),
       get('apps').catch(e => {
         if (![401, 404, 503].includes(e.status)) throw e;
         return {apps:[], notice:e.message};
       }),
-      get('jobs'), get('usage/bar')
+      get('jobs'), get('usage/bar'), get('protection')
     ]);
     if (current !== revision) return;
     const chat = list.apps.find(app => app.id === 'open-webui');
     s.credentials = chat?.credentials_once;
     if (chat) delete chat.credentials_once;
     Object.assign(s, { writable: auth.writable === true, system, apps: list.apps, appNotice: list.notice,
-      modelsResponse: catalog, active: lifecycleOf(catalog.active), bar });
+      modelsResponse: catalog, active: lifecycleOf(catalog.active), bar, protection });
     selectMode(s.mode ?? catalog.default_mode ?? 'desktop');
     if (s.active?.state === 'ready' && s.active.id) {
       s.last = s.active.id;
@@ -521,6 +521,19 @@ async function handle(action, id) {
     case 'pause': return send('models/pause');
     case 'pause-now': return send('models/pause', {when:'now'});
     case 'resume': return send('models/resume', {confirm:[]});
+    case 'stop-request':
+      try { await post('requests/' + segment(id) + '/stop'); }
+      catch (e) { if (e.status !== 404) throw e; }
+      return feedback('Request stopped');
+    case 'protection': {
+      const draft = s.limitDraft;
+      if (!draft) return;
+      s.protection = await post('protection', Object.fromEntries(Object.entries(draft).map(([name, value]) => [name, Number(value)])));
+      if (s.limitDraft === draft) s.limitDraft = null;  // it may have been edited since
+      render();
+      return feedback('Loop protection saved');
+    }
+    case 'protection-reset': s.limitDraft = null; render(); break;
     case 'cancel': return send(jobPath(id) + '/cancel');
     case 'dismiss': s.jobs.get(id).hidden = true; jobs(s); break;
     case 'logs': {
@@ -555,6 +568,11 @@ async function handle(action, id) {
     case 'chat':
       location.hash = 'apps';
       return send(appPath(id) + (app.actions.includes('start') ? '/start' : '/install'));
+    case 'agent-search':
+      if (!app.agent_search && !await dialog('Allow web search for local API clients?',
+        '<p>Until you turn this off or quit RDNA4 Lab, clients that declare web search can send model-generated queries to ' +
+        esc(app.url) + ' and its search engines. Queries can include private details from the conversation.</p>', 'Allow search')) return;
+      return send(appPath(id) + '/agent_search', {enabled:!app.agent_search, url:app.url});
     case 'app-undo':
       if (await dialog('Restore previous settings?', '<p>Restore the last backup for ' + esc(appName(app)) + '.</p>', 'Restore')) {
         s.drafts.delete(id);
@@ -591,14 +609,15 @@ document.addEventListener('click', e => {
   }
   if (e.target.closest('.skip')) { e.preventDefault(); $('#content').focus(); return; }
   const el = e.target.closest('button[data-action]');
-  if (!el || el.disabled || el.closest('#modal, form[data-connect]')) return;
+  if (!el || el.disabled || el.closest('#modal, form[data-connect]') || (el.type === 'submit' && el.form)) return;
   act(el, el.hasAttribute('data-write'));
 });
 // The browser has checked the fields by now, and Enter works as well.
 document.addEventListener('submit', e => {
-  if (!e.target.dataset.connect) return;
+  const save = e.target.querySelector('[data-action="connect"], [data-action="protection"]');
+  if (!e.target.matches('[data-connect], [data-protection]')) return;
   e.preventDefault();
-  act(e.target.querySelector('[data-action="connect"]'), true);
+  if (save) act(save, true);
 });
 async function act(el, write) {
   const hadFocus = document.activeElement === el || !!el.form?.contains(document.activeElement);
@@ -624,6 +643,11 @@ async function act(el, write) {
 }
 // Kept without rendering, so a refresh in between doesn't lose what is being typed.
 document.addEventListener('input', ({target}) => {
+  if (target.closest('[data-protection]')) {
+    s.limitDraft = {...(s.limitDraft || s.protection.limits), [target.name]: target.value};
+    target.form.querySelector('.end').hidden = false;
+    return;
+  }
   const id = target.form?.dataset.connect;
   if (id) s.connecting.set(id, {...(s.connecting.get(id) || connecting(getApp(id))), [target.name]: target.value});
 });

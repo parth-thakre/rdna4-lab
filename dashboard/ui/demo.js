@@ -111,13 +111,18 @@ const report = {report_id:'demo',checks:[
   {title:'GPU and driver',status:'pass'}, {title:'Container engine',status:'pass'},
   {title:'Kernel logs',status:'skip',detail:'This account cannot read the kernel log.'}
 ]};
+const protection = {limits:{repeated_output:7, identical_tool_calls:6, empty_replies:4},
+  ranges:{repeated_output:{default:7,min:4,max:20}, identical_tool_calls:{default:6,min:3,max:100}, empty_replies:{default:4,min:2,max:100}}};
 let tick = 0;
+let stopped = -1;
 function usage() {
   const paused = active.state === 'paused';
   const model = paused ? null : models.find(m => m.id === active.id);
   const state = paused ? 'paused' : active.state === 'draining' ? 'draining' : !model ? 'off' : tick % 18 < 10 ? 'generating' : tick % 18 < 15 ? 'idle' : 'reading';
   const base = model?.modes[active.mode]?.speed_tps || 126;
-  return {model:model || (paused ? models.find(m => m.id === active.id) : null),state, speed:{now_tps:base + 2.4 * Math.sin(Math.max(0, tick - 3)), last_tps:model ? base - 2 : null, prefill_pct:42},
+  const running = state === 'generating' && stopped !== Math.floor(tick / 18)
+    ? [{id:'demo-' + Math.floor(tick / 18), client:'opencode', elapsed_s:tick % 18}] : [];
+  return {model:model || (paused ? models.find(m => m.id === active.id) : null),state,running, speed:{now_tps:base + 2.4 * Math.sin(Math.max(0, tick - 3)), last_tps:model ? base - 2 : null, prefill_pct:42},
     hour:!model && !tasks.some(t => t.kind === 'start_model' && t.state === 'succeeded')
       ? {tokens:0,requests:0,generated:0,read:0,buckets:Array(12).fill(0)}
       : {tokens:48210,requests:23,generated:31200,read:17010,buckets:[1100,2800,1200,5400,3300,1800,8100,6900,4210,7700,2100,3600]},
@@ -136,13 +141,18 @@ export async function request(path, body) {
     if (area === 'diagnostics') return 'EXL3 demo · GPU ready · Container engine ready · Kernel logs skipped';
     if (action === 'logs') return {lines:['Checking requirements','Running in demo mode']};
     return structuredClone({'system/auth':{writable:true}, 'system/detect':system, models:{active,models,default_mode}, apps:{apps},
-      jobs:{jobs:tasks}, 'usage/bar':usage()}[path.split('?')[0]]);
+      jobs:{jobs:tasks}, 'usage/bar':usage(), protection}[path.split('?')[0]]);
   }
   if (area === 'system') {
     if (id === 'storage') system.storage.models_dir = body.models_dir;
     else system.onboarding_complete = true;
   }
   if (area === 'diagnostics') return report;
+  if (area === 'protection') {
+    Object.assign(protection.limits, body);
+    return structuredClone(protection);
+  }
+  if (area === 'requests') stopped = Number(id.split('-')[1]);
   if (area === 'jobs') {
     const task = tasks.find(t => t.id === id);
     task.state = 'cancelled';

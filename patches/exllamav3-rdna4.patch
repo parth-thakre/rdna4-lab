@@ -1,5 +1,5 @@
 diff --git a/doc/env_vars.md b/doc/env_vars.md
-index 45844843..e1ce9283 100644
+index 73a2ecdf..895199d9 100644
 --- a/doc/env_vars.md
 +++ b/doc/env_vars.md
 @@ -48,6 +48,34 @@ span-heads head norms, non-EXL3 projections, compander-enabled quant cache, ...)
@@ -64,7 +64,7 @@ index 45844843..e1ce9283 100644
  ### `EXL3_GDN_SUB_CHUNK` (default: `2048`)
  
  Prefill of a gated-delta-net / KDA layer runs the fla chunked scan over consecutive sub-ranges
-@@ -643,9 +684,9 @@ Selects the CPU MoE kernel tier:
+@@ -652,9 +693,9 @@ Selects the CPU MoE kernel tier:
    `avx2_sk`, `scalar`: pins a specific kernel tier directly (falls back to `heuristic` if
    unsupported on the current CPU or capped by `EXL3_MOE_CPU_MAX_ISA`).
    - `avx_vnni` / `avx_vnni_sk`: 256-bit VEX AVX-VNNI (`vpdpbusd`) over the band-2 planar layout
@@ -77,7 +77,7 @@ index 45844843..e1ce9283 100644
  
  ### `EXL3_MOE_POOL_SPIN_US` (default: `4000`, on Linux `300` while other programs compete for the cores)
  
-@@ -715,9 +756,9 @@ second VRAM ring allocated only when a layer's
+@@ -724,9 +765,9 @@ second VRAM ring allocated only when a layer's
  experts arrive packed, so staged bytes reaching the GPU dequant are unaffected. Set to `0` to
  keep the native layout.
  
@@ -90,7 +90,7 @@ index 45844843..e1ce9283 100644
  
  ### `EXL3_MOE_CPU_FRACTIONAL_SWIZZLE` (default: `0`)
  
-@@ -876,6 +917,35 @@ recurrent decode kernels (Qwen3.5, Qwen3.8, GLM-5.3) reduce their per-slice part
+@@ -885,6 +926,35 @@ recurrent decode kernels (Qwen3.5, Qwen3.8, GLM-5.3) reduce their per-slice part
  products in a fixed order unconditionally (no switch, no cost), so greedy decode on those
  models is reproducible as well.
  
@@ -209,7 +209,7 @@ index 3b46801c..61a8251c 100644
                  key_k = "k_proj",
                  key_v = "v_proj",
 diff --git a/exllamav3/architecture/dflash2.py b/exllamav3/architecture/dflash2.py
-index 4b61322d..e9052f49 100644
+index 17ec44cb..51f08de7 100644
 --- a/exllamav3/architecture/dflash2.py
 +++ b/exllamav3/architecture/dflash2.py
 @@ -132,7 +132,7 @@ class DFlash2Model(Model):
@@ -252,7 +252,7 @@ index 4b61322d..e9052f49 100644
          return verifier, embed_modules
  
  
-@@ -391,6 +415,7 @@ class DFlash2Model(Model):
+@@ -395,6 +419,7 @@ class DFlash2Model(Model):
  
          sh = getattr(lm, "sparse_head", None)
          flag = params.get("sparse_head") if sh is not None else None
@@ -260,7 +260,7 @@ index 4b61322d..e9052f49 100644
          # A subset smaller than the selector's top-k would hand it empty candidate slots: dense until it grows
          if flag is True and sh.ready and sh.n_active >= self.selector.top_k:
              # Draft-only sparse vocabulary subset: its top-k candidates go through the same selector walk
-@@ -400,6 +425,13 @@ class DFlash2Model(Model):
+@@ -404,6 +429,13 @@ class DFlash2Model(Model):
                  head_softcap = not raw, head_pre_scale = not raw_unscaled, vocab_size = vocab_size,
              )
              if cands.shape[-1] == self.selector.top_k:
@@ -273,8 +273,8 @@ index 4b61322d..e9052f49 100644
 +                    return toks
                  out, confidence = self.selector.walk_candidates(
                      to_device(state[:, 1:], dev), to_device(unary, dev), to_device(cands, dev), anchor,
-                     return_confidence = export_conf,
-@@ -414,6 +446,16 @@ class DFlash2Model(Model):
+                     return_confidence = export_conf, **ds_kw,
+@@ -420,6 +452,16 @@ class DFlash2Model(Model):
              full_ids = torch.argmax(logits[:, 1:, :vocab_size], dim = -1)
              sparse_ids, _ = sh.argmax(lm.prepare_for_device(state[:, 1:].half(), params))
              sh.record_probe(full_ids, sparse_ids)
@@ -809,7 +809,7 @@ index 358b4afe..45bab1f2 100644
          r = clamp_half2_to_finite(r);
          ((half2*) z)[idx] = r;
 diff --git a/exllamav3/exllamav3_ext/bindings.cpp b/exllamav3/exllamav3_ext/bindings.cpp
-index 76fe6f45..755fda2e 100644
+index cc24890e..db260e30 100644
 --- a/exllamav3/exllamav3_ext/bindings.cpp
 +++ b/exllamav3/exllamav3_ext/bindings.cpp
 @@ -36,7 +36,9 @@
@@ -942,17 +942,17 @@ index 76fe6f45..755fda2e 100644
      m.def("exl3_moe_cpu_core_order", &exl3_moe_cpu_core_order, "exl3_moe_cpu_core_order");
      m.def("exl3_moe_cpu_pool_pin_siblings", &exl3_moe_cpu_pool_pin_siblings, "exl3_moe_cpu_pool_pin_siblings");
      m.def("exl3_moe_cpu_worker_run", &exl3_moe_cpu_worker_run, "exl3_moe_cpu_worker_run",
-@@ -410,7 +467,9 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
- 
-     m.def("dflash2_dynconv", &dflash2_dynconv, "dflash2_dynconv");
-     m.def("dflash2_selector_walk", &dflash2_selector_walk, "dflash2_selector_walk");
+@@ -417,7 +474,9 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
+           py::arg("anchor"), py::arg("out"), py::arg("conf"),
+           py::arg("inv_temp") = py::none(), py::arg("minp_log") = py::none(),
+           py::arg("out_probs") = py::none(), py::arg("seed") = 0);
 +    m.def("dflash2_selector_tree", &dflash2_selector_tree, "dflash2_selector_tree");
      m.def("dflash2_topk", &dflash2_topk, "dflash2_topk");
 +    m.def("compact_kv_rows_batched", &compact_kv_rows_batched, "compact_kv_rows_batched");
      m.def("cache_rotate", &cache_rotate, "cache_rotate");
      m.def("dspark_write_rows", &dspark_write_rows, "dspark_write_rows");
      m.def("paged_kv_cache_update", &paged_kv_cache_update, "paged_kv_cache_update");
-@@ -442,6 +501,21 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
+@@ -449,6 +508,21 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
            py::arg("x"), py::arg("token_sorted"), py::arg("seg_start"), py::arg("seg_count"),
            py::arg("out"), py::arg("cmax") = 0);
      m.def("exl3_moe_coop", &exl3_moe_coop, "exl3_moe_coop");
@@ -5492,10 +5492,10 @@ index eacb775a..7f83e6a4 100644
  }
  
 diff --git a/exllamav3/exllamav3_ext/dflash2.cu b/exllamav3/exllamav3_ext/dflash2.cu
-index 0d8020df..8190b892 100644
+index 344de3b7..0e1eb3e7 100644
 --- a/exllamav3/exllamav3_ext/dflash2.cu
 +++ b/exllamav3/exllamav3_ext/dflash2.cu
-@@ -160,10 +160,10 @@ void dflash2_dynconv
+@@ -161,10 +161,10 @@ void dflash2_dynconv
  // out[:, 1:] the path, matching the module's [anchor, path...] layout; conf (optional) gets the
  // winning score per row with a leading zero
  
@@ -5508,7 +5508,7 @@ index 0d8020df..8190b892 100644
  void dflash2_selector_walk_kernel
  (
      const float* __restrict__ unary,        // [bsz, rows, k]
-@@ -186,7 +186,9 @@ void dflash2_selector_walk_kernel
+@@ -191,7 +191,9 @@ void dflash2_selector_walk_kernel
  
      const int b = blockIdx.x;
      const int t = threadIdx.x;
@@ -5518,7 +5518,7 @@ index 0d8020df..8190b892 100644
  
      if (t == 0)
      {
-@@ -201,13 +203,13 @@ void dflash2_selector_walk_kernel
+@@ -206,13 +208,13 @@ void dflash2_selector_walk_kernel
          const int64_t pred = s_pred;
          const TC* a_row = pred_cb + pred * rank;
          const TG* g_row = gate + ((int64_t) b * rows + i) * rank;
@@ -5534,10 +5534,10 @@ index 0d8020df..8190b892 100644
          {
              const TC* b_row = succ_cb + c_row[c] * rank;
              float dot = 0.0f;
-@@ -293,9 +295,10 @@ void dflash2_selector_walk
- 
-     size_t smem = (rank + k) * sizeof(float);
-     float* conf_ptr = conf.has_value() ? (float*) conf.value().data_ptr() : nullptr;
+@@ -356,9 +358,10 @@ void dflash2_selector_walk
+     const float* it_ptr = inv_temp.has_value() ? (const float*) inv_temp.value().data_ptr() : nullptr;
+     const float* mp_ptr = minp_log.has_value() ? (const float*) minp_log.value().data_ptr() : nullptr;
+     float* prob_ptr = out_probs.has_value() ? (float*) out_probs.value().data_ptr() : nullptr;
 +    const int walk_threads = k >= 32 ? 1024 : (k >= 16 ? 512 : 256);
  
      #define LAUNCH(TG, TC) \
@@ -5546,7 +5546,7 @@ index 0d8020df..8190b892 100644
          ( \
              (const float*) unary.data_ptr(), (const int64_t*) cands.data_ptr(), (const TG*) gate.data_ptr(), \
              (const TC*) pred_cb.data_ptr(), (const TC*) succ_cb.data_ptr(), (const int64_t*) anchor.data_ptr(), \
-@@ -550,3 +553,461 @@ void dflash2_topk
+@@ -613,3 +616,461 @@ void dflash2_topk
      #undef LAUNCH
      cuda_check(cudaPeekAtLastError());
  }
@@ -6009,10 +6009,10 @@ index 0d8020df..8190b892 100644
 +    cuda_check(cudaPeekAtLastError());
 +}
 diff --git a/exllamav3/exllamav3_ext/dflash2.cuh b/exllamav3/exllamav3_ext/dflash2.cuh
-index 2263eec2..7c96592d 100644
+index 71e42027..dd5845c1 100644
 --- a/exllamav3/exllamav3_ext/dflash2.cuh
 +++ b/exllamav3/exllamav3_ext/dflash2.cuh
-@@ -33,3 +33,28 @@ void dflash2_topk
+@@ -37,3 +37,28 @@ void dflash2_topk
      at::Tensor& values,
      at::Tensor& indices
  );
@@ -6042,10 +6042,10 @@ index 2263eec2..7c96592d 100644
 +    const at::Tensor& dst_rows
 +);
 diff --git a/exllamav3/exllamav3_ext/dsa_topk.cu b/exllamav3/exllamav3_ext/dsa_topk.cu
-index d575305c..b880786f 100644
+index 9e493e11..cad5ac7b 100644
 --- a/exllamav3/exllamav3_ext/dsa_topk.cu
 +++ b/exllamav3/exllamav3_ext/dsa_topk.cu
-@@ -930,6 +930,289 @@ void dsa_topk_merge_tiles
+@@ -953,6 +953,289 @@ void dsa_topk_merge_tiles
      cuda_check(cudaPeekAtLastError());
  }
  
@@ -6336,10 +6336,10 @@ index d575305c..b880786f 100644
  // MULTIROW slots): row 0 = q_pos0 (past length), row 1 = past + q_len, the scoring scan
  // width / causal clamp and the per-job top-k bound. Derived on device from the (graph-
 diff --git a/exllamav3/exllamav3_ext/dsa_topk.cuh b/exllamav3/exllamav3_ext/dsa_topk.cuh
-index 26abfbf7..262ff0a8 100644
+index c3cea77c..b883c4fd 100644
 --- a/exllamav3/exllamav3_ext/dsa_topk.cuh
 +++ b/exllamav3/exllamav3_ext/dsa_topk.cuh
-@@ -45,6 +45,25 @@ void dsa_topk_merge_tiles
+@@ -48,6 +48,25 @@ void dsa_topk_merge_tiles
      const c10::optional<at::Tensor>& out_cnt,
      int64_t k
  );
@@ -7103,7 +7103,7 @@ index 9840184f..d73c62c9 100644
  void mamba2_dt_op
  (
 diff --git a/exllamav3/exllamav3_ext/graph.cuh b/exllamav3/exllamav3_ext/graph.cuh
-index c2e021d1..3d53bb6d 100644
+index a74e2d0e..ac9a3217 100644
 --- a/exllamav3/exllamav3_ext/graph.cuh
 +++ b/exllamav3/exllamav3_ext/graph.cuh
 @@ -80,6 +80,7 @@ enum GraphedParams
@@ -7115,7 +7115,7 @@ index c2e021d1..3d53bb6d 100644
      GP_attn_split_len,
      GP_attn_num_splits,
 diff --git a/exllamav3/exllamav3_ext/libtorch/attention.cpp b/exllamav3/exllamav3_ext/libtorch/attention.cpp
-index d4832551..f643f72c 100644
+index 15c9f641..0b38a759 100644
 --- a/exllamav3/exllamav3_ext/libtorch/attention.cpp
 +++ b/exllamav3/exllamav3_ext/libtorch/attention.cpp
 @@ -16,6 +16,7 @@
@@ -7174,15 +7174,15 @@ index d4832551..f643f72c 100644
  
      if (hidden_size_padded != hidden_size || g_weight || qsa_dsa)
      {
-@@ -820,6 +849,7 @@ void BC_Attention::run_gr
-     const c10::optional<at::Tensor>& conv_slots,
+@@ -833,6 +862,7 @@ void BC_Attention::run_gr
      const c10::optional<at::Tensor>& clip_positions,
+     const c10::optional<at::Tensor>& qsa_scores_override,
      bool active_lora,
 +    const c10::optional<at::Tensor>& tree_mask,
      Graph* graph
  )
  {
-@@ -1444,6 +1474,31 @@ void BC_Attention::run_gr
+@@ -1478,6 +1508,31 @@ void BC_Attention::run_gr
      void* scales_v = quant_cache ? (hot ? hot_v_scales.value().data_ptr() : cache_v_scales.value().data_ptr()) : s.q.data_ptr();
      int num_splits, split_len;
      split_config((int) block_table.size(1), page_size, q_len, s.block_n, s.splits_cap, &num_splits, &split_len);
@@ -7214,7 +7214,7 @@ index d4832551..f643f72c 100644
      {
          std::vector<void*> args =
          {
-@@ -1469,6 +1524,12 @@ void BC_Attention::run_gr
+@@ -1503,6 +1558,12 @@ void BC_Attention::run_gr
              args.push_back((void*) s.rel_st.data_ptr());
              args.push_back((void*) rel_bank.data_ptr());
          }
@@ -7227,7 +7227,7 @@ index d4832551..f643f72c 100644
          // Launched at the split cap so the captured grid never changes; splits at or above the
          // live count exit without storing
          s.k_split->launch(s.programs, s.splits_cap, 1, args, stream);
-@@ -1481,6 +1542,8 @@ void BC_Attention::run_gr
+@@ -1515,6 +1576,8 @@ void BC_Attention::run_gr
              if (!hot)
                  graph->record_param(s.k_split->handle(), GP_attn_num_pages, 12, 4);
              graph->record_param(s.k_split->handle(), GP_attn_num_splits, 13, 4);
@@ -7236,17 +7236,17 @@ index d4832551..f643f72c 100644
              graph->record_param(s.k_split->handle(), GP_end, 0);
          }
      }
-@@ -1554,7 +1617,8 @@ void BC_Attention::run
-     const c10::optional<at::Tensor>& conv_state,
+@@ -1589,7 +1652,8 @@ void BC_Attention::run
      const c10::optional<at::Tensor>& conv_slots,
      const c10::optional<at::Tensor>& clip_positions,
--    bool use_lora
-+    bool use_lora,
+     bool use_lora,
+-    const c10::optional<at::Tensor>& qsa_scores
++    const c10::optional<at::Tensor>& qsa_scores,
 +    const c10::optional<at::Tensor>& tree_mask
  )
  {
      py::gil_scoped_release release;
-@@ -1564,7 +1628,16 @@ void BC_Attention::run
+@@ -1599,7 +1663,16 @@ void BC_Attention::run
      Slot& s = slot(bsz, q_len, regime);
      TORCH_CHECK(s.configured, "BC_Attention: slot not configured");
      TORCH_CHECK(x.is_contiguous() && y.is_contiguous(), "BC_Attention: x and y must be contiguous");
@@ -7264,25 +7264,25 @@ index d4832551..f643f72c 100644
      TORCH_CHECK(!hot || bsz <= hot_vbt.size(0), "BC_Attention: batch exceeds hot block table rows");
      TORCH_CHECK(xk.has_value() == xv.has_value() && (!xk || (xk.value().is_contiguous() && xv.value().is_contiguous())),
                  "BC_Attention: xk and xv come together, contiguous");
-@@ -1594,7 +1667,7 @@ void BC_Attention::run
+@@ -1629,7 +1702,7 @@ void BC_Attention::run
      if (s.runs[gi] == 0 || g->disabled)
      {
          run_gr(bsz, q_len, s, x, y, cache_seqlens, block_table, position, positions, position_ids, inv_freq_override, regime, t_total,
--               xk, xv, conv_state, conv_slots, clip_positions, active_lora, nullptr);
-+               xk, xv, conv_state, conv_slots, clip_positions, active_lora, tree_mask, nullptr);
+-               xk, xv, conv_state, conv_slots, clip_positions, qsa_scores, active_lora, nullptr);
++               xk, xv, conv_state, conv_slots, clip_positions, qsa_scores, active_lora, tree_mask, nullptr);
          s.runs[gi] = 1;
          return;
      }
-@@ -1603,7 +1676,7 @@ void BC_Attention::run
+@@ -1638,7 +1711,7 @@ void BC_Attention::run
      {
          GraphCapture capture(*g);
          run_gr(bsz, q_len, s, x, y, cache_seqlens, block_table, position, positions, position_ids, inv_freq_override, regime, t_total,
--               xk, xv, conv_state, conv_slots, clip_positions, active_lora, g);
-+               xk, xv, conv_state, conv_slots, clip_positions, active_lora, tree_mask, g);
+-               xk, xv, conv_state, conv_slots, clip_positions, qsa_scores, active_lora, g);
++               xk, xv, conv_state, conv_slots, clip_positions, qsa_scores, active_lora, tree_mask, g);
          capture.finish();
          s.runs[gi] = 2;
      }
-@@ -1893,6 +1966,8 @@ void BC_Attention::run
+@@ -1958,6 +2031,8 @@ void BC_Attention::run
          if (!hot)
              params.emplace_back(GP_attn_num_pages, (void*) (uintptr_t) bt_width);
          params.emplace_back(GP_attn_num_splits, (void*) (uintptr_t) num_splits);
@@ -7292,7 +7292,7 @@ index d4832551..f643f72c 100644
      }
      void* yptr = padded ? s.yp.data_ptr() : (void*) y.data_ptr();
 diff --git a/exllamav3/exllamav3_ext/libtorch/attention.h b/exllamav3/exllamav3_ext/libtorch/attention.h
-index d8e10a9a..74cb7e28 100644
+index 42244769..e97de6c6 100644
 --- a/exllamav3/exllamav3_ext/libtorch/attention.h
 +++ b/exllamav3/exllamav3_ext/libtorch/attention.h
 @@ -44,7 +44,7 @@ struct BC_Attention
@@ -7319,7 +7319,7 @@ index d8e10a9a..74cb7e28 100644
          // Static intermediates (python tensor cache) and precomputed views. gate_a/gate_b by
          // gate mode: full = qg (2, R, qh*hd) with q aliasing qg[0]; interleaved = qg_i
          // (R, 2*qh*hd) staging + g (R, qh*hd). xp: input staging, present when the hidden dim
-@@ -457,7 +465,12 @@ struct BC_Attention
+@@ -458,7 +466,12 @@ struct BC_Attention
          int splits_cap,
          int programs,
          c10::optional<at::Tensor> xp,
@@ -7333,26 +7333,26 @@ index d8e10a9a..74cb7e28 100644
      );
  
      // Attaches the QSA statics/kernels to an already-configured slot. Selection pieces are
-@@ -541,7 +554,8 @@ struct BC_Attention
-         const c10::optional<at::Tensor>& conv_state,
+@@ -544,7 +557,8 @@ struct BC_Attention
          const c10::optional<at::Tensor>& conv_slots,
          const c10::optional<at::Tensor>& clip_positions,
--        bool use_lora = true
-+        bool use_lora = true,
+         bool use_lora = true,
+-        const c10::optional<at::Tensor>& qsa_scores = c10::nullopt
++        const c10::optional<at::Tensor>& qsa_scores = c10::nullopt,
 +        const c10::optional<at::Tensor>& tree_mask = c10::nullopt
      );
  
      void run_gr
-@@ -565,6 +579,7 @@ struct BC_Attention
-         const c10::optional<at::Tensor>& conv_slots,
+@@ -569,6 +583,7 @@ struct BC_Attention
          const c10::optional<at::Tensor>& clip_positions,
+         const c10::optional<at::Tensor>& qsa_scores_override,
          bool active_lora,
 +        const c10::optional<at::Tensor>& tree_mask,
          Graph* graph
      );
  
 diff --git a/exllamav3/exllamav3_ext/libtorch/attention_bc.h b/exllamav3/exllamav3_ext/libtorch/attention_bc.h
-index 2e63eeb6..8feeb4ec 100644
+index 58d4315e..92b127d7 100644
 --- a/exllamav3/exllamav3_ext/libtorch/attention_bc.h
 +++ b/exllamav3/exllamav3_ext/libtorch/attention_bc.h
 @@ -188,7 +188,12 @@ py::class_<BC_Attention, std::shared_ptr<BC_Attention>>(m, "BC_Attention").def
@@ -7369,12 +7369,12 @@ index 2e63eeb6..8feeb4ec 100644
  )
  .def("configure_slot_qsa", &BC_Attention::configure_slot_qsa,
      py::arg("bsz"),
-@@ -287,5 +292,6 @@ py::class_<BC_Attention, std::shared_ptr<BC_Attention>>(m, "BC_Attention").def
-     py::arg("conv_state") = c10::nullopt,
+@@ -289,5 +294,6 @@ py::class_<BC_Attention, std::shared_ptr<BC_Attention>>(m, "BC_Attention").def
      py::arg("conv_slots") = c10::nullopt,
      py::arg("clip_positions") = c10::nullopt,
--    py::arg("use_lora") = true
-+    py::arg("use_lora") = true,
+     py::arg("use_lora") = true,
+-    py::arg("qsa_scores") = c10::nullopt
++    py::arg("qsa_scores") = c10::nullopt,
 +    py::arg("tree_mask") = c10::nullopt
  );
 diff --git a/exllamav3/exllamav3_ext/libtorch/blocksparse_mlp.cpp b/exllamav3/exllamav3_ext/libtorch/blocksparse_mlp.cpp
@@ -7554,10 +7554,10 @@ index 69aa0bb5..24d8963a 100644
      TORCH_CHECK(s.configured, "BC_GatedDeltaNetSplit::run_bszN: slot not configured");
  
 diff --git a/exllamav3/exllamav3_ext/libtorch/mlp.cpp b/exllamav3/exllamav3_ext/libtorch/mlp.cpp
-index a049618e..06c2ff70 100644
+index 7e404cf1..00af2eb4 100644
 --- a/exllamav3/exllamav3_ext/libtorch/mlp.cpp
 +++ b/exllamav3/exllamav3_ext/libtorch/mlp.cpp
-@@ -105,15 +105,17 @@ void BC_GatedMLP::run_bszN
+@@ -107,15 +107,17 @@ void BC_GatedMLP::run_bszN
  {
      int num_tokens = (int) x.numel() / (int) x.size(-1);
      TORCH_CHECK(num_tokens >= 1 && num_tokens <= MAX_BSZN, "run_bszN: bsz out of supported range");
@@ -7579,7 +7579,7 @@ index a049618e..06c2ff70 100644
      if (active_lora) g.refresh();
  
 diff --git a/exllamav3/exllamav3_ext/libtorch/mlp.h b/exllamav3/exllamav3_ext/libtorch/mlp.h
-index d4796fc3..a22bf30f 100644
+index 0e440141..749f605e 100644
 --- a/exllamav3/exllamav3_ext/libtorch/mlp.h
 +++ b/exllamav3/exllamav3_ext/libtorch/mlp.h
 @@ -10,7 +10,7 @@ namespace py = pybind11;
@@ -7591,9 +7591,9 @@ index d4796fc3..a22bf30f 100644
  #define MAX_BSZN 32
  
  // Gate and up projections run as one fused MGEMM when the pointer tables are given, otherwise
-@@ -40,10 +40,10 @@ struct BC_GatedMLP
-     std::shared_ptr<BC_LinearEXL3> down;
+@@ -42,10 +42,10 @@ struct BC_GatedMLP
      float act_limit;
+     float act_limit2;
  
 -    // graph_bszN[num_tokens - 1] covers num_tokens 1..MAX_BSZN (LoRA off / none attached);
 +    // graph_bszN[dtypeidx][num_tokens - 1] covers fp16 (0) / fp32 (1) output for num_tokens 1..MAX_BSZN;
@@ -9448,10 +9448,10 @@ index 00bc5739..d0e47327 100644
 +fp_exl3_moe_kernel exl3_moe_kernel_k4_n256_cb2_pipe_i8w() { return exl3_moe_kernel<4, 256, 2, MOE_TILESIZE_M, false, false, true, true>; }
  #endif
 diff --git a/exllamav3/exllamav3_ext/quant/exl3_gemm.cu b/exllamav3/exllamav3_ext/quant/exl3_gemm.cu
-index a2cc76bc..3895ceb1 100644
+index d0bed11f..214bffad 100644
 --- a/exllamav3/exllamav3_ext/quant/exl3_gemm.cu
 +++ b/exllamav3/exllamav3_ext/quant/exl3_gemm.cu
-@@ -231,9 +231,9 @@ int exl3_gemm_gr
+@@ -234,9 +234,9 @@ int exl3_gemm_gr
      }
  
  #if defined(USE_ROCM)
@@ -9463,7 +9463,7 @@ index a2cc76bc..3895ceb1 100644
          && (!half_k || exl3_rocm_half_gemv_enabled()))
      {
          if (exl3_gemv_multirow_try_launch
-@@ -985,8 +985,8 @@ int exl3_mgemm_gr
+@@ -988,8 +988,8 @@ int exl3_mgemm_gr
  
  #if defined(USE_ROCM)
      // RDNA: the plain-launch multi-matrix GEMVs (rocm/quant/exl3_gemv_multirow_rdna.cu, exl3_mgemv_rdna.cu)
@@ -10948,10 +10948,10 @@ index c00d42eb..e4f74226 100644
      float* ws = (float*) DevCtx::instance().get_ws(device);
 diff --git a/exllamav3/exllamav3_ext/rocm/q_attn_kernels_rdna.cuh b/exllamav3/exllamav3_ext/rocm/q_attn_kernels_rdna.cuh
 new file mode 100644
-index 00000000..341f0f7c
+index 00000000..c5753a74
 --- /dev/null
 +++ b/exllamav3/exllamav3_ext/rocm/q_attn_kernels_rdna.cuh
-@@ -0,0 +1,381 @@
+@@ -0,0 +1,383 @@
 +#pragma once
 +
 +#include "rdna_wmma.cuh"
@@ -11254,8 +11254,10 @@ index 00000000..341f0f7c
 +                for (int i = 0; i < 8; ++i)
 +                {
 +                    const int n = n0 + b * 16 + k0 + i;
-+                    const bool ok = n < n_end && (n < q_abs || ((visible >> (n - q_abs)) & 1u));
-+                    if (!ok) sc[b][i] = -INFINITY;
++                    // Keep the shift defined even when the compiler predicates the tail.
++                    const uint32_t bit = 1u << ((n - q_abs) & 15);
++                    if (n >= n_end || (n >= q_abs && !(visible & bit)))
++                        sc[b][i] = -INFINITY;
 +                }
 +            }
 +            #pragma unroll
@@ -14310,10 +14312,10 @@ index fee98be4..26beed68 100644
 +    at::Tensor counter
 +);
 diff --git a/exllamav3/generator/generator.py b/exllamav3/generator/generator.py
-index 3006cff7..9dc62089 100644
+index 8a0c1ab1..49ae1d10 100644
 --- a/exllamav3/generator/generator.py
 +++ b/exllamav3/generator/generator.py
-@@ -5,14 +5,14 @@ import os
+@@ -6,14 +6,14 @@ import os
  from ..model.model import Model
  from ..model.prefill_pipeline import PrefillPipeline
  from ..cache.cache import Cache
@@ -14330,7 +14332,7 @@ index 3006cff7..9dc62089 100644
  from .pagetable import PageTable, is_content_hash
  from .cpu_cache import CPUPageCache
  from .disk_cache import DiskPageCache
-@@ -20,6 +20,7 @@ from .draft_confidence import DraftConfidenceCalibrator
+@@ -21,6 +21,7 @@ from .draft_confidence import DraftConfidenceCalibrator
  from ..model.moe_cpu_host import set_moe_cpu_hot
  from ..model.moe_cpu_affinity import sync_host_torch_threads
  from ..modules.block_sparse_mlp_cpu import promote_tick
@@ -14338,7 +14340,7 @@ index 3006cff7..9dc62089 100644
  from .job import Job
  from .pagetable import prev_ids
  from .filter import Filter
-@@ -32,6 +33,8 @@ import threading
+@@ -34,6 +35,8 @@ import threading
  from collections import deque
  from ..tokenizer import MMEmbedding
  from ..util import profile_opt
@@ -14347,7 +14349,7 @@ index 3006cff7..9dc62089 100644
  
  # Test hook: True forces the per-position serial speculative-window readback instead of the batched
  # (launch-all-samplers, one pinned stage, one synchronize) path
-@@ -40,6 +43,12 @@ _NO_BATCH_READBACK = False
+@@ -42,6 +45,12 @@ _NO_BATCH_READBACK = False
  # Hot CPU MoE polling through plain (non-speculative) decode, see iterate(); EXL3_MOE_CPU_DECODE_HOT=0 disables
  _DECODE_HOT = os.environ.get("EXL3_MOE_CPU_DECODE_HOT", "1") != "0"
  
@@ -14360,7 +14362,7 @@ index 3006cff7..9dc62089 100644
  class Generator:
  
      # Sparse drafting head and its per-round flag (set up in the constructor when enabled; class-level
-@@ -450,6 +459,9 @@ class Generator:
+@@ -460,6 +469,9 @@ class Generator:
              "checkpoint interval must be a multiple of the page size (256)"
          self.recurrent_checkpoint_interval = recurrent_checkpoint_interval
          self.recurrent_checkpoint_interval_pp = recurrent_checkpoint_interval_pp
@@ -14370,7 +14372,7 @@ index 3006cff7..9dc62089 100644
          self.rolling_checkpoint = rolling_checkpoint and self.recurrent_cache is not None
  
          # One pipeline per model: a retired generator may not have been closed
-@@ -483,6 +495,7 @@ class Generator:
+@@ -493,6 +505,7 @@ class Generator:
          # leaving the calibrator inert
          self.draft_calibrator = None
          self._draft_conf_round = None
@@ -14378,7 +14380,7 @@ index 3006cff7..9dc62089 100644
          if self.dynamic_draft and self.draft_model is not None:
              if draft_confidence is None:
                  low_step_cost = (
-@@ -739,6 +752,24 @@ class Generator:
+@@ -749,6 +762,24 @@ class Generator:
              self.on_queue_drained()
  
  
@@ -14403,7 +14405,7 @@ index 3006cff7..9dc62089 100644
      @torch.inference_mode
      def iterate(self) -> list[dict]:
          """
-@@ -805,129 +836,145 @@ class Generator:
+@@ -815,143 +846,159 @@ class Generator:
              }
          """
  
@@ -14500,6 +14502,10 @@ index 3006cff7..9dc62089 100644
 -                job.prefill(results, chunk_size)
 -            except Exception as e:
 -                self.reap_failed_job(job, e, results)
+-
+-        # Recurrent checkpoints
+-        if self.recurrent_cache is not None:
+-            self.recurrent_checkpoint()
 +                self.prefill_cooldown_left = 0
 +            limit = self.prefill_chunk_limit() if prefilling else self.max_chunk_size
 +            for job in list(self.active_jobs):
@@ -14514,9 +14520,11 @@ index 3006cff7..9dc62089 100644
 +                except Exception as e:
 +                    self.reap_failed_job(job, e, results)
  
--        # Recurrent checkpoints
--        if self.recurrent_cache is not None:
--            self.recurrent_checkpoint()
+-        # Generation runs in the foreground, on devices and draft state the prefill pipeline has finished with
+-        if self.pipeline is not None:
+-            if self.pipeline.busy and any(job.is_prefill_done() for job in self.active_jobs):
+-                self.pipeline.flush()
+-            self.reap_pipeline_failures(results)
 +            # Recurrent checkpoints
 +            if self.recurrent_cache is not None:
 +                self.recurrent_checkpoint()
@@ -14529,12 +14537,33 @@ index 3006cff7..9dc62089 100644
 +
 +            # Generation with draft model, with the draft window trimmed to the row ceiling (draft_max_rows)
 +            self._mtp_stepped = False
++            self._draft_probs = None
++            self._hybrid_skipped_draft = False
 +            draft_window = self.row_limited(self.num_draft_tokens) if self.draft_model else 0
 +            round_start = None
-+            if self.sparse_head is not None and draft_window > 0:
-+                self._sparse_flag = self.sparse_head.round_flag()
-+                round_start = time.perf_counter()
-+            if self.draft_model and draft_window > 0:
++            draft_tokens = None
+ 
+-        # Generation with draft model, with the draft window trimmed to the row ceiling (draft_max_rows)
+-        self._mtp_stepped = False
+-        self._draft_probs = None
+-        self._hybrid_skipped_draft = False
+-        draft_window = self.row_limited(self.num_draft_tokens) if self.draft_model else 0
+-        round_start = None
+-        draft_tokens = None
++            # Pre-draft hybrid fast path: when all active jobs have a qualifying BC_SAM continuation
++            # and the drafter can be skipped safely (draftless, DFlash, MTP, SoloSpec), bypass the neural draft pass
++            if self.hybrid_draft_tokens and getattr(self, "_hybrid_can_skip_draft", False):
++                H_pre = self.row_limited(self.hybrid_draft_tokens)
++                if H_pre > 0:
++                    draft_tokens = self._try_pre_hybrid_gen(H_pre)
++
++            if draft_tokens is not None:
++                if self.draft_model and self.mtp_draft:
++                    set_moe_cpu_hot(self.model.config, text = True, draft = False)
++            elif self.draft_model and draft_window > 0:
++                if self.sparse_head is not None:
++                    self._sparse_flag = self.sparse_head.round_flag()
++                    round_start = time.perf_counter()
 +                if self.mtp_draft:
 +                    # The main model's CPU MoE worker stays hot through the draft, the head's until it ends
 +                    set_moe_cpu_hot(self.model.config, text = True, draft = True)
@@ -14555,11 +14584,12 @@ index 3006cff7..9dc62089 100644
 +                    else:
 +                        draft_tokens = self.iterate_draftmodel_gen(results, draft_window)
  
--        # Generation runs in the foreground, on devices and draft state the prefill pipeline has finished with
--        if self.pipeline is not None:
--            if self.pipeline.busy and any(job.is_prefill_done() for job in self.active_jobs):
--                self.pipeline.flush()
--            self.reap_pipeline_failures(results)
+-        # Pre-draft hybrid fast path: when all active jobs have a qualifying BC_SAM continuation
+-        # and the drafter can be skipped safely (draftless, DFlash, MTP, SoloSpec), bypass the neural draft pass
+-        if self.hybrid_draft_tokens and getattr(self, "_hybrid_can_skip_draft", False):
+-            H_pre = self.row_limited(self.hybrid_draft_tokens)
+-            if H_pre > 0:
+-                draft_tokens = self._try_pre_hybrid_gen(H_pre)
 +            # Generation with n-gram draft
 +            elif self.ngram_match_min:
 +                if _DECODE_HOT and not self._decode_hot:
@@ -14567,14 +14597,13 @@ index 3006cff7..9dc62089 100644
 +                    self._decode_hot = True
 +                draft_tokens = self.iterate_ngram_gen(results)
  
--        # Generation with draft model, with the draft window trimmed to the row ceiling (draft_max_rows)
--        self._mtp_stepped = False
--        draft_window = self.row_limited(self.num_draft_tokens) if self.draft_model else 0
--        round_start = None
--        if self.sparse_head is not None and draft_window > 0:
--            self._sparse_flag = self.sparse_head.round_flag()
--            round_start = time.perf_counter()
--        if self.draft_model and draft_window > 0:
+-        if draft_tokens is not None:
+-            if self.draft_model and self.mtp_draft:
+-                set_moe_cpu_hot(self.model.config, text = True, draft = False)
+-        elif self.draft_model and draft_window > 0:
+-            if self.sparse_head is not None:
+-                self._sparse_flag = self.sparse_head.round_flag()
+-                round_start = time.perf_counter()
 -            if self.solospec_draft:
 -                draft_tokens = self.iterate_draftmodel_solospec_gen(results, draft_window)
 -            elif self.dflash_draft:
@@ -14602,8 +14631,8 @@ index 3006cff7..9dc62089 100644
 -                set_moe_cpu_hot(self.model.config, text = True, draft = False)
 -                self._decode_hot = True
 -
--        # Long suffix-match draft over the regular one, when a job is repeating its context
--        if self.hybrid_draft_tokens:
+-        # Post-draft hybrid fallback (for autoregressive drafters or partial-batch bsz > 1 matches)
+-        if self.hybrid_draft_tokens and not self._hybrid_skipped_draft:
 -            draft_tokens = self.iterate_hybrid_gen(
 -                draft_tokens, self.row_limited(self.hybrid_draft_tokens)
 -            )
@@ -14615,8 +14644,8 @@ index 3006cff7..9dc62089 100644
 +                    set_moe_cpu_hot(self.model.config, text = True, draft = False)
 +                    self._decode_hot = True
 +
-+            # Long suffix-match draft over the regular one, when a job is repeating its context
-+            if self.hybrid_draft_tokens:
++            # Post-draft hybrid fallback (for autoregressive drafters or partial-batch bsz > 1 matches)
++            if self.hybrid_draft_tokens and not self._hybrid_skipped_draft:
 +                draft_tokens = self.iterate_hybrid_gen(
 +                    draft_tokens, self.row_limited(self.hybrid_draft_tokens)
 +                )
@@ -14663,7 +14692,7 @@ index 3006cff7..9dc62089 100644
  
  
      def close(self):
-@@ -942,6 +989,7 @@ class Generator:
+@@ -966,6 +1013,7 @@ class Generator:
          RAM, in the tensor-parallel ranks too), the CPU page cache tier (cpu_cache_size of pinned memory),
          the pinned staging and draft buffers, and the filter thread pool.
          """
@@ -14671,7 +14700,7 @@ index 3006cff7..9dc62089 100644
          if self.pipeline is not None:
              self.pipeline.close()
              self.model.pipeline = None
-@@ -1143,6 +1191,7 @@ class Generator:
+@@ -1167,6 +1215,7 @@ class Generator:
          glibc is retaining from stash/offload churn (issue #277) — sub-threshold residue would otherwise sit
          in the arenas for the whole idle period.
          """
@@ -14679,7 +14708,7 @@ index 3006cff7..9dc62089 100644
          if self.sparse_head is not None:
              self.sparse_head.save_profile()
          if self.disk_page_cache is not None:
-@@ -1158,6 +1207,7 @@ class Generator:
+@@ -1182,6 +1231,7 @@ class Generator:
          if self.pipeline is not None:
              self.pipeline.flush()
          if self.recurrent_cache is not None:
@@ -14687,7 +14716,7 @@ index 3006cff7..9dc62089 100644
              # The pruned checkpoints' buffers went back to the stash pool; drop them so the RAM
              # is actually returned (the next stash reallocates once). Without pruning the pool holds
              # about one checkpoint per job that just ended, which the next turn's stashes reuse
-@@ -1176,8 +1226,15 @@ class Generator:
+@@ -1200,8 +1250,15 @@ class Generator:
  
      def recurrent_checkpoint(self):
          for job in self.active_jobs:
@@ -14705,7 +14734,7 @@ index 3006cff7..9dc62089 100644
  
  
      def update_visualizer(self):
-@@ -1270,6 +1327,7 @@ class Generator:
+@@ -1338,6 +1395,7 @@ class Generator:
                  "block_table": block_index,
                  "cache": self.draft_cache,
                  "cache_seqlens": cache_seqlens,
@@ -14713,15 +14742,15 @@ index 3006cff7..9dc62089 100644
              }
              if draft_states is not None:
                  # One speculative pass over the drafted tokens, fed one step at a time; the round's
-@@ -1302,6 +1360,7 @@ class Generator:
+@@ -1381,6 +1439,7 @@ class Generator:
          # The last drafted token goes into the draft cache too, so a fully accepted round leaves the
          # drafter at the next unprocessed token
          self.draft_model.prefill(input_ids = batch_ids, params = draft_params(window))
 +        self._check_moe_cpu_healthy(self.draft_model)
  
-         if conf_cols:
-             self._draft_conf_round = {
-@@ -1419,6 +1478,7 @@ class Generator:
+         if cand_cols:
+             self._draft_probs = (
+@@ -1506,6 +1565,7 @@ class Generator:
                  "cache_seqlens": kv_seqlens if target_kv else step_seqlens[idx],
                  "draft_step": idx,   # heads specialized per depth pick their head from this
                  "sparse_head": self._sparse_flag,
@@ -14729,15 +14758,15 @@ index 3006cff7..9dc62089 100644
              }
              if target_kv:
                  params["positions"] = kv_positions
-@@ -1466,6 +1526,7 @@ class Generator:
+@@ -1559,6 +1619,7 @@ class Generator:
                      window = idx + 1
                      break
          self.draft_ids_pinned[:batch_size, :window].copy_(torch.cat(draft_cols, dim = 1)[:, :window])
 +        self._check_moe_cpu_healthy(self.draft_model)
  
-         if conf_cols and len(conf_cols) == window:
-             self._draft_conf_round = {
-@@ -1477,16 +1538,118 @@ class Generator:
+         if cand_cols:
+             self._draft_probs = (
+@@ -1575,16 +1636,118 @@ class Generator:
          return self.draft_ids_pinned[:, :window]
  
  
@@ -14856,7 +14885,7 @@ index 3006cff7..9dc62089 100644
              max_seq_len = max(
                  max_seq_len,
                  job.get_max_seq_len() + window + 1,
-@@ -1536,17 +1699,32 @@ class Generator:
+@@ -1634,14 +1797,27 @@ class Generator:
              "block_table": block_index,
              "cache": self.draft_cache,
              "cache_seqlens": cache_seqlens,
@@ -14866,6 +14895,9 @@ index 3006cff7..9dc62089 100644
              params["recurrent_states"] = [job.recurrent_state.draft for job in self.active_jobs if job.is_prefill_done()]
          if self.draft_calibrator is not None:
              params["export_draft_conf"] = True
+-        draft_sample = self._build_draft_sample()
+-        if draft_sample is not None:
+-            params["draft_sample"] = draft_sample
 +        tree_cfg = self._dflash2_tree_config(ready_jobs, window)
 +        if tree_cfg is not None:
 +            # Invalidate revertibility on every physical page the native draft block can write
@@ -14876,12 +14908,18 @@ index 3006cff7..9dc62089 100644
 +            for pg_i in range(pg0, min(pg1 + 1, len(t_seq.allocated_pages))):
 +                t_seq.allocated_pages[pg_i].can_revert = False
 +            params["dflash2_tree"] = tree_cfg
++        else:
++            # Tree rounds sample visited target rows directly, without a linear proposal.
++            draft_sample = self._build_draft_sample()
++            if draft_sample is not None:
++                params["draft_sample"] = draft_sample
          params["sparse_head"] = self._sparse_flag
          out_state = self.draft_model.forward(
              input_ids = batch_ids,
-             params = params,
+@@ -1649,6 +1825,10 @@ class Generator:
          )
          new_ids = self.draft_model.sample_from_state(out_state, params)
+         raw_len = new_ids.shape[1]
 +        draft_tree = params.get("draft_tree")
 +        if draft_tree is not None:
 +            self._draft_tree_round = draft_tree
@@ -14889,15 +14927,15 @@ index 3006cff7..9dc62089 100644
  
          # Draft models with a confidence head cap the usable draft length per round;
          # 0 means no draft position cleared the threshold, so skip drafting entirely
-@@ -1578,6 +1756,7 @@ class Generator:
-             window = w_used
+@@ -1687,6 +1867,7 @@ class Generator:
+             self._draft_probs = (dp_c[:batch_size, :window], dp_p[:batch_size, :window])
  
          self.draft_ids_pinned[:batch_size, :window].copy_(new_ids[:batch_size, :window])
 +        self._check_moe_cpu_healthy(self.draft_model)
          return self.draft_ids_pinned[:, :window]
  
  
-@@ -1658,6 +1837,7 @@ class Generator:
+@@ -1767,6 +1948,7 @@ class Generator:
              "use_lora": True,
              "causal": False,
              "skip_lm_head": True,
@@ -14905,15 +14943,15 @@ index 3006cff7..9dc62089 100644
          }
          if self.prev_ids:
              seq_list = [seq for job in batch_jobs for seq in job.sequences]
-@@ -1696,6 +1876,7 @@ class Generator:
-             w_out = w_used
+@@ -1812,6 +1994,7 @@ class Generator:
+             self._draft_probs = (dp[0][:batch_size, :w_out], dp[1][:batch_size, :w_out])
  
          self.draft_ids_pinned[:batch_size, :w_out].copy_(new_ids[:batch_size, :w_out])
 +        self._check_moe_cpu_healthy(self.model)
          return self.draft_ids_pinned[:, :w_out]
  
  
-@@ -1746,6 +1927,7 @@ class Generator:
+@@ -1862,6 +2045,7 @@ class Generator:
  
      def recurrent_state_from_stashed(self, stashed: dict, position: int) -> PairedState:
          """The pair restored from a checkpoint stash (PairedState.stash) at `position`"""
@@ -14921,7 +14959,7 @@ index 3006cff7..9dc62089 100644
          target = draft = None
          try:
              target = self.cache.new_from_stashed(stashed["target"], position) if self.target_recurrent else None
-@@ -1930,7 +2112,17 @@ class Generator:
+@@ -2076,7 +2260,17 @@ class Generator:
          if handoff_hot:
              set_moe_cpu_hot(config, text = False, draft = False)
          promote_tick(config.infer_params)
@@ -14939,16 +14977,16 @@ index 3006cff7..9dc62089 100644
          if handoff_hot:
              set_moe_cpu_hot(config, text = False, draft = True)
  
-@@ -1938,6 +2130,8 @@ class Generator:
-     def iterate_gen(self, results: list, draft_tokens: torch.Tensor | None = None):
-         mtp_stepped = getattr(self, "_mtp_stepped", False)
-         self._mtp_stepped = False
+@@ -2088,6 +2282,8 @@ class Generator:
+         self._draft_probs = None
+         hybrid_skipped_draft = getattr(self, "_hybrid_skipped_draft", False)
+         self._hybrid_skipped_draft = False
 +        tree_round = getattr(self, "_draft_tree_round", None)
 +        self._draft_tree_round = None
  
          # Get shape of active batch
          # Only jobs that have finished prefill can participate in token generation. The maximum sequence length
-@@ -2013,7 +2207,40 @@ class Generator:
+@@ -2163,7 +2359,40 @@ class Generator:
          ext.generator_stage_decode(
              arena[0], max_pages_batch, seq_bi, seq_kvp, seq_rope, batch_ids, dec_ids, dec_pages, dec_offsets
          )
@@ -14990,7 +15028,7 @@ index 3006cff7..9dc62089 100644
              input_ids_list = []
              for job in batch_jobs:
                  input_ids_list += job.get_input_ids_list(draft_tokens, len(input_ids_list), add_to_cache = True)
-@@ -2054,8 +2281,13 @@ class Generator:
+@@ -2204,8 +2433,13 @@ class Generator:
              "positions": positions,
              "recurrent_history": draft_tokens is not None,
              "pinned_staging": True,
@@ -15004,7 +15042,7 @@ index 3006cff7..9dc62089 100644
          if self.prev_ids:
              params["prev_ids"] = prev_ids([seq for job in batch_jobs for seq in job.sequences], seq_kvp, self.prev_ids)
          if self.draft_model:
-@@ -2126,13 +2358,299 @@ class Generator:
+@@ -2276,13 +2510,299 @@ class Generator:
                      r -= rp
              return num_rejected
  
@@ -15305,7 +15343,7 @@ index 3006cff7..9dc62089 100644
              # Single-token results stage through one pinned buffer and one synchronize, so the
              # batch pays one launch-to-readback round trip instead of one per job
              pinned = self.sample_pinned
-@@ -2470,24 +2988,47 @@ class Generator:
+@@ -2690,24 +3210,47 @@ class Generator:
          # Accept new target_hidden if DFlash. DFlash draft models can update their cache from target-model hidden
          # states for the tokens accepted above, keeping draft and target cache layouts aligned.
          if self.dflash_draft:
@@ -15371,7 +15409,7 @@ index 3006cff7..9dc62089 100644
  
          # Accept new target_hidden if MTP. MTP draft models can update their cache from target-model hidden
          # states for the tokens accepted above, keeping draft and target cache layouts aligned.
-@@ -2575,6 +3116,25 @@ class Generator:
+@@ -2795,6 +3338,25 @@ class Generator:
              self.on_queue_drained()
  
  
@@ -15397,7 +15435,7 @@ index 3006cff7..9dc62089 100644
      def reap_pipeline_failures(self, results: list):
          """Fail the jobs whose work in the prefill pipeline raised, which only comes out once it has moved on"""
          for job, error in self.pipeline.take_failures():
-@@ -2604,6 +3164,8 @@ class Generator:
+@@ -2824,6 +3386,8 @@ class Generator:
              )
          if job in self.active_jobs:
              self.active_jobs.remove(job)
@@ -15407,7 +15445,7 @@ index 3006cff7..9dc62089 100644
              "job": job,
              "serial": job.serial_number,
 diff --git a/exllamav3/generator/job.py b/exllamav3/generator/job.py
-index 70702192..5b9c0fb2 100644
+index 2154e132..502a0764 100644
 --- a/exllamav3/generator/job.py
 +++ b/exllamav3/generator/job.py
 @@ -14,6 +14,7 @@ from ..ext import exllamav3_ext as ext
@@ -15440,7 +15478,7 @@ index 70702192..5b9c0fb2 100644
          page = seq.allocated_pages[page_idx]
          old_hash = page.phash
  
-@@ -1565,14 +1574,25 @@ class Job:
+@@ -1571,14 +1580,25 @@ class Job:
                      progress += best_match
  
              # For recurrent models, do a separate forward pass for the last page to get the latest possible checkpoint
@@ -15469,7 +15507,7 @@ index 70702192..5b9c0fb2 100644
  
              # Exact multimodal chunking (DeepSeek-V4 vision): an image span is prefilled as
              # exactly one chunk (non-causal within itself) and never re-fed, since the
-@@ -1654,6 +1674,8 @@ class Job:
+@@ -1660,6 +1680,8 @@ class Job:
                  gen = self.generator
                  if gen.prev_ids:
                      params["prev_ids"] = prev_ids([seq], [prefill_start], gen.prev_ids)
@@ -15478,7 +15516,7 @@ index 70702192..5b9c0fb2 100644
                  dm = gen.draft_model
                  if dm:
                      params.update(dm.draft_verifier_params)
-@@ -1669,10 +1691,14 @@ class Job:
+@@ -1675,10 +1697,14 @@ class Job:
                  then = None
                  if dm:
                      then = partial(self.update_draft_from_prefill, seq, prefill_ids, prefill_start, prefill_end)
@@ -15493,7 +15531,7 @@ index 70702192..5b9c0fb2 100644
                          gen.model.forward(input_ids = prefill_ids, params = params)
                      else:
                          gen.model.prefill(input_ids = prefill_ids, params = params)
-@@ -1727,6 +1753,8 @@ class Job:
+@@ -1733,6 +1759,8 @@ class Job:
  
                  if recurrent_last_page:
                      self.maybe_stash_recurrent(self.generator.recurrent_cache, PAGE_SIZE)
@@ -15502,7 +15540,7 @@ index 70702192..5b9c0fb2 100644
  
  
          if progress:
-@@ -1743,6 +1771,27 @@ class Job:
+@@ -1749,6 +1777,27 @@ class Job:
              results.append(r)
  
  
@@ -15530,7 +15568,7 @@ index 70702192..5b9c0fb2 100644
      def update_draft_from_prefill(
          self, seq, prefill_ids: torch.Tensor, prefill_start: int, prefill_end: int, params: dict
      ):
-@@ -1945,6 +1994,19 @@ class Job:
+@@ -1951,6 +2000,19 @@ class Job:
              self._mm_exact_spans = spans
          return spans
  
@@ -15550,7 +15588,7 @@ index 70702192..5b9c0fb2 100644
      def maybe_stash_recurrent(self, cache, interval = None):
          """
          Store the current recurrent state if the sequence is at a checkpoint boundary.
-@@ -2002,7 +2064,8 @@ class Job:
+@@ -2008,7 +2070,8 @@ class Job:
          self.drop_rolling_checkpoint()
          if self.last_recurrent_checkpoint_pos != pos:
              self.pipeline_flush()
@@ -15560,7 +15598,7 @@ index 70702192..5b9c0fb2 100644
  
  
      def drop_rolling_checkpoint(self):
-@@ -2064,7 +2127,12 @@ class Job:
+@@ -2070,7 +2133,12 @@ class Job:
          position in the recurrent cache, or None if no eligible stash remains.
          """
          if self.rolling_stash is not None and self.rolling_stash["position"] <= target_pos:
@@ -15591,7 +15629,7 @@ index 325a02c3..f0db02ff 100644
          # per-forward row gathers instead of loading the whole table into system RAM (tens of
          # GB). Set before loading the model
 diff --git a/exllamav3/model/model.py b/exllamav3/model/model.py
-index 08ab0d26..8eda4174 100644
+index 92133141..e3ac7102 100644
 --- a/exllamav3/model/model.py
 +++ b/exllamav3/model/model.py
 @@ -29,6 +29,7 @@ class Model(Model_TPMixin, Model_LSMixin):
@@ -15602,7 +15640,7 @@ index 08ab0d26..8eda4174 100644
          self.cache_weakrefs = {}
          self.recurrent_state_cls = None
          self.draft_verifier_params = {}
-@@ -519,6 +520,7 @@ class Model(Model_TPMixin, Model_LSMixin):
+@@ -552,6 +553,7 @@ class Model(Model_TPMixin, Model_LSMixin):
  
  
      def unload(self):
@@ -15610,15 +15648,15 @@ index 08ab0d26..8eda4174 100644
          if self.pipeline is not None:
              self.pipeline.flush()
          for module in self.modules:
-@@ -529,6 +531,7 @@ class Model(Model_TPMixin, Model_LSMixin):
-         self.active_devices = []
-         self.unload_tp()
+@@ -564,6 +566,7 @@ class Model(Model_TPMixin, Model_LSMixin):
          self.output_device = None
+         # Release global shared static buffers now that the modules holding them are unloaded
+         g_tensor_cache.drop_all()
 +        self.prefill_transient = None
          # Attached caches lose their layer tensors with the modules that allocated them
          for ref in self.cache_weakrefs.values():
              cache = ref()
-@@ -728,7 +731,7 @@ class Model(Model_TPMixin, Model_LSMixin):
+@@ -763,7 +766,7 @@ class Model(Model_TPMixin, Model_LSMixin):
              # Load to single device
              if device is not None:
                  self._load_single(progressbar, device, self.config, self.modules, verbose, attached)
@@ -15627,7 +15665,7 @@ index 08ab0d26..8eda4174 100644
  
              # Use/reserve
              else:
-@@ -792,7 +795,7 @@ class Model(Model_TPMixin, Model_LSMixin):
+@@ -827,7 +830,7 @@ class Model(Model_TPMixin, Model_LSMixin):
                          attn_device,
                          verifier_params.get("export_state_norm_keys"),
                      )
@@ -15637,7 +15675,7 @@ index 08ab0d26..8eda4174 100644
                  # Tensor-P load:
                  else:
 diff --git a/exllamav3/model/model_ls.py b/exllamav3/model/model_ls.py
-index b585d0ef..a5a9edf6 100644
+index 089232c8..98f071c5 100644
 --- a/exllamav3/model/model_ls.py
 +++ b/exllamav3/model/model_ls.py
 @@ -120,6 +120,29 @@ class Model_LSMixin(ABC):
@@ -15730,7 +15768,7 @@ index b585d0ef..a5a9edf6 100644
  
          # Modules the architecture pins to one device (caps["attn_device"]: attention layers that read
          # K/V pools and selections owned by earlier layers) load first, all on the attention device, and
-@@ -436,6 +492,11 @@ class Model_LSMixin(ABC):
+@@ -437,6 +493,11 @@ class Model_LSMixin(ABC):
                                  torch.cuda.reset_peak_memory_stats(load_device)
                                  alloc_before = torch.cuda.memory_allocated(load_device)
                                  in_bytes = dummy_state.untyped_storage().nbytes() if dummy_state.device == load_device else 0
@@ -15742,7 +15780,7 @@ index b585d0ef..a5a9edf6 100644
                                  statics_before = set(g_tensor_cache.cache)
                              dummy_state = module.prepare_for_device(dummy_state, params)
                              dummy_state = module.forward(dummy_state, params)
-@@ -489,6 +550,7 @@ class Model_LSMixin(ABC):
+@@ -490,6 +551,7 @@ class Model_LSMixin(ABC):
                                          params["export_states"].append(torch.empty_like(exported))
  
                                  max_transient[i] = max(max_transient.get(i, 0), transient)
@@ -15750,7 +15788,7 @@ index b585d0ef..a5a9edf6 100644
                                  # Models with mixed layer type and dramatically different transient memory requirements
                                  # per layer break the assumption that if layer n fits and subsequently layer n+1 also
                                  # fits, then layer n will continue to work even with the weights of layer n+1 loaded
-@@ -514,6 +576,8 @@ class Model_LSMixin(ABC):
+@@ -515,6 +577,8 @@ class Model_LSMixin(ABC):
                                          f"({max_transient[i] >> 20} MiB) plus the {autosplit_margin >> 20} MiB "
                                          f"margin (EXL3_AUTOSPLIT_MARGIN_MB)"
                                      )
@@ -15759,7 +15797,7 @@ index b585d0ef..a5a9edf6 100644
  
                          # Modules riding along on this device: loaded now, so the headroom check
                          # below sees them (they run no measuring forward of their own)
-@@ -616,6 +680,7 @@ class Model_LSMixin(ABC):
+@@ -622,6 +686,7 @@ class Model_LSMixin(ABC):
                            f"{torch.cuda.mem_get_info(i)[0] >> 20} MiB free after load")
  
          self.active_devices = active_devices
@@ -15767,7 +15805,7 @@ index b585d0ef..a5a9edf6 100644
  
          # Python will not run anything in an async function without at least one yield statement
          if 'yield' in locals():
-@@ -633,7 +698,7 @@ class Model_LSMixin(ABC):
+@@ -639,7 +704,7 @@ class Model_LSMixin(ABC):
  
      def run_section(self, x: torch.Tensor, params: dict, a: int, b: int, prefill: bool) -> torch.Tensor:
          """Run fwd_modules[a:b] of a prefill, or of a forward"""
@@ -15776,7 +15814,7 @@ index b585d0ef..a5a9edf6 100644
          mods = self.fwd_modules
          ctx = _LSDeviceContext()
          try:
-@@ -646,9 +711,7 @@ class Model_LSMixin(ABC):
+@@ -652,9 +717,7 @@ class Model_LSMixin(ABC):
                      x = module.prepare_for_device(x, params)
                      patched = "forward" in module.__dict__
                      if patched:
@@ -15787,7 +15825,7 @@ index b585d0ef..a5a9edf6 100644
                          if "hc_pending" in params:
                              hc_flush(params)
                      # Fold this block's MLP residual add into the next block's input norm (same section & device)
-@@ -660,9 +723,38 @@ class Model_LSMixin(ABC):
+@@ -666,9 +729,38 @@ class Model_LSMixin(ABC):
                      )
                      x = module.forward(x, params)
                  params.pop("resid_defer", None)
@@ -15829,7 +15867,7 @@ index b585d0ef..a5a9edf6 100644
                  return x
  
              for i in range(a, b):
-@@ -674,9 +766,7 @@ class Model_LSMixin(ABC):
+@@ -680,9 +772,7 @@ class Model_LSMixin(ABC):
                  x = module.prepare_for_device(x, params)
                  patched = "forward" in module.__dict__
                  if patched:
@@ -15840,7 +15878,7 @@ index b585d0ef..a5a9edf6 100644
                      if "hc_pending" in params:
                          hc_flush(params)
                  # A block may leave its final residual add to the next block's input norm (same device)
-@@ -703,6 +793,8 @@ class Model_LSMixin(ABC):
+@@ -709,6 +799,8 @@ class Model_LSMixin(ABC):
          hc_flush(params)
          params.pop("_gr_export_next", None)
          del params["prefill"]
@@ -15849,7 +15887,7 @@ index b585d0ef..a5a9edf6 100644
          return None
  
  
-@@ -711,7 +803,10 @@ class Model_LSMixin(ABC):
+@@ -717,7 +809,10 @@ class Model_LSMixin(ABC):
          x: torch.Tensor,
          params: dict,
      ):
@@ -15861,7 +15899,7 @@ index b585d0ef..a5a9edf6 100644
              h.begin_pass()
          end = len(self.fwd_modules)
          if params.get("skip_lm_head"):
-@@ -723,8 +818,15 @@ class Model_LSMixin(ABC):
+@@ -729,8 +824,15 @@ class Model_LSMixin(ABC):
          hc_flush(params)
          params.pop("_gr_export_next", None)
          params.pop("resid_defer", None)
@@ -18025,10 +18063,10 @@ index 00000000..0e8c449c
 +        self.live[layer_idx] = region
 +        return region
 diff --git a/exllamav3/modules/arch_specific/dflash2.py b/exllamav3/modules/arch_specific/dflash2.py
-index d1773b1a..f3c7ad56 100644
+index 901def43..1a33629a 100644
 --- a/exllamav3/modules/arch_specific/dflash2.py
 +++ b/exllamav3/modules/arch_specific/dflash2.py
-@@ -389,7 +389,8 @@ class DFlash2Selector(Module):
+@@ -390,7 +390,8 @@ class DFlash2Selector(Module):
          cuda = ext.HAS_DFLASH2 and hidden.is_cuda and self.pred_codebook.dtype in (torch.half, torch.bfloat16)
          if cuda and self.top_k in (8, 16, 32) and logits.stride(-1) == 1:
              tbuf = self._topk_bufs
@@ -18038,8 +18076,8 @@ index d1773b1a..f3c7ad56 100644
              if tbuf is None or tbuf[0] != key:
                  unary = torch.empty((bsz, rows, self.top_k), dtype = torch.float, device = hidden.device)
                  cands = torch.empty((bsz, rows, self.top_k), dtype = torch.long, device = hidden.device)
-@@ -448,3 +449,78 @@ class DFlash2Selector(Module):
-             confidence.append(score)
+@@ -481,3 +482,78 @@ class DFlash2Selector(Module):
+             draft_sample["out_probs"] = (cands, torch.stack(prob_steps, dim = 1))
          out = torch.stack(path, dim = 1)
          return out, (torch.stack(confidence, dim = 1) if return_confidence else None)
 +
@@ -18118,10 +18156,10 @@ index d1773b1a..f3c7ad56 100644
 +            tree_size = tree_size, max_depth = max_depth, min_spine = min_spine, branch_k = branch_k,
 +        )
 diff --git a/exllamav3/modules/attention_fn/bc_attn.py b/exllamav3/modules/attention_fn/bc_attn.py
-index 0ce39490..9292e4c9 100644
+index 2a3f13d0..304aaa71 100644
 --- a/exllamav3/modules/attention_fn/bc_attn.py
 +++ b/exllamav3/modules/attention_fn/bc_attn.py
-@@ -505,24 +505,51 @@ class BCAttn:
+@@ -526,24 +526,51 @@ class BCAttn:
          for b, q, r in sorted(slots, key = lambda s: -s[0] * s[1]):
              self._configure(b, q, True, r)
  
@@ -18177,7 +18215,7 @@ index 0ce39490..9292e4c9 100644
          splits_cap = max(1, min(target // programs, 128))
          return hd_pad, block_n, split_warps, split_stages, block_rows, programs, splits_cap, fp16_qk, fp16_pv
  
-@@ -557,7 +584,7 @@ class BCAttn:
+@@ -578,7 +605,7 @@ class BCAttn:
              _HAS_GATHER,
              combine_subtiles,
              decode_row_layout,
@@ -18186,7 +18224,7 @@ index 0ce39490..9292e4c9 100644
              _paged_attn_decode_combine_kernel,
              _paged_attn_decode_split_kernel_pq,
              _paged_attn_decode_combine_kernel_pq,
-@@ -571,57 +598,78 @@ class BCAttn:
+@@ -592,57 +619,78 @@ class BCAttn:
          hd_pad, block_n, split_warps, split_stages, block_rows, programs, splits_cap, fp16_qk, fp16_pv = \
              self._dense_geometry(bsz, q_len)
          window_left, window_right = _normalize_window(self.window_size)
@@ -18313,7 +18351,7 @@ index 0ce39490..9292e4c9 100644
  
          sig_c = {
              "partial_o": "*fp32:16", "partial_ml": "*fp32:16", "out": "*fp16:16", "h32": "*fp16:16",
-@@ -714,6 +762,11 @@ class BCAttn:
+@@ -735,6 +783,11 @@ class BCAttn:
              k_split, k_combine, k_update,
              block_n, splits_cap, programs,
              xp, yp,
@@ -18325,7 +18363,7 @@ index 0ce39490..9292e4c9 100644
          )
  
          if self.qsa:
-@@ -1024,6 +1077,7 @@ class BCAttn:
+@@ -1049,6 +1102,7 @@ class BCAttn:
          conv_mode: int = 0,
          clip_positions: torch.Tensor | None = None,
          use_lora: bool = True,
@@ -18333,7 +18371,7 @@ index 0ce39490..9292e4c9 100644
      ) -> torch.Tensor | None:
          bsz, q_len, _ = x.shape
  
-@@ -1035,7 +1089,7 @@ class BCAttn:
+@@ -1060,7 +1114,7 @@ class BCAttn:
              assert host_seqlens is not None, "BC_Attention: QSA step requires host seqlens"
              t_total = int(host_seqlens.max().item()) + q_len
              if t_total > self.qsa_threshold:
@@ -18342,7 +18380,7 @@ index 0ce39490..9292e4c9 100644
                      return None
                  regime = 1
                  if bsz == 1:
-@@ -1043,8 +1097,14 @@ class BCAttn:
+@@ -1068,8 +1122,14 @@ class BCAttn:
                      # 0; the single-job scoring/expansion bounds consume the scalar
                      position = int(host_seqlens[0].item())
          if self.kv_conv:
@@ -18357,12 +18395,12 @@ index 0ce39490..9292e4c9 100644
          elif not causal and regime == 0:
              # Dedicated non-causal dense slot so bidirectional drafting (SoloSpec) and causal
              # verification at the same (bsz, q_len) keep separate captured graphs without thrashing
-@@ -1073,7 +1133,7 @@ class BCAttn:
+@@ -1103,7 +1163,7 @@ class BCAttn:
          y = torch.empty((bsz, q_len, self.hidden_size), dtype = self.o_dtype, device = x.device)
          self.bc.run(bsz, q_len, x, y, cache_seqlens, block_table, position, positions,
                      position_ids, inv_freq, regime, t_total, xk, xv, conv_state, conv_slots, clip_positions,
--                    use_lora = use_lora)
-+                    use_lora = use_lora, tree_mask = tree_mask)
+-                    use_lora = use_lora, qsa_scores = qsa_scores)
++                    use_lora = use_lora, qsa_scores = qsa_scores, tree_mask = tree_mask)
          return y
  
  
@@ -18458,7 +18496,7 @@ index 8d42d294..61bed252 100644
      # Retry the backend that matched last time for this caller before scanning the full list.
      # Candidate functions return None on incompatible arguments, so a stale hint self-corrects
 diff --git a/exllamav3/modules/attention_fn/qsa_triton.py b/exllamav3/modules/attention_fn/qsa_triton.py
-index 2afc6948..be32b283 100644
+index 45750cb4..1429c4d6 100644
 --- a/exllamav3/modules/attention_fn/qsa_triton.py
 +++ b/exllamav3/modules/attention_fn/qsa_triton.py
 @@ -29,12 +29,14 @@ paged/BC form runs decode rows (q_len == 1), the flat form any (B * S) row set.
@@ -18486,7 +18524,7 @@ index 2afc6948..be32b283 100644
  
  @triton.jit(do_not_specialize = ["R"])
  def _qsa_stage_kernel(
-@@ -772,7 +777,11 @@ def _qsa_union_attn_kernel(
+@@ -833,7 +838,11 @@ def _qsa_union_attn_kernel(
          valid = valid_m[:, None] & kv_valid[None, :] & ((bmask[None, :] & q_bit[:, None]) != 0)
          if u0 + BLOCK_BLKS + TAIL_GUARD >= U:
              blk = tl.load(ub_base + u_off, mask = u_valid, other = 0)
@@ -18499,7 +18537,7 @@ index 2afc6948..be32b283 100644
          scores = tl.where(valid, scores, -float("inf"))
  
          m_new = tl.maximum(m, tl.max(scores, axis = 1))
-@@ -952,6 +961,9 @@ def qsa_sparse_attend_union(
+@@ -1038,6 +1047,9 @@ def qsa_sparse_attend_union(
      ps = page_size if paged else 1
      o = out if out is not None else torch.empty((R, H, hd), dtype = torch.half, device = dev)
  
@@ -18509,7 +18547,7 @@ index 2afc6948..be32b283 100644
      is_quant = k_bits > 0 or v_bits > 0
      split_d = hd >= 256
  
-@@ -967,6 +979,27 @@ def qsa_sparse_attend_union(
+@@ -1053,6 +1065,29 @@ def qsa_sparse_attend_union(
      else:
          bm_list = (64,)
  
@@ -18522,7 +18560,9 @@ index 2afc6948..be32b283 100644
 +        triton.cdiv(R, g) * 9 * (triton.cdiv(max(1, min(nb, g * (k_sel + 1))), 4) * 4)
 +        for g in g_cands
 +    )
-+    if worst_list_bytes > UNION_LIST_BYTES and R > g_step:
++    # Staged calls slice along KV instead. Splitting their query rows would read and
++    # dequantize shared blocks repeatedly and lose the caller's per-slice budget.
++    if not stage_unique and dequant_layer is None and worst_list_bytes > UNION_LIST_BYTES and R > g_step:
 +        r_step = max(g_step, (R * UNION_LIST_BYTES // worst_list_bytes) // g_step * g_step)
 +        if r_step < R:
 +            for r0 in range(0, R, r_step):
@@ -18537,7 +18577,7 @@ index 2afc6948..be32b283 100644
      cands = []
      for bm in bm_list:
          if ROCM:
-@@ -1024,29 +1057,36 @@ def qsa_sparse_attend_union(
+@@ -1191,29 +1226,36 @@ def qsa_sparse_attend_union(
              L = G * (k_sel + 1)
              max_u = triton.cdiv(max(1, min(nb, L)), 4) * 4
  
@@ -18588,8 +18628,8 @@ index 2afc6948..be32b283 100644
 +                    pos0, nb, k_sel, cr, G, ps,
 +                )
              k_use, v_use, ks_use, vs_use, kv_rows_use = k, v, k_scales, v_scales, kv_rows
+             u_cuts = None
              if mark_any:
-                 # Host-backed KV bypasses GPU L2: gather only the unique CR-token blocks referenced by
 diff --git a/exllamav3/modules/attention_fn/triton_paged.py b/exllamav3/modules/attention_fn/triton_paged.py
 index a9a08993..f7e2ddd0 100644
 --- a/exllamav3/modules/attention_fn/triton_paged.py
@@ -19297,7 +19337,7 @@ index a9a08993..f7e2ddd0 100644
  
  
 diff --git a/exllamav3/modules/attn.py b/exllamav3/modules/attn.py
-index a7f7eae7..1c16353b 100644
+index c21ef656..9ad86213 100644
 --- a/exllamav3/modules/attn.py
 +++ b/exllamav3/modules/attn.py
 @@ -697,6 +697,18 @@ class Attention(Module):
@@ -19337,7 +19377,7 @@ index a7f7eae7..1c16353b 100644
          )
  
  
-@@ -1500,6 +1514,8 @@ class Attention(Module):
+@@ -1531,6 +1545,8 @@ class Attention(Module):
                  dispatch_cache = self.dispatch_cache,
                  max_kv_len = max_kv_len,
                  staging_pages = staging_pages,
@@ -19347,7 +19387,7 @@ index a7f7eae7..1c16353b 100644
  
          if self.headwise_gate:
 diff --git a/exllamav3/modules/block_sparse_mlp.py b/exllamav3/modules/block_sparse_mlp.py
-index 3b5c7736..43cdc9c3 100644
+index 22717196..756d535b 100644
 --- a/exllamav3/modules/block_sparse_mlp.py
 +++ b/exllamav3/modules/block_sparse_mlp.py
 @@ -9,13 +9,14 @@ from ..util.tensor import to2
@@ -19366,7 +19406,7 @@ index 3b5c7736..43cdc9c3 100644
  from .moe_batch_recon import PAD_MAX, RECON_ROWS, worst_case_bytes
  from ..model.model_tp_alloc import TPAllocation
  from ..util import profile_opt
-@@ -66,6 +67,14 @@ def _index_accum(dst: torch.Tensor, idx: torch.Tensor, src: torch.Tensor):
+@@ -67,6 +68,14 @@ def _index_accum(dst: torch.Tensor, idx: torch.Tensor, src: torch.Tensor):
      else:
          dst.index_add_(0, idx, src)
  
@@ -19381,7 +19421,7 @@ index 3b5c7736..43cdc9c3 100644
  @dataclass
  class FusedBuffers:
      temp_state_g: torch.Tensor
-@@ -900,7 +909,7 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
+@@ -906,7 +915,7 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
                  self.mtile_ok = MTILE and bool(self.multi_up.mul1)
                  self.fused_rows = FUSED_ROWS_WIDE if self.mtile_ok else TEMP_ROWS_FUSED
                  R = self.fused_rows
@@ -19390,7 +19430,7 @@ index 3b5c7736..43cdc9c3 100644
                  self.fused_mode_buffers = FusedBuffers(
                      temp_state_g = g_tensor_cache.get(device, (C, R, H), torch.half, "moe2_temp_state_g"),
                      temp_state_u = g_tensor_cache.get(device, (C, R, H), torch.half, "moe2_temp_state_u"),
-@@ -1139,8 +1148,13 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
+@@ -1145,8 +1154,13 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
  
      def _autosplit_worst_case(self, rows: int) -> int:
          """Upper bound on this layer's prefill transient for a `rows`-token chunk, in bytes"""
@@ -19405,7 +19445,7 @@ index 3b5c7736..43cdc9c3 100644
          if host is not None and getattr(self, "cpu_layer_idx", None) is not None:
              # Split layers: the assignments divide between GPU-resident and CPU-resident
              # experts. Both sides' whole-call buffers live at once; the CPU side's group
-@@ -1394,6 +1408,60 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
+@@ -1400,6 +1414,60 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
          return ok
  
  
@@ -19466,7 +19506,7 @@ index 3b5c7736..43cdc9c3 100644
      @override
      def forward(
          self,
-@@ -1401,6 +1469,25 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
+@@ -1407,6 +1475,25 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
          params: dict,
          out_dtype: torch.dtype | None = None
      ) -> torch.Tensor:
@@ -19492,7 +19532,7 @@ index 3b5c7736..43cdc9c3 100644
  
          if self.alt_residual_channel:
              y = params["residual"].view(-1, self.hidden_size)
-@@ -1408,6 +1495,7 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
+@@ -1414,6 +1501,7 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
              y = x.view(-1, self.hidden_size)
          bsz = y.shape[0]
          bc_sh_exp = False
@@ -19500,7 +19540,7 @@ index 3b5c7736..43cdc9c3 100644
          if params.get("autosplit_measure"):
              self._measure_rows = bsz
          # Shape of the routed sum: the experts' width is the latent width in a latent MoE
-@@ -1451,121 +1539,135 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
+@@ -1457,124 +1545,138 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
          # through BC_GatedMLP's own multi-row graph ahead of the kernel (see mlp.py)
          bszn_eligible = self.bc is not None and bsz <= self._bszn_max()
  
@@ -19518,7 +19558,10 @@ index 3b5c7736..43cdc9c3 100644
 -            z = y
 -
 -        routing_cfg = router_lora_cfg or self.routing_cfg
--        if self.routing_gate is not None:
+-        has_local_router = self.routing_gate is not None or (
+-            self.router_type == "ernie" and routing_cfg is not None
+-        )
+-        if has_local_router:
 -            selected_experts, routing_weights = self.routing_fn(bsz, routing_cfg, z, params)
 -            if params.get("activate_all_experts") and "capture_qmaps" in params:
 -                selected_experts, routing_weights = \
@@ -19541,7 +19584,12 @@ index 3b5c7736..43cdc9c3 100644
 -        # Latent MoE: the experts (GPU and CPU-resident alike) see the projected input
 -        if self.latent_in is not None:
 -            y = self.latent_in.forward(y, params)
--
++            # Routing
++            if self.router_pre_norm:
++                z = self.router_pre_norm.forward(y, params, out_dtype = torch.half)
++            else:
++                z = y
+ 
 -        # Calibration with every expert active: the routing the model would actually do, as dense per-expert
 -        # row weights (zero where an expert is not selected), weights the experts' output sensitivity,
 -        # latent_out's routed input sum (so latent_out is calibrated on the true top-K sum rather than the
@@ -19550,7 +19598,7 @@ index 3b5c7736..43cdc9c3 100644
 -        aff = params.get("moe_affinity")
 -        pass_qmaps = params.get("capture_qmaps")
 -        latent_routed_cap = (
--            self.routing_gate is not None and
+-            has_local_router and
 -            bool(params.get("activate_all_experts")) and
 -            self.latent_out is not None and
 -            "capture" in params and
@@ -19559,7 +19607,7 @@ index 3b5c7736..43cdc9c3 100644
 -        )
 -        sens_weights = None
 -        aff_w = None
--        if self.routing_gate is not None and params.get("activate_all_experts"):
+-        if has_local_router and params.get("activate_all_experts"):
 -            need_sens = "capture_sens" in params and self.gated
 -            if need_sens or aff is not None or latent_routed_cap:
 -                sel, w = self.routing_fn(
@@ -19584,7 +19632,7 @@ index 3b5c7736..43cdc9c3 100644
 -                            st["x"].append(y[keep].half().cpu())
 -                            st["sel"].append(sel[keep].cpu())
 -                            st["w"].append(w[keep].half().cpu())
--        elif "capture_sens" in params and self.gated and self.routing_gate is not None:
+-        elif "capture_sens" in params and self.gated and has_local_router:
 -            sens_weights = torch.zeros((bsz, self.num_experts), dtype = torch.float, device = y.device)
 -            sens_weights.scatter_(1, selected_experts, routing_weights.float())
 -
@@ -19623,14 +19671,11 @@ index 3b5c7736..43cdc9c3 100644
 -                )
 -            if not params.get("autosplit_measure"):
 -                cpu_partial, cpu_pending = self.cpu_split_submit(y, bsz, selected_experts, routing_weights)
-+            # Routing
-+            if self.router_pre_norm:
-+                z = self.router_pre_norm.forward(y, params, out_dtype = torch.half)
-+            else:
-+                z = y
-+
 +            routing_cfg = router_lora_cfg or self.routing_cfg
-+            if self.routing_gate is not None:
++            has_local_router = self.routing_gate is not None or (
++                self.router_type == "ernie" and routing_cfg is not None
++            )
++            if has_local_router:
 +                selected_experts, routing_weights = self.routing_fn(bsz, routing_cfg, z, params)
 +                if params.get("activate_all_experts") and "capture_qmaps" in params:
 +                    selected_experts, routing_weights = \
@@ -19662,7 +19707,7 @@ index 3b5c7736..43cdc9c3 100644
 +            aff = params.get("moe_affinity")
 +            pass_qmaps = params.get("capture_qmaps")
 +            latent_routed_cap = (
-+                self.routing_gate is not None and
++                has_local_router and
 +                bool(params.get("activate_all_experts")) and
 +                self.latent_out is not None and
 +                "capture" in params and
@@ -19671,7 +19716,7 @@ index 3b5c7736..43cdc9c3 100644
 +            )
 +            sens_weights = None
 +            aff_w = None
-+            if self.routing_gate is not None and params.get("activate_all_experts"):
++            if has_local_router and params.get("activate_all_experts"):
 +                need_sens = "capture_sens" in params and self.gated
 +                if need_sens or aff is not None or latent_routed_cap:
 +                    sel, w = self.routing_fn(
@@ -19696,7 +19741,7 @@ index 3b5c7736..43cdc9c3 100644
 +                                st["x"].append(y[keep].half().cpu())
 +                                st["sel"].append(sel[keep].cpu())
 +                                st["w"].append(w[keep].half().cpu())
-+            elif "capture_sens" in params and self.gated and self.routing_gate is not None:
++            elif "capture_sens" in params and self.gated and has_local_router:
 +                sens_weights = torch.zeros((bsz, self.num_experts), dtype = torch.float, device = y.device)
 +                sens_weights.scatter_(1, selected_experts, routing_weights.float())
 +
@@ -19748,7 +19793,7 @@ index 3b5c7736..43cdc9c3 100644
              if experts_lora:
                  raise RuntimeError(
                      f"{self.key}: runtime LoRA on routed expert projections is not supported "
-@@ -1573,6 +1675,7 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
+@@ -1582,6 +1684,7 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
                  )
              final_hidden_states, cpu_pending = self.cpu_offload_issue(
                  eshape, y, selected_experts, routing_weights, params)
@@ -19756,7 +19801,7 @@ index 3b5c7736..43cdc9c3 100644
  
          # Empty slice
          elif self.intermediate_size == 0 or self.num_local_experts == 0:
-@@ -1668,6 +1771,7 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
+@@ -1677,6 +1780,7 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
                  groups = []
                  min_rows = 0
                  fmask = None
@@ -19764,7 +19809,7 @@ index 3b5c7736..43cdc9c3 100644
                  if expert_count_list is None:
                      fused_total = num_tokens * top_k
                  else:
-@@ -1675,10 +1779,15 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
+@@ -1684,10 +1788,15 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
                      cf = cnt[:num_ex]
                      fused_total = 0
                      if fused_ok:
@@ -19783,7 +19828,7 @@ index 3b5c7736..43cdc9c3 100644
                          recon = self._batch_recon_layer(y)
                      if recon is not None:
                          lim = max(min_rows, TEMP_ROWS_GRAPH)
-@@ -1772,51 +1881,108 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
+@@ -1781,51 +1890,108 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
                              tables = host_to_device(torch.from_numpy(np.stack([base, starts_np, kind])), y.device)
                              scratch = torch.empty((max(n_slots, 1), y.shape[1]), dtype = torch.float, device = y.device)
  
@@ -19933,7 +19978,7 @@ index 3b5c7736..43cdc9c3 100644
                      else:
                          cfm = cf[fmask]
                          t1 = int(((cfm > MTILE_T1) & (cfm <= MTILE_T2)).sum())
-@@ -2066,20 +2232,43 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
+@@ -2075,24 +2241,47 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
              shared_hidden_states = self.shared_experts.forward(x, params)
  
          # CPU tail partial folds in before the post norms (nonlinear: they must see the
@@ -19975,12 +20020,16 @@ index 3b5c7736..43cdc9c3 100644
          # Latent MoE: optional RMSNorm on the routed latent sum before projecting back to residual width
          latent_reduced = False
 -        routed_latent_norm = getattr(self, "routed_latent_norm", None)
+         routed_tp_owner = getattr(self, "routed_tp_owner", None)
+         has_shared_experts = getattr(self, "has_shared_experts", self.shared_experts is not None)
+         shared_tp_replicated = getattr(self, "shared_tp_replicated", False)
+         shared_tp_owner = getattr(self, "shared_tp_owner", None)
 -        if routed_latent_norm is not None:
 +        if routed_latent_norm is not None and not fuse_latent_norm:
              if self.tp_reduce:
-                 self.tp_collect(
-                     params["backend"],
-@@ -2156,6 +2345,13 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
+                 if routed_tp_owner is not None:
+                     params["backend"].broadcast(final_hidden_states, routed_tp_owner)
+@@ -2189,6 +2378,13 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
                          ext.add_sigmoid_gate(y, z, final_hidden_states)
                      else:
                          ext.add_sigmoid_gate_proj(y, x, final_hidden_states, self.shared_gate.inner.weight)
@@ -19995,7 +20044,7 @@ index 3b5c7736..43cdc9c3 100644
                      final_hidden_states += y
  
 diff --git a/exllamav3/modules/block_sparse_mlp_cpu.py b/exllamav3/modules/block_sparse_mlp_cpu.py
-index 7ddff081..17ec9d3d 100644
+index 8ee54a31..37beba11 100644
 --- a/exllamav3/modules/block_sparse_mlp_cpu.py
 +++ b/exllamav3/modules/block_sparse_mlp_cpu.py
 @@ -2,6 +2,7 @@ from __future__ import annotations
@@ -20273,7 +20322,7 @@ index 7ddff081..17ec9d3d 100644
  
      def cpu_post_load(self):
          """After the module's tensors load on a CUDA device: apply the split placement
-@@ -639,7 +852,7 @@ class BlockSparseMLP_CPU:
+@@ -642,7 +855,7 @@ class BlockSparseMLP_CPU:
              self._split_selcpu_t = None
              self._swap_tick_count = 0      # steps since the last placement sweep (the sweep zeroes it)
              self._split_step_count = 0     # steps since load: the profile save gates on this one
@@ -20282,7 +20331,7 @@ index 7ddff081..17ec9d3d 100644
                  self._split_mp = mp
                  self._split_free_gpu = list(range(first - spares, first))
                  self._split_free_cpu = []
-@@ -648,10 +861,14 @@ class BlockSparseMLP_CPU:
+@@ -651,10 +864,14 @@ class BlockSparseMLP_CPU:
                  self._split_promo_n = 0
                  self._split_demo_n = 0
              register_split_module(self.config.infer_params, self)
@@ -20297,7 +20346,7 @@ index 7ddff081..17ec9d3d 100644
              if host is not None:
                  # The generator waits on the compute stream only: a pass's transfers can still be running
                  host.promo_drain()
-@@ -661,6 +878,10 @@ class BlockSparseMLP_CPU:
+@@ -664,6 +881,10 @@ class BlockSparseMLP_CPU:
              self._split_saved = None
              self.cpu_split_first = None
              self._split_prefill_gpu_counts = None
@@ -20308,7 +20357,7 @@ index 7ddff081..17ec9d3d 100644
              if self._split_map is not None:
                  reg = getattr(self.config.infer_params, "moe_cpu_swap_modules", None)
                  if reg is not None and self in reg:
-@@ -674,6 +895,8 @@ class BlockSparseMLP_CPU:
+@@ -677,6 +898,8 @@ class BlockSparseMLP_CPU:
                  self._split_long = self._split_folded = None
                  self._split_pending = None
                  self.config.infer_params.moe_cpu_promote_state = None
@@ -20317,7 +20366,7 @@ index 7ddff081..17ec9d3d 100644
          if self.cpu_offload:
              host = getattr(self, "cpu_host", None)
              if host is not None:
-@@ -741,8 +964,8 @@ class BlockSparseMLP_CPU:
+@@ -744,8 +967,8 @@ class BlockSparseMLP_CPU:
              total_bins = self.cpu_split_first + E_cpu
              if total_bins == self.num_experts + self._split_spares:
                  all_flat = selected_experts.reshape(-1)
@@ -20328,7 +20377,7 @@ index 7ddff081..17ec9d3d 100644
                  all_h = all_counts1.tolist()
                  gpu_list = all_h[1 : 1 + self.cpu_split_first]
                  cpu_list = all_h[1 + self.cpu_split_first : 1 + total_bins]
-@@ -804,11 +1027,24 @@ class BlockSparseMLP_CPU:
+@@ -807,11 +1030,24 @@ class BlockSparseMLP_CPU:
          final_hidden_states, cpu_pending = self.cpu_offload_issue(shape, y, selected_experts, routing_weights, params)
          return self.cpu_split_combine(final_hidden_states, None, cpu_pending, shape)
  
@@ -20355,7 +20404,7 @@ index 7ddff081..17ec9d3d 100644
          if cpu_pending is not None:
              if isinstance(cpu_pending, tuple) and cpu_pending[0] == "streamed_prefill":
                  if fhs_ext is not None and final_hidden_states is not None:
-@@ -817,6 +1053,19 @@ class BlockSparseMLP_CPU:
+@@ -820,6 +1056,19 @@ class BlockSparseMLP_CPU:
                  cpu_partial = self.cpu_host.finish_prefill(cpu_pending[1])
              elif isinstance(cpu_pending, tuple) and cpu_pending[0] == "fused":
                  f2 = final_hidden_states.view(-1, final_hidden_states.shape[-1])
@@ -20375,7 +20424,7 @@ index 7ddff081..17ec9d3d 100644
                  if _split_prof:
                      _sprof_wrap("wait", self.cpu_layer_idx,
                                  lambda: self.cpu_host.submit_collect_fused(cpu_pending[1], f2))
-@@ -1013,7 +1262,8 @@ class BlockSparseMLP_CPU:
+@@ -1017,7 +1266,8 @@ class BlockSparseMLP_CPU:
          # both experts from the checkpoint: the promoted one into the GPU slot tensors in
          # place (all baked pointers stay valid), the demoted one into the worker's arena
          # via the install message (the child re-reads it from its own checkpoint handle)
@@ -20385,7 +20434,7 @@ index 7ddff081..17ec9d3d 100644
              and not self.tid2eid_key
          # Promote-on-miss (EXL3_MOE_CPU_PROMOTE = spare slots per layer, default 4, 0 off): with
          # the pinned arena the parent moves experts between the GPU slots and the worker's arena
-@@ -1026,6 +1276,8 @@ class BlockSparseMLP_CPU:
+@@ -1030,6 +1280,8 @@ class BlockSparseMLP_CPU:
          spares = 0
          if self._split_dynamic and getattr(self.config.infer_params, "moe_cpu_pinned_arena", False):
              spares = max(0, int(os.environ.get("EXL3_MOE_CPU_PROMOTE", 4)))
@@ -20394,7 +20443,7 @@ index 7ddff081..17ec9d3d 100644
          spares = min(spares, max(0, first - 1))
          self._split_spares = spares
          wfirst = first - spares
-@@ -1036,14 +1288,13 @@ class BlockSparseMLP_CPU:
+@@ -1040,14 +1292,13 @@ class BlockSparseMLP_CPU:
          counts = None
          if not self.tid2eid_key:
              stats_path = os.environ.get("EXL3_MOE_CPU_SPLIT_STATS")
@@ -20416,7 +20465,7 @@ index 7ddff081..17ec9d3d 100644
              perm = sorted(range(self.num_experts), key = lambda e: -counts[e])
              self._split_perm = perm
              self._split_profile = [float(counts[e]) for e in perm]
-@@ -1135,8 +1386,11 @@ class BlockSparseMLP_CPU:
+@@ -1139,8 +1390,11 @@ class BlockSparseMLP_CPU:
          if not is_prefill:
              self._swap_tick_count += 1
              self._split_step_count += 1
@@ -20430,7 +20479,7 @@ index 7ddff081..17ec9d3d 100644
              # Promote-on-miss replaces the sweep: the landed transfers take effect ahead of this pass's translates,
              # and the pass is decided once its launches are queued (promote_tick)
 diff --git a/exllamav3/modules/block_sparse_mlp_routing.py b/exllamav3/modules/block_sparse_mlp_routing.py
-index 641f93f3..2b91e39f 100644
+index 7efb434b..6c388587 100644
 --- a/exllamav3/modules/block_sparse_mlp_routing.py
 +++ b/exllamav3/modules/block_sparse_mlp_routing.py
 @@ -10,6 +10,7 @@ import torch
@@ -21510,7 +21559,7 @@ index 3f52ca72..cdaee680 100644
              hc_flush(params)
          out = (x * self._alpha).sum(dim = 2)
 diff --git a/exllamav3/modules/mlp.py b/exllamav3/modules/mlp.py
-index dd272bb3..479e2428 100644
+index 4bc4047a..62a35fdd 100644
 --- a/exllamav3/modules/mlp.py
 +++ b/exllamav3/modules/mlp.py
 @@ -13,7 +13,6 @@ from ..constants import MAX_MLP_INTERMEDIATE
@@ -21570,7 +21619,7 @@ index dd272bb3..479e2428 100644
              self.bc.run_bsz1(x, d, use_lora)
              if self.tp_reduce:
                  self.tp_collect(params["backend"], d)
-@@ -1045,12 +1058,20 @@ class GatedMLP(Module):
+@@ -1053,12 +1066,20 @@ class GatedMLP(Module):
  
          for s in r:
  
@@ -22148,7 +22197,7 @@ index 00000000..6248e0ef
 +            ext.exl3_moe_plan_gather(out, slab, pos, part, stride)
 +    return out
 diff --git a/exllamav3/modules/ple.py b/exllamav3/modules/ple.py
-index c94e437f..55496f55 100644
+index 6ddfc113..de314b5e 100644
 --- a/exllamav3/modules/ple.py
 +++ b/exllamav3/modules/ple.py
 @@ -120,6 +120,11 @@ class PLELayerState:
@@ -22163,7 +22212,7 @@ index c94e437f..55496f55 100644
      def stash(self, slot, position: int = 0):
          return (host_copy(self.conv_state[slot, :, :self.win]), host_copy(self.id_state[slot, :self.ctx]))
  
-@@ -529,13 +534,15 @@ class PLELayer(Module):
+@@ -532,13 +537,15 @@ class PLELayer(Module):
          token_history: torch.Tensor,
          params: dict,
          conv_state: torch.Tensor | None = None,
@@ -22180,7 +22229,7 @@ index c94e437f..55496f55 100644
          host-bound issued op-by-op from python; the whole sequence runs as one ext call
          (ple_forward_streams), with the op-by-op form kept below as the reference.
          """
-@@ -567,6 +574,9 @@ class PLELayer(Module):
+@@ -570,6 +577,9 @@ class PLELayer(Module):
              # keeps (state and history writes)
              sub = _ple_sub_range if _ple_sub_range > 0 else seq
              slabs = [(0, seq)] if bsz > 1 or seq <= sub else [(t0, min(t0 + sub, seq)) for t0 in range(0, seq, sub)]
@@ -22190,7 +22239,7 @@ index c94e437f..55496f55 100644
              cs = conv_state.contiguous() if conv_state is not None else None
              delta = None
              for t0, t1 in slabs:
-@@ -589,6 +599,8 @@ class PLELayer(Module):
+@@ -592,6 +602,8 @@ class PLELayer(Module):
                  streams[:, t0:t1].add_(delta)
                  if len(slabs) > 1:
                      cs = conv_stream[:, :, -self.conv_state_len:].contiguous()
@@ -22199,7 +22248,7 @@ index c94e437f..55496f55 100644
              return None, conv_stream
          if self.kv_proj is not None and not self.conv_kernel_size and not adapted \
                  and self.kv_proj.quant_type == "fp16" and self.kv_proj.inner.bias is None \
-@@ -612,7 +624,10 @@ class PLELayer(Module):
+@@ -615,7 +627,10 @@ class PLELayer(Module):
                      delta.mul_(keep[:, t0:t1, None, None])
                  streams[:, t0:t1].add_(delta)
              return None, None
@@ -22209,9 +22258,9 @@ index c94e437f..55496f55 100644
 +            split[1](conv_stream[0, :, split[0] : split[0] + self.conv_state_len])
 +        return delta, conv_stream
  
-     def forward_streams_reference(self, streams, emb, params, conv_state = None):
-         """Op-by-op form of forward_streams (torch + individual ext kernels)."""
-@@ -907,7 +922,12 @@ class PLELayer(Module):
+     def _use_tp_compact(self, x: torch.Tensor, params: dict) -> bool:
+         return (
+@@ -984,7 +999,12 @@ class PLELayer(Module):
          if rsl is not None:
              conv_state, id_state = rsl.get_state_tensors()
              cs = torch.stack([conv_state[s, :, :win] for s in slots]).to(x.device) if win else None
@@ -22226,7 +22275,7 @@ index c94e437f..55496f55 100644
                  if save_history:
                      if conv_stream is not None:
 diff --git a/exllamav3/modules/qsa_indexer.py b/exllamav3/modules/qsa_indexer.py
-index b996bbdc..9f15ff49 100644
+index c239932a..749aef34 100644
 --- a/exllamav3/modules/qsa_indexer.py
 +++ b/exllamav3/modules/qsa_indexer.py
 @@ -40,6 +40,52 @@ def _rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor
@@ -22313,7 +22362,7 @@ index b996bbdc..9f15ff49 100644
              if expand:
                  with torch.cuda.device(dev):
                      _dsa_pool_expand_kernel[(rows, triton.cdiv(k_pad, 256))](
-@@ -1221,23 +1247,8 @@ class DSAIndexer(Module):
+@@ -1211,23 +1237,8 @@ class DSAIndexer(Module):
                  sc = tile_scores(q_slab, w_slab, rows, r0, 0, T_slab)
                  ext.dsa_topk(sc, out[r0:r1], min(k_sel, T_slab), None, 0)
              else:
@@ -24436,6 +24485,21 @@ index a10e92a6..ab7c0510 100644
 +    monkeypatch.setattr(smem, "_picks", {})
 +    for num_splits in split_order:
 +        test_decode_layout_vs_prefill(device, head_dim = 256, bits = 4, q_len = 8, group = 16, num_splits = num_splits)
+diff --git a/tests/kernels/attention/test_qsa_union_dispatch.py b/tests/kernels/attention/test_qsa_union_dispatch.py
+index 62375434..042d40c5 100644
+--- a/tests/kernels/attention/test_qsa_union_dispatch.py
++++ b/tests/kernels/attention/test_qsa_union_dispatch.py
+@@ -334,6 +334,10 @@ def test_qsa_union_kv_slicing_parity_and_single_read(device, monkeypatch, hd, cr
+         ref_blocks = sum(d for _, d in idx.last_dequant_slabs) if idx.last_dequant_slabs else None
+ 
+         # Force >= 4 disjoint KV slices (tiny budget)
++        # Even if the union list exceeds the row-slab threshold, staged calls must
++        # retain the KV budget and read shared blocks only once across all queries.
++        from exllamav3.modules.attention_fn import qsa_triton
++        monkeypatch.setattr(qsa_triton, "UNION_LIST_BYTES", 4096)
+         tiny_budget = 64 * cr
+         monkeypatch.setattr(QSAIndexer, "DEQUANT_TOKENS", tiny_budget)
+         idx.last_dequant_slabs = None
 diff --git a/tests/kernels/attention/test_qsa_union_unwritten_tail.py b/tests/kernels/attention/test_qsa_union_unwritten_tail.py
 new file mode 100644
 index 00000000..bc69a4c8
@@ -25689,10 +25753,10 @@ index 00000000..aeea099b
 +    assert ticks == [(0, 1), (1, 1)]
 +    assert steps == [(0, 1), (1, 1)]
 diff --git a/tests/modules/draft/test_dflash2.py b/tests/modules/draft/test_dflash2.py
-index dde43b1f..649946d8 100644
+index dde43b1f..05ccd02c 100644
 --- a/tests/modules/draft/test_dflash2.py
 +++ b/tests/modules/draft/test_dflash2.py
-@@ -586,3 +586,119 @@ def test_selector_host_codebooks_parity_and_export(device, monkeypatch):
+@@ -586,3 +586,118 @@ def test_selector_host_codebooks_parity_and_export(device, monkeypatch):
      out_fb, conf_fb = sel_fb.walk_block(state[:, 1:], logits[:, 1:], anchor, return_confidence = True)
      assert torch.equal(out_v, out_fb) and torch.equal(conf_v, conf_fb)
  
@@ -25811,7 +25875,49 @@ index dde43b1f..649946d8 100644
 +    assert normed is True
 +    assert "export_states" in params and len(params["export_states"]) == 1
 +    torch.testing.assert_close(params["export_states"][0], y.half())
+diff --git a/tests/modules/moe/test_shared_expert_schedule.py b/tests/modules/moe/test_shared_expert_schedule.py
+index 3e2496ee..2b93a6e0 100644
+--- a/tests/modules/moe/test_shared_expert_schedule.py
++++ b/tests/modules/moe/test_shared_expert_schedule.py
+@@ -16,6 +16,11 @@ from exllamav3.modules.linear import lora_epoch
+ pytestmark = pytest.mark.nogpu
+ 
+ 
++class _Layer(SimpleNamespace):
++    # Keep the real forward wrapper and its exception-safe CPU job cleanup.
++    _forward_impl = BlockSparseMLP._forward_impl
 +
++
+ @pytest.mark.parametrize("rows, pending", [(1, True), (1, False), (MAX_BSZN + 1, True)])
+ @pytest.mark.parametrize("tp", [False, True])
+ @pytest.mark.parametrize("offload", [False, True])
+@@ -45,7 +50,7 @@ def test_shared_schedule(rows, pending, tp, offload):
+     def collect(*args):
+         events.append("tp")
+ 
+-    layer = SimpleNamespace(
++    layer = _Layer(
+         alt_residual_channel = False, hidden_size = 4, expert_size = 4, _bszn_max = lambda: 32, bc = None, bc_routable = False,
+         _lora_epoch = lora_epoch.value, _experts_lora = False, _sh_fused_lora = False, _router_lora_cfg = None,
+         router_pre_norm = None, routed_pre_norm = None, latent_in = None, latent_out = None,
+@@ -84,7 +89,7 @@ def test_fused_shared_expert_is_not_run_twice():
+     def unexpected(*args):
+         pytest.fail("shared expert was already evaluated by the fused path")
+ 
+-    layer = SimpleNamespace(
++    layer = _Layer(
+         alt_residual_channel = False, hidden_size = 4, expert_size = 4, _bszn_max = lambda: 32,
+         bc = SimpleNamespace(run_bszN = fused), bc_sh_exp = True, bc_routable = False,
+         _lora_epoch = lora_epoch.value, _experts_lora = False, _sh_fused_lora = False, _router_lora_cfg = None,
+@@ -120,7 +125,7 @@ def test_rocm_cpu_split_disables_aux_stream(monkeypatch, hip, pending, expect_di
+         calls.append(args)
+         output.fill_(1)
+ 
+-    layer = SimpleNamespace(
++    layer = _Layer(
+         alt_residual_channel = False, hidden_size = 4, expert_size = 4, _bszn_max = lambda: 32,
+         bc = SimpleNamespace(run_bszN = fused), bc_sh_exp = True, bc_routable = False,
+         _lora_epoch = lora_epoch.value, _experts_lora = False, _sh_fused_lora = False, _router_lora_cfg = None,
 diff --git a/tests/modules/test_nemochonk_moe_early.py b/tests/modules/test_nemochonk_moe_early.py
 new file mode 100644
 index 00000000..077c40c4
@@ -29870,10 +29976,10 @@ index 00000000..054378ca
 +    assert (ot >= 0).all() and (ot < vocab).all()
 diff --git a/tests/test_hip_q_attn.py b/tests/test_hip_q_attn.py
 new file mode 100644
-index 00000000..b6134576
+index 00000000..4c641818
 --- /dev/null
 +++ b/tests/test_hip_q_attn.py
-@@ -0,0 +1,621 @@
+@@ -0,0 +1,644 @@
 +"""
 +Parity, validation, graph-capture, and fallback tests for native HIP gfx12 Q4/Q8 KV
 +flash-decoding (q_len 1..16, causal, non-causal, and ancestor tree-mask support).
@@ -30025,6 +30131,29 @@ index 00000000..b6134576
 +            assert ext.hip_q_attn_supported_device(0) is False
 +    else:
 +        assert ext.hip_q_attn_supported_device(0) is False
++
++
++@torch.inference_mode()
++@pytest.mark.parametrize("bits", [4, 8])
++@pytest.mark.parametrize("group,ql", [(1, 2), (2, 5), (4, 4), (8, 2), (1, 16)])
++def test_single_wave_visibility(bits, group, ql, monkeypatch):
++    # A 16-head group with ql > 1 always launches multiple waves. Force a
++    # single wave and a short prefix so an extra visible key is easy to detect.
++    monkeypatch.setenv("EXL3_HIP_Q_ATTN", "1")
++    dev, bsz, kvh, hd = "cuda:0", 2, 2, 128
++    scale = hd ** -0.5
++    qk, qv, sk, sv, bt, sl = _make_quant_cache(15, bits, bsz, kvh, hd, real=False, device=dev, seed=42)
++    rng = torch.Generator(device=dev).manual_seed(91)
++    q = torch.randn(bsz, ql, kvh * group, hd, dtype=torch.half, device=dev, generator=rng)
++    vis, desc, _ = _make_random_tree(bsz, ql, dev, seed=ql)
++    for causal, tree in ((False, False), (True, False), (True, True)):
++        ref = _fp32_ref_quant(q, qk, qv, sk, sv, bt, sl, kvh, scale, causal=causal, vis=vis if tree else None)
++        out = tp.paged_attn_triton_decode(
++            q, None, None, qk, qv, bt, sl, causal=causal, softmax_scale=scale,
++            qc=(sk, sv, bits, bits), pre_appended_len=ql, n_kv_heads_override=kvh,
++            max_kv_len=15, tree_mask=desc if tree else None,
++        )
++        assert _rel_err(out, ref) < 1.5e-3, (causal, tree, _rel_err(out, ref))
 +
 +
 +@torch.inference_mode()

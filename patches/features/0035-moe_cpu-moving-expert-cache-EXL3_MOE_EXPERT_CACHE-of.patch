@@ -1,4 +1,4 @@
-From 912755cceaa83e8fa3d27f69d3200cc0abaa9030 Mon Sep 17 00:00:00 2001
+From 2f12b3add5358b307c0550847730afe2f11ccb13 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 20:25:36 +0530
 Subject: [PATCH 35/46] moe_cpu: moving expert cache (EXL3_MOE_EXPERT_CACHE,
@@ -33,10 +33,10 @@ Let GPU slots of CPU-split MoE layers follow the active text via ext.MoeExpertCa
  create mode 100644 tests/moe_cpu/test_expert_cache.py
 
 diff --git a/doc/env_vars.md b/doc/env_vars.md
-index b142888c..56dbed80 100644
+index 6b05d4bc..a58cda1e 100644
 --- a/doc/env_vars.md
 +++ b/doc/env_vars.md
-@@ -917,6 +917,35 @@ recurrent decode kernels (Qwen3.5, Qwen3.8, GLM-5.3) reduce their per-slice part
+@@ -926,6 +926,35 @@ recurrent decode kernels (Qwen3.5, Qwen3.8, GLM-5.3) reduce their per-slice part
  products in a fixed order unconditionally (no switch, no cost), so greedy decode on those
  models is reproducible as well.
  
@@ -73,7 +73,7 @@ index b142888c..56dbed80 100644
  
  Default for `Config.infer_params.moe_cpu_pinned_arena` (`-mcpa` / `--moe_cpu_pinned_arena` in
 diff --git a/exllamav3/exllamav3_ext/bindings.cpp b/exllamav3/exllamav3_ext/bindings.cpp
-index 0f398922..032f74c9 100644
+index e73c81da..2f77f5f5 100644
 --- a/exllamav3/exllamav3_ext/bindings.cpp
 +++ b/exllamav3/exllamav3_ext/bindings.cpp
 @@ -48,6 +48,7 @@
@@ -1059,10 +1059,10 @@ index edec8ad3..81859fbe 100644
 +    uint8_t* staging, int64_t* table, int64_t* table_dev
 +);
 diff --git a/exllamav3/generator/generator.py b/exllamav3/generator/generator.py
-index 8c618c44..2c6f47a7 100644
+index 0391244e..7503274c 100644
 --- a/exllamav3/generator/generator.py
 +++ b/exllamav3/generator/generator.py
-@@ -20,6 +20,7 @@ from .draft_confidence import DraftConfidenceCalibrator
+@@ -21,6 +21,7 @@ from .draft_confidence import DraftConfidenceCalibrator
  from ..model.moe_cpu_host import set_moe_cpu_hot
  from ..model.moe_cpu_affinity import sync_host_torch_threads
  from ..modules.block_sparse_mlp_cpu import promote_tick
@@ -1070,7 +1070,7 @@ index 8c618c44..2c6f47a7 100644
  from .job import Job
  from .pagetable import prev_ids
  from .filter import Filter
-@@ -2100,9 +2101,13 @@ class Generator:
+@@ -2248,9 +2249,13 @@ class Generator:
          if handoff_hot:
              set_moe_cpu_hot(config, text = False, draft = False)
          promote_tick(config.infer_params)
@@ -1174,7 +1174,7 @@ index eb6ebb6b..f017b8d5 100644
                  # watchdog alive so queued memop waits cannot strand, and do not
                  # unregister/close GPU-visible host-mapped shared memory.
 diff --git a/exllamav3/modules/block_sparse_mlp_cpu.py b/exllamav3/modules/block_sparse_mlp_cpu.py
-index 7eb3811a..d6efec93 100644
+index 7d65ee4b..81308655 100644
 --- a/exllamav3/modules/block_sparse_mlp_cpu.py
 +++ b/exllamav3/modules/block_sparse_mlp_cpu.py
 @@ -2,6 +2,7 @@ from __future__ import annotations
@@ -1219,7 +1219,7 @@ index 7eb3811a..d6efec93 100644
  
      def cpu_post_load(self):
          """After the module's tensors load on a CUDA device: apply the split placement
-@@ -845,7 +850,7 @@ class BlockSparseMLP_CPU:
+@@ -848,7 +853,7 @@ class BlockSparseMLP_CPU:
              self._split_selcpu_t = None
              self._swap_tick_count = 0      # steps since the last placement sweep (the sweep zeroes it)
              self._split_step_count = 0     # steps since load: the profile save gates on this one
@@ -1228,7 +1228,7 @@ index 7eb3811a..d6efec93 100644
                  self._split_mp = mp
                  self._split_free_gpu = list(range(first - spares, first))
                  self._split_free_cpu = []
-@@ -854,10 +859,14 @@ class BlockSparseMLP_CPU:
+@@ -857,10 +862,14 @@ class BlockSparseMLP_CPU:
                  self._split_promo_n = 0
                  self._split_demo_n = 0
              register_split_module(self.config.infer_params, self)
@@ -1243,7 +1243,7 @@ index 7eb3811a..d6efec93 100644
              if host is not None:
                  # The generator waits on the compute stream only: a pass's transfers can still be running
                  host.promo_drain()
-@@ -867,6 +876,10 @@ class BlockSparseMLP_CPU:
+@@ -870,6 +879,10 @@ class BlockSparseMLP_CPU:
              self._split_saved = None
              self.cpu_split_first = None
              self._split_prefill_gpu_counts = None
@@ -1254,7 +1254,7 @@ index 7eb3811a..d6efec93 100644
              if self._split_map is not None:
                  reg = getattr(self.config.infer_params, "moe_cpu_swap_modules", None)
                  if reg is not None and self in reg:
-@@ -1245,7 +1258,8 @@ class BlockSparseMLP_CPU:
+@@ -1249,7 +1262,8 @@ class BlockSparseMLP_CPU:
          # both experts from the checkpoint: the promoted one into the GPU slot tensors in
          # place (all baked pointers stay valid), the demoted one into the worker's arena
          # via the install message (the child re-reads it from its own checkpoint handle)
@@ -1264,7 +1264,7 @@ index 7eb3811a..d6efec93 100644
              and not self.tid2eid_key
          # Promote-on-miss (EXL3_MOE_CPU_PROMOTE = spare slots per layer, default 4, 0 off): with
          # the pinned arena the parent moves experts between the GPU slots and the worker's arena
-@@ -1258,6 +1272,8 @@ class BlockSparseMLP_CPU:
+@@ -1262,6 +1276,8 @@ class BlockSparseMLP_CPU:
          spares = 0
          if self._split_dynamic and getattr(self.config.infer_params, "moe_cpu_pinned_arena", False):
              spares = max(0, int(os.environ.get("EXL3_MOE_CPU_PROMOTE", 4)))
@@ -1273,7 +1273,7 @@ index 7eb3811a..d6efec93 100644
          spares = min(spares, max(0, first - 1))
          self._split_spares = spares
          wfirst = first - spares
-@@ -1366,8 +1382,11 @@ class BlockSparseMLP_CPU:
+@@ -1370,8 +1386,11 @@ class BlockSparseMLP_CPU:
          if not is_prefill:
              self._swap_tick_count += 1
              self._split_step_count += 1

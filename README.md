@@ -60,7 +60,7 @@ Compare [KLD](docs/companion.md#benchmark-notes) only within the same model and 
 
 [Run from source](docs/companion.md#run-from-source) · [Linux container](container/README.md#run) · [Host build](docs/setup.md#host-install) · [Coding agent setup](docs/setup.md#or-let-your-coding-agent-set-it-up)
 
-[Troubleshooting](docs/troubleshooting.md) · [Open WebUI](serve/open-webui.md)
+[Codex and Claude Code](docs/companion.md#codex-and-claude-code) · [Troubleshooting](docs/troubleshooting.md) · [Open WebUI](serve/open-webui.md)
 
 </details>
 

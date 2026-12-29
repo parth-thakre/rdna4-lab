@@ -2837,7 +2837,8 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
       label: `${p.model} ${p.context_label} · RX 9070 XT`,
       ctx,
       maxOut,
-      vision: !!p.vision,
+      vision: managed && !setup.profileId && session.active?.state === 'ready'
+        ? session.active.vision ?? !!p.vision : !!p.vision,
       tools: !!p.tools,
       reasoning: !!fam.reasoning,
       effort,
@@ -2864,17 +2865,11 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
   const CODEX_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh'];
   const isQwen = (c) => /^qwen/.test(c.p.family);
 
-  /** One LiteLLM proxy serves both /v1/responses (Codex) and /v1/messages (Claude Code) in front of TabbyAPI. */
-  const litellmYaml = (c) => [
-    'model_list:',
-    '  - model_name: rdna4-local',
-    '    litellm_params:',
-    `      model: ${yamlStr(`openai/${c.model}`)}`,
-    `      api_base: ${yamlStr(c.base)}`,
-    `      api_key: ${c.env ? `os.environ/${KEY_ENV}` : 'none'}`,
-    '',
-  ].join('\n');
-  const litellmRun = 'pip install "litellm[proxy]" && litellm --config litellm.yaml --host 127.0.0.1 --port 4000';
+  const agentRoute = () => setup.harness === 'codex' ? '/v1/responses' : setup.harness === 'claude' ? '/v1/messages' : null;
+  const selectProxy = () => ({
+    lede: `Select <b>${managed ? 'RDNA4 Lab' : 'Collector'}</b> above for <code>${agentRoute()}</code>. Direct connects to the model server and skips the built-in adapter.`,
+    ...(!managed ? { steps: ['python3 serve/tabby_telemetry.py'], notes: ['Run the collector from the repository root alongside your model server.'] } : {}),
+  });
   const oaiPanelFields = (c, modelLabel, imgLabel) => [
     ['API Provider', 'OpenAI Compatible'],
     ['Base URL', c.base],
@@ -2979,31 +2974,35 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
       id: 'codex',
       name: 'Codex CLI',
       group: 'Coding agents',
-      status: 'best',
-      ref: 'codex-cli 0.179 (--profile layers $CODEX_HOME/<name>.config.toml; wire_api "responses" only); TabbyAPI e0a192d8 has no /v1/responses',
+      status: 'local',
+      ref: 'Codex CLI 0.180.0 with Muse-Glimmer 1.5 on TabbyAPI, including a file read',
       render: (c) => {
+        if (setup.target !== 'collector') return selectProxy();
         const eff = CODEX_EFFORTS.includes(c.effort) ? c.effort : null;
         return {
-          lede: 'This configuration sends Codex Responses requests through a LiteLLM proxy to Chat Completions. The profile file keeps your default config untouched.',
+          lede: 'Save this profile to use the built-in Responses endpoint. Your default Codex profile stays unchanged.',
           file: '~/.codex/rdna4.config.toml',
           code: [
             'model_provider = "rdna4"',
-            'model = "rdna4-local"',
+            `model = ${tomlStr(c.model)}`,
             `model_context_window = ${c.ctx}`,
+            'web_search = "disabled"',
             ...(eff ? [`model_reasoning_effort = ${tomlStr(eff)}`] : []),
             '',
             '[model_providers.rdna4]',
-            `name = ${tomlStr(`LiteLLM → ${c.engine} (${c.model})`)}`,
-            'base_url = "http://127.0.0.1:4000/v1"',
+            'name = "RDNA4 Lab"',
+            `base_url = ${tomlStr(c.base)}`,
             'wire_api = "responses"',
+            ...(c.env ? [`env_key = "${KEY_ENV}"`] : []),
             '',
           ].join('\n'),
-          extra: [{ file: 'litellm.yaml', code: litellmYaml(c) }],
-          steps: [...keySteps(c), litellmRun, 'codex -p rdna4'],
+          steps: [...keySteps(c), 'codex -p rdna4'],
           notes: [
-            `The proxy forwards \`rdna4-local\` to \`${c.model}\` on ${c.engine}.`,
-            ...(c.effort && !eff ? [`Codex cannot send \`${c.effort}\`; it only knows ${CODEX_EFFORTS.join(', ')}.`] : []),
-            'Not tested end to end here. Check tool calls with a short task before a long session.',
+            'Codex may warn about missing model metadata. Keep the context window in sync with the running model.',
+            ...(c.effort && !eff ? [`Codex cannot send \`${c.effort}\`. It accepts ${CODEX_EFFORTS.join(', ')}.`] : []),
+            c.vision ? 'Attach a screenshot with `codex exec -p rdna4 -i screenshot.png -- "Describe this screen"` using this profile.' : 'Select a vision profile for screenshots.',
+            'For JSON, use `codex exec -p rdna4 --output-schema schema.json "Return the result"`. History stays in Codex by default.',
+            'Web search starts disabled. To send queries to search engines, enable agent search under Apps → SearXNG and set `web_search = "live"`.',
           ],
         };
       },
@@ -3012,21 +3011,29 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
       id: 'claude',
       name: 'Claude Code',
       group: 'Coding agents',
-      status: 'best',
-      ref: 'TabbyAPI e0a192d8 has no /v1/messages; Claude Code reads ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_MODEL',
-      render: (c) => ({
-        lede: 'This configuration uses the same LiteLLM proxy as Codex to translate Claude Code Messages requests to Chat Completions.',
-        file: 'litellm.yaml',
-        code: litellmYaml(c),
-        steps: [
-          ...keySteps(c),
-          litellmRun,
-          'ANTHROPIC_BASE_URL=http://127.0.0.1:4000 ANTHROPIC_AUTH_TOKEN=local ANTHROPIC_MODEL=rdna4-local ANTHROPIC_DEFAULT_HAIKU_MODEL=rdna4-local claude',
-        ],
+      status: 'local',
+      ref: 'Claude Code 2.1.358 with Muse-Glimmer 1.5 on TabbyAPI, including Read',
+      render: (c) => setup.target !== 'collector' ? selectProxy() : ({
+        lede: 'Run Claude Code with the built-in Messages endpoint. Claude adds <code>/v1/messages</code> to the server address.',
+        file: 'rdna4-claude.sh',
+        before: keySteps(c),
+        code: [
+          'env -u ANTHROPIC_API_KEY',
+          `  ANTHROPIC_BASE_URL='${normalizeBase(c.base)}'`,
+          `  ANTHROPIC_AUTH_TOKEN=${c.env ? '"${TABBY_API_KEY:?Set TABBY_API_KEY}"' : 'local'}`,
+          `  ANTHROPIC_MODEL='${c.model}'`,
+          `  ANTHROPIC_DEFAULT_HAIKU_MODEL='${c.model}'`,
+          `  CLAUDE_CODE_MAX_CONTEXT_TOKENS=${c.ctx}`,
+          `  CLAUDE_CODE_MAX_OUTPUT_TOKENS=${c.maxOut}`,
+          '  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1',
+          '  ENABLE_TOOL_SEARCH=false',
+          '  claude "$@"',
+        ].join(' \\\n') + '\n',
         notes: [
-          `The proxy forwards \`rdna4-local\` to \`${c.model}\` on ${c.engine}.`,
-          'Claude Code sends a long system prompt and many tool definitions every turn, so the first prefill is large.',
-          'Extended thinking, prompt caching and image blocks depend on the proxy\'s translation. Not tested end to end here.',
+          'Paste the command in a shell or save it and run \`bash rdna4-claude.sh\`. The settings apply only to that process.',
+          'Claude Code sends its system prompt and tool schemas every turn. Keep the context limit in sync with the model.',
+          c.vision ? 'Claude can read screenshots with its Read tool. Only inline images go to the model.' : 'Choose a vision profile before reading screenshots.',
+          'The Messages API accepts JSON schemas and thinking budgets. Claude Code can request hidden thinking. Client tools still use Claude Code permissions.',
         ],
       }),
     },
@@ -3142,7 +3149,7 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
       render: (c) => ({
         lede: `T3 Code runs agent harnesses rather than calling model APIs itself. Add <code>${esc(c.model)}</code> to <b>Pi</b> or <b>OpenCode</b> with the tabs above, then pick it in T3 Code's model menu under that provider.`,
         notes: [
-          'Pi and OpenCode connect directly. The Codex and Claude Code examples use LiteLLM.',
+          'Pi and OpenCode connect directly. For Codex and Claude Code, use the built-in endpoints in Client setup.',
           'If the model does not show up, refresh the provider\'s model list in T3 Code\'s settings.',
         ],
       }),
@@ -3258,7 +3265,7 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
   /** What a readiness verdict was computed for; any change makes the old verdict stale. */
   function checksSig() {
     const c = setupCtx();
-    return [normalizeBase(c.base), c.env ? 'key' : 'nokey', c.model, c.ctx, c.effort, c.tools ? 'tools' : '', c.maxOut, live.status === 'online' ? `${live.base}|${live.key ? 'k' : ''}|${live.card ? live.card.id : ''}` : 'offline'].join('|');
+    return [agentRoute(), normalizeBase(c.base), c.env ? 'key' : 'nokey', c.model, c.ctx, c.effort, c.tools ? 'tools' : '', c.maxOut, live.status === 'online' ? `${live.base}|${live.key ? 'k' : ''}|${live.card ? live.card.id : ''}` : 'offline'].join('|');
   }
 
   async function runReadiness() {
@@ -3277,7 +3284,9 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
     const rows = [];
     const push = (id, label, status, detail) => { if (signal.aborted) return; const r = rows.find((x) => x.id === id); if (r) Object.assign(r, { status, detail }); else rows.push({ id, label, status, detail }); setup.checks = rows; renderChecks(); };
     const skipRest = (ids, why) => ids.forEach(([id, label]) => push(id, label, 'skip', why));
+    const route = agentRoute();
     const later = [['model', 'Profile model loaded'], ['ctx', 'Context window'], ['stream', 'Streaming + usage'], ['tools', 'Tool call'], ['effort', 'reasoning_effort']];
+    if (route) later.push(['agent', route]);
     try {
       push('reach', 'Server reachable', 'run', `GET ${base}/health`);
       const h = await apiFetch('/health', { auth: false, base, signal });
@@ -3316,6 +3325,23 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
       if (msl == null) push('ctx', 'Context window', 'warn', 'server did not report max_seq_len');
       else push('ctx', 'Context window', msl === c.ctx ? 'pass' : 'warn', msl === c.ctx ? `${fmt(msl)} tokens, as configured` : `server runs ${fmt(msl)} tokens, this profile ${fmt(c.ctx)}. Pick the matching profile or set the context to ${fmt(msl)}.`);
       if (!same) { skipRest(later.slice(2), 'wrong model loaded'); return; }
+
+      if (route) {
+        if (setup.target !== 'collector') {
+          push('agent', route, 'fail', 'Select Collector to use the built-in agent endpoints.');
+        } else {
+          push('agent', route, 'run', 'Testing the local adapter');
+          const prompt = 'Reply with the single word: ready';
+          const responses = route === '/v1/responses';
+          const body = responses ? { input: prompt, max_output_tokens: 64 }
+            : { messages: [{ role: 'user', content: prompt }], max_tokens: 64 };
+          const r = await apiFetch(route, { method: 'POST', body: { model: c.model, temperature: 0, ...body }, timeout: 120000, base, key, signal });
+          if (signal.aborted) return;
+          const ok = r.ok && (responses ? r.json?.object === 'response' : r.json?.type === 'message');
+          push('agent', route, ok ? 'pass' : 'fail', ok ? 'Local adapter answered' : r.status === 404
+            ? 'Check the RDNA4 Lab or collector version and address.' : r.ok ? 'Unexpected reply format' : errText(r));
+        }
+      }
 
       const lowEffort = c.efforts.includes('off') ? { reasoning_effort: 'off' } : {};
       push('stream', 'Streaming + usage', 'run', 'POST /v1/chat/completions, stream');
@@ -3425,7 +3451,7 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
 
   function codeBlock(code, file, label, primary = true) {
     const name = file ? file.split('/').pop() : 'snippet.txt';
-    const worthSaving = /\.(jsonc?|toml|ya?ml|env|py|ts|js)$/.test(name) || (!/\.(sh|txt)$/.test(name) && code.trim().split('\n').length > 3);
+    const worthSaving = name === 'rdna4-claude.sh' || /\.(jsonc?|toml|ya?ml|env|py|ts|js)$/.test(name) || (!/\.(sh|txt)$/.test(name) && code.trim().split('\n').length > 3);
     return `<div class="file">
       <div class="file__bar"><span class="file__path">${esc(label || file || 'Snippet')}</span>
         ${worthSaving ? `<button type="button" class="btn btn--sm btn--quiet" data-dl="${esc(name)}" data-dl-text="${esc(code)}" aria-label="Download ${esc(name)}">Download</button>` : ''}
@@ -3629,10 +3655,17 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
     $('#hx-max').addEventListener('input', (e) => { const v = Number(e.target.value); if (Number.isInteger(v) && v > 0) { setup.maxOut = v; saveSetup(); renderHarness(); } });
     $('#hx-verify').hidden = demo;
     $('#hx-verify').addEventListener('click', runReadiness);
-    $('#hx-pick').addEventListener('change', (e) => { setup.harness = e.target.value; saveSetup(); renderHarness(); });
+    function selectHarness(id) {
+      if (setup.ctrl) setup.ctrl.abort('reset');
+      setup.harness = id;
+      saveSetup();
+      renderHarness();
+      renderChecks();
+    }
+    $('#hx-pick').addEventListener('change', (e) => selectHarness(e.target.value));
     $('#view-setup').addEventListener('click', (e) => {
       const b = e.target.closest('[data-hx]');
-      if (b) { setup.harness = b.dataset.hx; saveSetup(); renderHarness(); return; }
+      if (b) { selectHarness(b.dataset.hx); return; }
       const dl = e.target.closest('[data-dl]');
       if (dl) { download(dl.dataset.dl, dl.getAttribute('data-dl-text'), 'text/plain'); return; }
       const use = e.target.closest('[data-use-loaded]');

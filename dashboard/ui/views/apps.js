@@ -129,6 +129,8 @@ function appRow(app, s) {
     if (a === 'undo' && !config) return mutate('app-undo','Undo',id);
     return '';
   }).join('');
+  const search = id === 'searxng' && (state === 'running' || app.agent_search)
+    ? mutate('agent-search', app.agent_search ? 'Disable agent search' : 'Enable agent search', id) : '';
   const status = appStatus(app);
   const message = typeof notice === 'string' ? notice : notice?.message;
   return `<section class="app" aria-labelledby="app-${esc(id)}">
@@ -136,7 +138,7 @@ function appRow(app, s) {
       <div class="identity">${dot(status.tone, status.label)}<strong id="app-${esc(id)}">${esc(appName(app))}</strong></div>
       <span class="role">${esc(roles[id])}</span>
       <div class="tags">${tags(app, status)}</div>
-      <div class="actions">${controls}</div>
+      <div class="actions">${controls}${search}</div>
     </div>
     ${drawer ? `<div id="config-${esc(id)}" class="expander" ${expanded ? '' : 'inert'}>
       <div>${config ? configuration(app, s) : connection(app, s)}</div></div>` : ''}
@@ -153,9 +155,9 @@ export function apps(s) {
       ${commandBlock({label:'Base URL', command:baseURL})}
       ${commandBlock({label:'Model', command:'exl3-local'})}
       <dl>
-        <dt>Claude Code</dt><dd>Requires an Anthropic-compatible gateway.</dd>
+        <dt>Claude Code</dt><dd>Use the built-in Messages endpoint. <a href="#setup">Copy the launch command</a>.</dd>
         <dt>OpenCode</dt><dd>Add an OpenAI-compatible provider.</dd>
-        <dt>Codex CLI</dt><dd>Use a custom provider with a Responses adapter if required.</dd>
+        <dt>Codex CLI</dt><dd>Use the built-in Responses endpoint. <a href="#setup">Copy the profile</a>.</dd>
         <dt>T3 Code</dt><dd>Select the local provider and model in your thread.</dd>
       </dl>
     </details>`;

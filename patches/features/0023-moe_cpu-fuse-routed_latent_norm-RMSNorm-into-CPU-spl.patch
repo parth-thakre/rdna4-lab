@@ -1,4 +1,4 @@
-From ed6bcc40724867be0fea8c655063a7dc637db041 Mon Sep 17 00:00:00 2001
+From 15a650ace98609d8c410598f67ed90a8c8fd6991 Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 05:44:11 +0530
 Subject: [PATCH 23/46] moe_cpu: fuse routed_latent_norm RMSNorm into CPU-split
@@ -16,7 +16,7 @@ Subject: [PATCH 23/46] moe_cpu: fuse routed_latent_norm RMSNorm into CPU-split
  8 files changed, 363 insertions(+), 5 deletions(-)
 
 diff --git a/exllamav3/exllamav3_ext/bindings.cpp b/exllamav3/exllamav3_ext/bindings.cpp
-index 07747498..0572b887 100644
+index 6a84f70f..eeacaf53 100644
 --- a/exllamav3/exllamav3_ext/bindings.cpp
 +++ b/exllamav3/exllamav3_ext/bindings.cpp
 @@ -265,6 +265,7 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
@@ -404,10 +404,10 @@ index 213a7c60..8d1a343e 100644
          """Terminal discard op for an uncollected fused handle (called on exception/unwind):
          waits for worker done_flag then publishes consumed_flag without touching outputs. If the
 diff --git a/exllamav3/modules/block_sparse_mlp.py b/exllamav3/modules/block_sparse_mlp.py
-index 5d2da070..264efe05 100644
+index ba9ce4b1..f86d2dc4 100644
 --- a/exllamav3/modules/block_sparse_mlp.py
 +++ b/exllamav3/modules/block_sparse_mlp.py
-@@ -2153,11 +2153,34 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
+@@ -2162,11 +2162,34 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
              shared_hidden_states = self.shared_experts.forward(x, params)
  
          # CPU tail partial folds in before the post norms (nonlinear: they must see the
@@ -443,21 +443,25 @@ index 5d2da070..264efe05 100644
          else:
              final_hidden_states = self.cpu_split_combine(
                  final_hidden_states, cpu_partial, cpu_pending, eshape
-@@ -2166,8 +2189,7 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
+@@ -2175,12 +2198,11 @@ class BlockSparseMLP(BlockSparseMLP_CPU, Module):
  
          # Latent MoE: optional RMSNorm on the routed latent sum before projecting back to residual width
          latent_reduced = False
 -        routed_latent_norm = getattr(self, "routed_latent_norm", None)
+         routed_tp_owner = getattr(self, "routed_tp_owner", None)
+         has_shared_experts = getattr(self, "has_shared_experts", self.shared_experts is not None)
+         shared_tp_replicated = getattr(self, "shared_tp_replicated", False)
+         shared_tp_owner = getattr(self, "shared_tp_owner", None)
 -        if routed_latent_norm is not None:
 +        if routed_latent_norm is not None and not fuse_latent_norm:
              if self.tp_reduce:
-                 self.tp_collect(
-                     params["backend"],
+                 if routed_tp_owner is not None:
+                     params["backend"].broadcast(final_hidden_states, routed_tp_owner)
 diff --git a/exllamav3/modules/block_sparse_mlp_cpu.py b/exllamav3/modules/block_sparse_mlp_cpu.py
-index 3417eefd..97d561db 100644
+index 8f1926d8..08c65a21 100644
 --- a/exllamav3/modules/block_sparse_mlp_cpu.py
 +++ b/exllamav3/modules/block_sparse_mlp_cpu.py
-@@ -972,11 +972,12 @@ class BlockSparseMLP_CPU:
+@@ -975,11 +975,12 @@ class BlockSparseMLP_CPU:
          else:
              self.cpu_host.submit_discard(cpu_pending)
  
@@ -472,7 +476,7 @@ index 3417eefd..97d561db 100644
          if cpu_pending is not None:
              if isinstance(cpu_pending, tuple) and cpu_pending[0] == "streamed_prefill":
                  if fhs_ext is not None and final_hidden_states is not None:
-@@ -985,6 +986,19 @@ class BlockSparseMLP_CPU:
+@@ -988,6 +989,19 @@ class BlockSparseMLP_CPU:
                  cpu_partial = self.cpu_host.finish_prefill(cpu_pending[1])
              elif isinstance(cpu_pending, tuple) and cpu_pending[0] == "fused":
                  f2 = final_hidden_states.view(-1, final_hidden_states.shape[-1])

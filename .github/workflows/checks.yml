@@ -26,6 +26,8 @@ jobs:
         run: |
           python3 dashboard/scripts/validate_data.py
           python3 serve/test_tabby_telemetry.py
+          python3 serve/test_agent_api.py
+          python3 serve/test_loop_protection.py
       - name: Companion
         run: |
           python3 .github/scripts/test_radiance.py

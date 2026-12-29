@@ -1,4 +1,4 @@
-From 982ad2fa392bc658e041f54278c7f85feaad42b4 Mon Sep 17 00:00:00 2001
+From cc5d81040a16dbb9e9625cf779c65fc26c71a68a Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 06:33:48 +0530
 Subject: [PATCH 24/46] rocm: align split-K divisibility guard in fused WMMA

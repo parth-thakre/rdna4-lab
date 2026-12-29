@@ -1,4 +1,4 @@
-From 663b4c280b554a58c2e5c8a6105cf09b8736b8fe Mon Sep 17 00:00:00 2001
+From f9221d2d772277c4f49ff214ca9b0df1e3deae4a Mon Sep 17 00:00:00 2001
 From: Parth Thakre <144053824+parth-thakre@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 14:11:54 +0530
 Subject: [PATCH 31/46] rocm: native gfx12 WMMA Q4/Q8 KV flash-decoding (q_len
@@ -26,24 +26,24 @@ attention for packed Q4 and Q8 paged KV caches (head_dim=128, q_len=1..16):
  .../exllamav3_ext/libtorch/attention.cpp      |  87 ++-
  exllamav3/exllamav3_ext/libtorch/attention.h  |  21 +-
  .../exllamav3_ext/libtorch/attention_bc.h     |  10 +-
- .../rocm/q_attn_kernels_rdna.cuh              | 381 +++++++++++
- exllamav3/exllamav3_ext/rocm/q_attn_rdna.cu   | 264 ++++++++
- exllamav3/exllamav3_ext/rocm/q_attn_rdna.cuh  |  74 +++
+ .../rocm/q_attn_kernels_rdna.cuh              | 383 +++++++++++
+ exllamav3/exllamav3_ext/rocm/q_attn_rdna.cu   | 264 +++++++
+ exllamav3/exllamav3_ext/rocm/q_attn_rdna.cuh  |  74 ++
  exllamav3/modules/attention_fn/bc_attn.py     | 166 +++--
  exllamav3/modules/attention_fn/common.py      |   2 +
  exllamav3/modules/attention_fn/dispatch.py    |  41 +-
- .../modules/attention_fn/triton_paged.py      | 303 ++++++++-
+ .../modules/attention_fn/triton_paged.py      | 303 +++++++-
  exllamav3/modules/attn.py                     |  18 +-
  exllamav3/modules/sliding_attn.py             |  18 +-
- tests/test_hip_q_attn.py                      | 621 ++++++++++++++++++
- 15 files changed, 1923 insertions(+), 97 deletions(-)
+ tests/test_hip_q_attn.py                      | 644 ++++++++++++++++++
+ 15 files changed, 1948 insertions(+), 97 deletions(-)
  create mode 100644 exllamav3/exllamav3_ext/rocm/q_attn_kernels_rdna.cuh
  create mode 100644 exllamav3/exllamav3_ext/rocm/q_attn_rdna.cu
  create mode 100644 exllamav3/exllamav3_ext/rocm/q_attn_rdna.cuh
  create mode 100644 tests/test_hip_q_attn.py
 
 diff --git a/exllamav3/exllamav3_ext/bindings.cpp b/exllamav3/exllamav3_ext/bindings.cpp
-index 58dfaff9..2d560c6a 100644
+index caf6a773..7171f487 100644
 --- a/exllamav3/exllamav3_ext/bindings.cpp
 +++ b/exllamav3/exllamav3_ext/bindings.cpp
 @@ -80,6 +80,7 @@
@@ -74,7 +74,7 @@ index 58dfaff9..2d560c6a 100644
      m.def("stloader_read", &stloader_read, "stloader_read");
      m.def("stloader_open_file", &stloader_open_file, "stloader_open_file");
 diff --git a/exllamav3/exllamav3_ext/graph.cuh b/exllamav3/exllamav3_ext/graph.cuh
-index c2e021d1..3d53bb6d 100644
+index a74e2d0e..ac9a3217 100644
 --- a/exllamav3/exllamav3_ext/graph.cuh
 +++ b/exllamav3/exllamav3_ext/graph.cuh
 @@ -80,6 +80,7 @@ enum GraphedParams
@@ -86,7 +86,7 @@ index c2e021d1..3d53bb6d 100644
      GP_attn_split_len,
      GP_attn_num_splits,
 diff --git a/exllamav3/exllamav3_ext/libtorch/attention.cpp b/exllamav3/exllamav3_ext/libtorch/attention.cpp
-index d4832551..f643f72c 100644
+index 15c9f641..0b38a759 100644
 --- a/exllamav3/exllamav3_ext/libtorch/attention.cpp
 +++ b/exllamav3/exllamav3_ext/libtorch/attention.cpp
 @@ -16,6 +16,7 @@
@@ -145,15 +145,15 @@ index d4832551..f643f72c 100644
  
      if (hidden_size_padded != hidden_size || g_weight || qsa_dsa)
      {
-@@ -820,6 +849,7 @@ void BC_Attention::run_gr
-     const c10::optional<at::Tensor>& conv_slots,
+@@ -833,6 +862,7 @@ void BC_Attention::run_gr
      const c10::optional<at::Tensor>& clip_positions,
+     const c10::optional<at::Tensor>& qsa_scores_override,
      bool active_lora,
 +    const c10::optional<at::Tensor>& tree_mask,
      Graph* graph
  )
  {
-@@ -1444,6 +1474,31 @@ void BC_Attention::run_gr
+@@ -1478,6 +1508,31 @@ void BC_Attention::run_gr
      void* scales_v = quant_cache ? (hot ? hot_v_scales.value().data_ptr() : cache_v_scales.value().data_ptr()) : s.q.data_ptr();
      int num_splits, split_len;
      split_config((int) block_table.size(1), page_size, q_len, s.block_n, s.splits_cap, &num_splits, &split_len);
@@ -185,7 +185,7 @@ index d4832551..f643f72c 100644
      {
          std::vector<void*> args =
          {
-@@ -1469,6 +1524,12 @@ void BC_Attention::run_gr
+@@ -1503,6 +1558,12 @@ void BC_Attention::run_gr
              args.push_back((void*) s.rel_st.data_ptr());
              args.push_back((void*) rel_bank.data_ptr());
          }
@@ -198,7 +198,7 @@ index d4832551..f643f72c 100644
          // Launched at the split cap so the captured grid never changes; splits at or above the
          // live count exit without storing
          s.k_split->launch(s.programs, s.splits_cap, 1, args, stream);
-@@ -1481,6 +1542,8 @@ void BC_Attention::run_gr
+@@ -1515,6 +1576,8 @@ void BC_Attention::run_gr
              if (!hot)
                  graph->record_param(s.k_split->handle(), GP_attn_num_pages, 12, 4);
              graph->record_param(s.k_split->handle(), GP_attn_num_splits, 13, 4);
@@ -207,17 +207,17 @@ index d4832551..f643f72c 100644
              graph->record_param(s.k_split->handle(), GP_end, 0);
          }
      }
-@@ -1554,7 +1617,8 @@ void BC_Attention::run
-     const c10::optional<at::Tensor>& conv_state,
+@@ -1589,7 +1652,8 @@ void BC_Attention::run
      const c10::optional<at::Tensor>& conv_slots,
      const c10::optional<at::Tensor>& clip_positions,
--    bool use_lora
-+    bool use_lora,
+     bool use_lora,
+-    const c10::optional<at::Tensor>& qsa_scores
++    const c10::optional<at::Tensor>& qsa_scores,
 +    const c10::optional<at::Tensor>& tree_mask
  )
  {
      py::gil_scoped_release release;
-@@ -1564,7 +1628,16 @@ void BC_Attention::run
+@@ -1599,7 +1663,16 @@ void BC_Attention::run
      Slot& s = slot(bsz, q_len, regime);
      TORCH_CHECK(s.configured, "BC_Attention: slot not configured");
      TORCH_CHECK(x.is_contiguous() && y.is_contiguous(), "BC_Attention: x and y must be contiguous");
@@ -235,25 +235,25 @@ index d4832551..f643f72c 100644
      TORCH_CHECK(!hot || bsz <= hot_vbt.size(0), "BC_Attention: batch exceeds hot block table rows");
      TORCH_CHECK(xk.has_value() == xv.has_value() && (!xk || (xk.value().is_contiguous() && xv.value().is_contiguous())),
                  "BC_Attention: xk and xv come together, contiguous");
-@@ -1594,7 +1667,7 @@ void BC_Attention::run
+@@ -1629,7 +1702,7 @@ void BC_Attention::run
      if (s.runs[gi] == 0 || g->disabled)
      {
          run_gr(bsz, q_len, s, x, y, cache_seqlens, block_table, position, positions, position_ids, inv_freq_override, regime, t_total,
--               xk, xv, conv_state, conv_slots, clip_positions, active_lora, nullptr);
-+               xk, xv, conv_state, conv_slots, clip_positions, active_lora, tree_mask, nullptr);
+-               xk, xv, conv_state, conv_slots, clip_positions, qsa_scores, active_lora, nullptr);
++               xk, xv, conv_state, conv_slots, clip_positions, qsa_scores, active_lora, tree_mask, nullptr);
          s.runs[gi] = 1;
          return;
      }
-@@ -1603,7 +1676,7 @@ void BC_Attention::run
+@@ -1638,7 +1711,7 @@ void BC_Attention::run
      {
          GraphCapture capture(*g);
          run_gr(bsz, q_len, s, x, y, cache_seqlens, block_table, position, positions, position_ids, inv_freq_override, regime, t_total,
--               xk, xv, conv_state, conv_slots, clip_positions, active_lora, g);
-+               xk, xv, conv_state, conv_slots, clip_positions, active_lora, tree_mask, g);
+-               xk, xv, conv_state, conv_slots, clip_positions, qsa_scores, active_lora, g);
++               xk, xv, conv_state, conv_slots, clip_positions, qsa_scores, active_lora, tree_mask, g);
          capture.finish();
          s.runs[gi] = 2;
      }
-@@ -1893,6 +1966,8 @@ void BC_Attention::run
+@@ -1958,6 +2031,8 @@ void BC_Attention::run
          if (!hot)
              params.emplace_back(GP_attn_num_pages, (void*) (uintptr_t) bt_width);
          params.emplace_back(GP_attn_num_splits, (void*) (uintptr_t) num_splits);
@@ -263,7 +263,7 @@ index d4832551..f643f72c 100644
      }
      void* yptr = padded ? s.yp.data_ptr() : (void*) y.data_ptr();
 diff --git a/exllamav3/exllamav3_ext/libtorch/attention.h b/exllamav3/exllamav3_ext/libtorch/attention.h
-index d8e10a9a..74cb7e28 100644
+index 42244769..e97de6c6 100644
 --- a/exllamav3/exllamav3_ext/libtorch/attention.h
 +++ b/exllamav3/exllamav3_ext/libtorch/attention.h
 @@ -44,7 +44,7 @@ struct BC_Attention
@@ -290,7 +290,7 @@ index d8e10a9a..74cb7e28 100644
          // Static intermediates (python tensor cache) and precomputed views. gate_a/gate_b by
          // gate mode: full = qg (2, R, qh*hd) with q aliasing qg[0]; interleaved = qg_i
          // (R, 2*qh*hd) staging + g (R, qh*hd). xp: input staging, present when the hidden dim
-@@ -457,7 +465,12 @@ struct BC_Attention
+@@ -458,7 +466,12 @@ struct BC_Attention
          int splits_cap,
          int programs,
          c10::optional<at::Tensor> xp,
@@ -304,26 +304,26 @@ index d8e10a9a..74cb7e28 100644
      );
  
      // Attaches the QSA statics/kernels to an already-configured slot. Selection pieces are
-@@ -541,7 +554,8 @@ struct BC_Attention
-         const c10::optional<at::Tensor>& conv_state,
+@@ -544,7 +557,8 @@ struct BC_Attention
          const c10::optional<at::Tensor>& conv_slots,
          const c10::optional<at::Tensor>& clip_positions,
--        bool use_lora = true
-+        bool use_lora = true,
+         bool use_lora = true,
+-        const c10::optional<at::Tensor>& qsa_scores = c10::nullopt
++        const c10::optional<at::Tensor>& qsa_scores = c10::nullopt,
 +        const c10::optional<at::Tensor>& tree_mask = c10::nullopt
      );
  
      void run_gr
-@@ -565,6 +579,7 @@ struct BC_Attention
-         const c10::optional<at::Tensor>& conv_slots,
+@@ -569,6 +583,7 @@ struct BC_Attention
          const c10::optional<at::Tensor>& clip_positions,
+         const c10::optional<at::Tensor>& qsa_scores_override,
          bool active_lora,
 +        const c10::optional<at::Tensor>& tree_mask,
          Graph* graph
      );
  
 diff --git a/exllamav3/exllamav3_ext/libtorch/attention_bc.h b/exllamav3/exllamav3_ext/libtorch/attention_bc.h
-index 2e63eeb6..8feeb4ec 100644
+index 58d4315e..92b127d7 100644
 --- a/exllamav3/exllamav3_ext/libtorch/attention_bc.h
 +++ b/exllamav3/exllamav3_ext/libtorch/attention_bc.h
 @@ -188,7 +188,12 @@ py::class_<BC_Attention, std::shared_ptr<BC_Attention>>(m, "BC_Attention").def
@@ -340,20 +340,20 @@ index 2e63eeb6..8feeb4ec 100644
  )
  .def("configure_slot_qsa", &BC_Attention::configure_slot_qsa,
      py::arg("bsz"),
-@@ -287,5 +292,6 @@ py::class_<BC_Attention, std::shared_ptr<BC_Attention>>(m, "BC_Attention").def
-     py::arg("conv_state") = c10::nullopt,
+@@ -289,5 +294,6 @@ py::class_<BC_Attention, std::shared_ptr<BC_Attention>>(m, "BC_Attention").def
      py::arg("conv_slots") = c10::nullopt,
      py::arg("clip_positions") = c10::nullopt,
--    py::arg("use_lora") = true
-+    py::arg("use_lora") = true,
+     py::arg("use_lora") = true,
+-    py::arg("qsa_scores") = c10::nullopt
++    py::arg("qsa_scores") = c10::nullopt,
 +    py::arg("tree_mask") = c10::nullopt
  );
 diff --git a/exllamav3/exllamav3_ext/rocm/q_attn_kernels_rdna.cuh b/exllamav3/exllamav3_ext/rocm/q_attn_kernels_rdna.cuh
 new file mode 100644
-index 00000000..341f0f7c
+index 00000000..c5753a74
 --- /dev/null
 +++ b/exllamav3/exllamav3_ext/rocm/q_attn_kernels_rdna.cuh
-@@ -0,0 +1,381 @@
+@@ -0,0 +1,383 @@
 +#pragma once
 +
 +#include "rdna_wmma.cuh"
@@ -656,8 +656,10 @@ index 00000000..341f0f7c
 +                for (int i = 0; i < 8; ++i)
 +                {
 +                    const int n = n0 + b * 16 + k0 + i;
-+                    const bool ok = n < n_end && (n < q_abs || ((visible >> (n - q_abs)) & 1u));
-+                    if (!ok) sc[b][i] = -INFINITY;
++                    // Keep the shift defined even when the compiler predicates the tail.
++                    const uint32_t bit = 1u << ((n - q_abs) & 15);
++                    if (n >= n_end || (n >= q_abs && !(visible & bit)))
++                        sc[b][i] = -INFINITY;
 +                }
 +            }
 +            #pragma unroll
@@ -1086,10 +1088,10 @@ index 00000000..f087f7fd
 +
 +#endif
 diff --git a/exllamav3/modules/attention_fn/bc_attn.py b/exllamav3/modules/attention_fn/bc_attn.py
-index b95db64d..9292e4c9 100644
+index 20dfb406..304aaa71 100644
 --- a/exllamav3/modules/attention_fn/bc_attn.py
 +++ b/exllamav3/modules/attention_fn/bc_attn.py
-@@ -505,11 +505,34 @@ class BCAttn:
+@@ -526,11 +526,34 @@ class BCAttn:
          for b, q, r in sorted(slots, key = lambda s: -s[0] * s[1]):
              self._configure(b, q, True, r)
  
@@ -1125,7 +1127,7 @@ index b95db64d..9292e4c9 100644
          wide = decode_wide_config(
              self.device, q_len, self.num_q_heads // kvh, hd_pad,
              self.k_bits, self.v_bits, self.softcap or 0.0,
-@@ -575,65 +598,78 @@ class BCAttn:
+@@ -596,65 +619,78 @@ class BCAttn:
          hd_pad, block_n, split_warps, split_stages, block_rows, programs, splits_cap, fp16_qk, fp16_pv = \
              self._dense_geometry(bsz, q_len)
          window_left, window_right = _normalize_window(self.window_size)
@@ -1260,7 +1262,7 @@ index b95db64d..9292e4c9 100644
  
          sig_c = {
              "partial_o": "*fp32:16", "partial_ml": "*fp32:16", "out": "*fp16:16", "h32": "*fp16:16",
-@@ -726,6 +762,11 @@ class BCAttn:
+@@ -747,6 +783,11 @@ class BCAttn:
              k_split, k_combine, k_update,
              block_n, splits_cap, programs,
              xp, yp,
@@ -1272,7 +1274,7 @@ index b95db64d..9292e4c9 100644
          )
  
          if self.qsa:
-@@ -1036,6 +1077,7 @@ class BCAttn:
+@@ -1061,6 +1102,7 @@ class BCAttn:
          conv_mode: int = 0,
          clip_positions: torch.Tensor | None = None,
          use_lora: bool = True,
@@ -1280,7 +1282,7 @@ index b95db64d..9292e4c9 100644
      ) -> torch.Tensor | None:
          bsz, q_len, _ = x.shape
  
-@@ -1047,7 +1089,7 @@ class BCAttn:
+@@ -1072,7 +1114,7 @@ class BCAttn:
              assert host_seqlens is not None, "BC_Attention: QSA step requires host seqlens"
              t_total = int(host_seqlens.max().item()) + q_len
              if t_total > self.qsa_threshold:
@@ -1289,7 +1291,7 @@ index b95db64d..9292e4c9 100644
                      return None
                  regime = 1
                  if bsz == 1:
-@@ -1055,8 +1097,14 @@ class BCAttn:
+@@ -1080,8 +1122,14 @@ class BCAttn:
                      # 0; the single-job scoring/expansion bounds consume the scalar
                      position = int(host_seqlens[0].item())
          if self.kv_conv:
@@ -1304,12 +1306,12 @@ index b95db64d..9292e4c9 100644
          elif not causal and regime == 0:
              # Dedicated non-causal dense slot so bidirectional drafting (SoloSpec) and causal
              # verification at the same (bsz, q_len) keep separate captured graphs without thrashing
-@@ -1085,7 +1133,7 @@ class BCAttn:
+@@ -1115,7 +1163,7 @@ class BCAttn:
          y = torch.empty((bsz, q_len, self.hidden_size), dtype = self.o_dtype, device = x.device)
          self.bc.run(bsz, q_len, x, y, cache_seqlens, block_table, position, positions,
                      position_ids, inv_freq, regime, t_total, xk, xv, conv_state, conv_slots, clip_positions,
--                    use_lora = use_lora)
-+                    use_lora = use_lora, tree_mask = tree_mask)
+-                    use_lora = use_lora, qsa_scores = qsa_scores)
++                    use_lora = use_lora, qsa_scores = qsa_scores, tree_mask = tree_mask)
          return y
  
  
@@ -1833,7 +1835,7 @@ index fa5a1aab..f7e2ddd0 100644
  
  
 diff --git a/exllamav3/modules/attn.py b/exllamav3/modules/attn.py
-index a7f7eae7..1c16353b 100644
+index c21ef656..9ad86213 100644
 --- a/exllamav3/modules/attn.py
 +++ b/exllamav3/modules/attn.py
 @@ -697,6 +697,18 @@ class Attention(Module):
@@ -1873,7 +1875,7 @@ index a7f7eae7..1c16353b 100644
          )
  
  
-@@ -1500,6 +1514,8 @@ class Attention(Module):
+@@ -1531,6 +1545,8 @@ class Attention(Module):
                  dispatch_cache = self.dispatch_cache,
                  max_kv_len = max_kv_len,
                  staging_pages = staging_pages,
@@ -1939,10 +1941,10 @@ index caadad33..7b7ced16 100644
          else:
 diff --git a/tests/test_hip_q_attn.py b/tests/test_hip_q_attn.py
 new file mode 100644
-index 00000000..b6134576
+index 00000000..4c641818
 --- /dev/null
 +++ b/tests/test_hip_q_attn.py
-@@ -0,0 +1,621 @@
+@@ -0,0 +1,644 @@
 +"""
 +Parity, validation, graph-capture, and fallback tests for native HIP gfx12 Q4/Q8 KV
 +flash-decoding (q_len 1..16, causal, non-causal, and ancestor tree-mask support).
@@ -2094,6 +2096,29 @@ index 00000000..b6134576
 +            assert ext.hip_q_attn_supported_device(0) is False
 +    else:
 +        assert ext.hip_q_attn_supported_device(0) is False
++
++
++@torch.inference_mode()
++@pytest.mark.parametrize("bits", [4, 8])
++@pytest.mark.parametrize("group,ql", [(1, 2), (2, 5), (4, 4), (8, 2), (1, 16)])
++def test_single_wave_visibility(bits, group, ql, monkeypatch):
++    # A 16-head group with ql > 1 always launches multiple waves. Force a
++    # single wave and a short prefix so an extra visible key is easy to detect.
++    monkeypatch.setenv("EXL3_HIP_Q_ATTN", "1")
++    dev, bsz, kvh, hd = "cuda:0", 2, 2, 128
++    scale = hd ** -0.5
++    qk, qv, sk, sv, bt, sl = _make_quant_cache(15, bits, bsz, kvh, hd, real=False, device=dev, seed=42)
++    rng = torch.Generator(device=dev).manual_seed(91)
++    q = torch.randn(bsz, ql, kvh * group, hd, dtype=torch.half, device=dev, generator=rng)
++    vis, desc, _ = _make_random_tree(bsz, ql, dev, seed=ql)
++    for causal, tree in ((False, False), (True, False), (True, True)):
++        ref = _fp32_ref_quant(q, qk, qv, sk, sv, bt, sl, kvh, scale, causal=causal, vis=vis if tree else None)
++        out = tp.paged_attn_triton_decode(
++            q, None, None, qk, qv, bt, sl, causal=causal, softmax_scale=scale,
++            qc=(sk, sv, bits, bits), pre_appended_len=ql, n_kv_heads_override=kvh,
++            max_kv_len=15, tree_mask=desc if tree else None,
++        )
++        assert _rel_err(out, ref) < 1.5e-3, (causal, tree, _rel_err(out, ref))
 +
 +
 +@torch.inference_mode()
