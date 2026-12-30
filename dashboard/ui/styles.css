@@ -170,7 +170,20 @@ main:has(#conversation:not([hidden])) {display:flex;flex-direction:column}
   font:inherit;font-size:15px;line-height:1.5;background:transparent;color:inherit;border:0;outline:none
 }
 #composer .line {margin-top:6px;gap:6px}
-#composer button {min-width:72px}
+#composer .line small {margin-right:auto}
+#composer .primary {min-width:72px}
+#attach-file {gap:6px;font-size:13px}
+#attach-file svg {width:16px;height:16px}
+#attachment {
+  display:flex;align-items:center;gap:6px;width:fit-content;max-width:100%;background:var(--hover);
+  padding:4px 4px 4px 10px;margin-bottom:8px;border-radius:8px;font-size:13px
+}
+#attachment span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#file-error:not(:empty) {color:var(--bad);margin-bottom:6px}
+#messages .question small {margin:0 0 4px}
+@container (max-width:420px) {
+  #composer .line small {display:none}
+}
 
 /* First run */
 .welcome-cat {display:none;image-rendering:pixelated}

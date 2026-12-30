@@ -3767,9 +3767,9 @@ export function createTools(host, {demo, standalone, phone, baseURL, openModel})
   observer.observe(host);
   return {
     // Use the probe's SSE reader, never its configurable connection or credentials.
-    localChat(messages, signal, onEvent) {
+    localChat(messages, signal, onEvent, maxTokens = 8192) {
       if (demo || standalone || phone) throw new Error('Launch RDNA4 Lab to chat with a local model.');
-      return streamChat({model:'exl3-local', messages, max_tokens:8192},
+      return streamChat({model:'exl3-local', messages, max_tokens:maxTokens},
         signal, onEvent, {base:location.origin, local:true});
     },
     show(view, app) {

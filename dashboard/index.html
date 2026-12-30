@@ -72,8 +72,17 @@
           <div id="messages" role="log" aria-label="Messages" tabindex="0"></div>
           <div id="chat-state" role="status"></div>
           <form id="composer" autocomplete="off">
+            <input type="file" id="chat-file" hidden>
+            <div id="attachment" hidden>
+              <span></span>
+              <button type="button" class="quiet mini" aria-label="Remove attachment" data-icon="close"></button>
+            </div>
+            <small id="file-error" role="alert"></small>
             <textarea id="prompt" aria-label="Message" rows="2" placeholder="Type a message…" disabled></textarea>
             <div class="line">
+              <button type="button" id="attach-file" class="quiet" title="Text, code, images or PDFs under 20 MB">
+                <span data-icon="paperclip"></span>Attach file
+              </button>
               <small>Shift + Enter for a new line</small>
               <button class="primary" disabled>Send</button>
               <button type="button" id="stop-reply" hidden>Stop reply</button>

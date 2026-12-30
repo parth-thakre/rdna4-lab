@@ -12,6 +12,7 @@ and the routes behind it:
   /advanced/         legacy links to the same app
   GET /v1/models     one stable model name, exl3-local, so switching models never breaks an app that uses it
   /api/system/*      auth, launch-code, redeem, detect, onboarding, folders, storage, gpu-optimizations
+  POST /api/chat/pdf extract text from an in-memory PDF for desktop chat (token and application/pdf)
   /api/models        list, {id}/start (mode: desktop or full_gpu), {id}/download, stop
                      pause (when: finish or now), resume: free the card and bring back exactly what ran
   /api/game          start, end: for packaging/pause-for-game, whose token opens nothing else
@@ -48,6 +49,7 @@ import re
 import select
 import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -74,6 +76,7 @@ from companion.usage import usage_bar  # noqa: E402
 RECIPE = Path(__file__).resolve().parents[1]
 DASHBOARD_DIR = RECIPE / "dashboard"
 MAX_BODY = 64 * 1024
+CHAT_FILE_LIMIT = 20_000_000
 MODEL_TIMEOUT_S = 10.0
 # A 1M-token prompt takes over 9 minutes to read, and a request that isn't streamed says nothing until it's done
 UPSTREAM_TIMEOUT_S = 3600.0
@@ -250,6 +253,12 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
         return body
 
     def _api(self, method: str, path: str, query: dict[str, list[str]]) -> bool:
+        if path == "/api/chat/pdf":
+            if method != "POST":
+                raise ApiError("bad_request", "Send a PDF with POST")
+            self._require_token()
+            self._send_json(200, self._run(CompanionHandler.post_pdf), {"Cache-Control": "no-store"})
+            return True
         known = False
         for verb, pattern, action in ROUTES:
             m = pattern.fullmatch(path)
@@ -524,6 +533,40 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
             self.wfile.flush()
 
     # ---- POST routes ----
+
+    def post_pdf(self) -> dict[str, str]:
+        """The browser sends bytes only. Never accept a path or persist the document."""
+        lengths = self.headers.get_all("Content-Length") or []
+        if (self.headers.get_content_type() != "application/pdf" or self.headers.get_all("Transfer-Encoding")
+                or len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,8}", lengths[0])
+                or not 0 < int(lengths[0]) < CHAT_FILE_LIMIT):
+            raise ApiError("bad_request", "Choose a PDF under 20 MB.")
+        data = self.rfile.read(int(lengths[0]))
+        if len(data) != int(lengths[0]) or not data.startswith(b"%PDF-"):
+            raise ApiError("bad_request", "This file is not a valid PDF.")
+        # Limit Poppler's memory, runtime and expanded output, including for compressed PDFs.
+        with os.fdopen(os.memfd_create("chat-pdf"), "w+b") as output:
+            try:
+                result = subprocess.run(
+                    ["prlimit", "--as=536870912", "--cpu=10", "--core=0", f"--fsize={CHAT_FILE_LIMIT}",
+                     "--", "pdftotext", "-enc", "UTF-8", "-nopgbrk", "-", "-"],
+                    env={"PATH": os.defpath}, input=data, stdout=output, stderr=subprocess.DEVNULL, timeout=15,
+                )
+            except FileNotFoundError:
+                raise ApiError("unavailable", "Install util-linux and poppler-utils to read PDFs.") from None
+            except subprocess.TimeoutExpired:
+                raise ApiError("bad_request", "Reading this PDF timed out. Try a smaller document.") from None
+            if result.returncode == 127:
+                raise ApiError("unavailable", "Install poppler-utils to read PDFs.")
+            if output.tell() >= CHAT_FILE_LIMIT:
+                raise ApiError("bad_request", "This PDF contains too much text. Try fewer pages.")
+            if result.returncode:
+                raise ApiError("bad_request", "Could not read this PDF. Check that it opens without a password.")
+            output.seek(0)
+            text = output.read().decode("utf-8", "replace").strip()
+        if not text:
+            raise ApiError("bad_request", "No text found in this PDF. Attach a page as an image to a vision model.")
+        return {"text": text}
 
     def post_launch_code(self, body: dict[str, Any], query: dict[str, list[str]]) -> Any:
         return {"code": self.state.sessions.new_code()}

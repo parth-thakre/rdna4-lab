@@ -1,4 +1,4 @@
-import { demo, get } from '../api.js';
+import { demo, get, post, chatBudget } from '../api.js';
 import { $, esc, mutate } from '../elements.js';
 import { modelLogo, modelName } from './models.js';
 
@@ -8,7 +8,12 @@ export function createChat(s, tools, refresh) {
   const log = $('#messages');
   const form = $('#composer');
   const input = $('#prompt');
-  const send = form.querySelector('button');
+  const send = form.querySelector('.primary');
+  const picker = $('#chat-file');
+  const attach = $('#attach-file');
+  const chip = $('#attachment');
+  const fileError = $('#file-error');
+  let attachment;
   const stop = $('#stop-reply');
   const reset = $('#new-chat');
   const history = [];
@@ -50,11 +55,36 @@ export function createChat(s, tools, refresh) {
     reset.hidden = !log.childElementCount;
     input.disabled = !!state || s.offline || !s.writable;
     form.hidden = input.disabled && !request;
-    send.disabled = input.disabled || !!request || !input.value.trim();
+    attach.hidden = demo || !!attachment;
+    attach.disabled = input.disabled || !!request;
+    send.disabled = attach.disabled || (!input.value.trim() && !attachment);
     stop.hidden = !request;
     send.hidden = !!request;
   }
 
+  function select(file) {
+    attachment = file;
+    fileError.textContent = '';
+    chip.hidden = !file;
+    chip.firstElementChild.textContent = file ? file.name + ' · ' + sizeLabel(file.size) : '';
+    input.placeholder = file ? 'Ask about this file…' : 'Type a message…';
+  }
+  attach.onclick = () => picker.click();
+  picker.onchange = () => {
+    const file = picker.files[0];
+    picker.value = '';
+    if (!file || attach.disabled) return;
+    if (!file.size) fileError.textContent = 'This file is empty.';
+    else if (file.size >= 20_000_000) fileError.textContent = 'Choose a file under 20 MB.';
+    else select(file);
+    update();
+    input.focus();
+  };
+  chip.querySelector('button').onclick = () => {
+    select(null);
+    update();
+    input.focus();
+  };
   input.oninput = update;
   input.onkeydown = e => {
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
@@ -69,6 +99,7 @@ export function createChat(s, tools, refresh) {
     request?.abort();
     request = model = null;
     history.length = 0;
+    select(null);
     log.replaceChildren();
     log.removeAttribute('aria-busy');
     input.value = '';
@@ -84,16 +115,24 @@ export function createChat(s, tools, refresh) {
     request = controller;
     const {signal} = controller;
     model = s.active.id;
-    const user = {role:'user', content:input.value.trim()};
+    const file = attachment;
+    const prompt = input.value.trim();
+    const user = {role:'user', content:prompt || 'Describe this file.'};
+    select(null);
     input.value = '';
     const question = document.createElement('p');
     question.className = 'question';
-    question.textContent = user.content;
+    if (file) {
+      const label = document.createElement('small');
+      label.textContent = file.name;
+      question.append(label);
+    }
+    question.append(user.content);
     const answer = document.createElement('p');
     const content = document.createTextNode('');
     answer.append(content);
     const status = document.createElement('small');
-    status.textContent = 'Waiting for a reply…';
+    status.textContent = file ? 'Reading file…' : 'Waiting for a reply…';
     log.setAttribute('aria-busy', 'true');
     log.append(question, answer, status);
     update();
@@ -103,7 +142,10 @@ export function createChat(s, tools, refresh) {
     function display(message, {text = '', restore = false} = {}) {
       // Restoring a multiline prompt can shrink the log. Measure before resizing.
       const follow = log.scrollHeight - log.scrollTop - log.clientHeight < 48;
-      if (restore && !input.value) input.value = user.content;
+      if (restore && !input.value) {
+        input.value = prompt;
+        if (file) select(file);
+      }
       if (text.length > content.length) content.appendData(text.slice(content.length));
       if (status.textContent !== message) status.textContent = message;
       if (follow) log.scrollTop = log.scrollHeight;
@@ -114,11 +156,26 @@ export function createChat(s, tools, refresh) {
       else if (reasoning) display('Thinking…');
     }
     try {
+      if (file) {
+        user.content = await fileContent(file, user.content, s.active.vision, signal);
+        if (signal.aborted) return;
+        display('Waiting for a reply…');
+      }
+      const messages = [...history, user];
+      if (messages.some(m => Array.isArray(m.content)) && !s.active?.vision) {
+        throw new Error('This chat includes an image. Use a vision model or start a new chat.');
+      }
       // The public alias follows the server. Check it again if another tab switched between samples.
-      if (!ready(await get('usage/bar', signal), model)) throw new Error('The running model changed. Check Models and try again.');
+      async function checkModel() {
+        if (!ready(await get('usage/bar', signal), model)) throw new Error('The running model changed. Check Models and try again.');
+        signal.throwIfAborted();
+      }
+      await checkModel();
+      const maxTokens = await chatBudget(messages, s.active.context, signal);
+      if (maxTokens != null) await checkModel();
       if (signal.aborted) return;
       const result = demo ? await demoReply(signal, progress)
-        : await tools.localChat([...history, user], signal, progress);
+        : await tools.localChat(messages, signal, progress, maxTokens);
       if (signal.aborted) return;
       if (result.error) throw new Error(result.error);
       if (!result.text.trim()) throw new Error(result.finish === 'length'
@@ -155,4 +212,38 @@ async function demoReply(signal, progress) {
     progress({text});
   }
   return {text};
+}
+
+function sizeLabel(bytes) {
+  return bytes < 1e6 ? Math.ceil(bytes / 1000) + ' KB' : (bytes / 1e6).toFixed(1) + ' MB';
+}
+
+async function fileContent(file, prompt, vision, signal) {
+  const head = String.fromCharCode(...new Uint8Array(await file.slice(0, 12).arrayBuffer()));
+  signal.throwIfAborted();
+  const type = head.startsWith('\x89PNG\r\n\x1a\n') ? 'png' : head.startsWith('\xff\xd8\xff') ? 'jpeg'
+    : head.startsWith('GIF8') ? 'gif' : head.startsWith('RIFF') && head.endsWith('WEBP') ? 'webp' : null;
+  if (type) {
+    if (!vision) throw new Error('This model cannot read images. Start a model with Vision in Models.');
+    const url = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error('Could not read this image.'));
+      reader.readAsDataURL(file.slice(0, file.size, 'image/' + type));
+    });
+    return [{type:'image_url', image_url:{url}}, {type:'text', text:prompt}];
+  }
+  let text;
+  if (head.startsWith('%PDF-') || file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+    ({text} = await post('chat/pdf', file, signal));
+  } else {
+    try {
+      text = new TextDecoder('utf-8', {fatal:true}).decode(await file.arrayBuffer());
+      if (file.type.startsWith('image/') || text.includes('\0')) throw new Error();
+    } catch {
+      throw new Error('Choose UTF-8 text or code, a PDF, or a PNG, JPEG, GIF or WebP image.');
+    }
+  }
+  if (!text.trim()) throw new Error('This file has no readable text.');
+  return 'Attached file ' + JSON.stringify(file.name) + '\n\n' + text + '\n\n' + prompt;
 }

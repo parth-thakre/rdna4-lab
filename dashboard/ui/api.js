@@ -34,10 +34,11 @@ async function request(path, body, signal) {
   if (mock) return mock.request(path, body);
   const headers = {};
   if (!phone && token) headers['X-EXL3-Token'] = token;
-  if (body) headers['Content-Type'] = 'application/json';
+  const pdf = body instanceof Blob;
+  if (body) headers['Content-Type'] = pdf ? 'application/pdf' : 'application/json';
   const timeout = AbortSignal.timeout(path.startsWith('diagnostics/') ? 120000 : 60000);
   const response = await fetch('/api/' + path, {
-    method: body ? 'POST' : 'GET', headers, body: JSON.stringify(body),
+    method: body ? 'POST' : 'GET', headers, body: pdf ? body : JSON.stringify(body),
     cache: 'no-store', redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout
   });
   const raw = await response.text();
@@ -52,7 +53,24 @@ async function request(path, body, signal) {
 }
 
 export const get = (path, signal) => request(path, undefined, signal);
-export const post = (path, body = {}) => request(path, body);
+export const post = (path, body = {}, signal) => request(path, body, signal);
+// Only ask the local tokenizer for long text. Image data URLs are not prompt text.
+export async function chatBudget(messages, context, signal) {
+  const text = messages.map(m => Array.isArray(m.content)
+    ? {role:m.role, content:m.content.find(p => p.type === 'text').text} : m);
+  if (demo || !context || text.reduce((n,m) => n + m.content.length, 0) < context / 4) return;
+  const response = await fetch('/v1/messages/count_tokens', {
+    method:'POST', headers:{'Content-Type':'application/json'}, signal,
+    mode:'same-origin', credentials:'omit', redirect:'error', cache:'no-store',
+    body:JSON.stringify({model:'exl3-local', messages:text})
+  });
+  const {input_tokens:count} = await response.json();
+  if (!response.ok || !Number.isInteger(count)) throw new Error('Could not check the chat length. Try a smaller file or a new chat.');
+  const available = context - count - 64; // leave room for template differences
+  if (available < 1) throw new Error('This chat exceeds the model’s context. Try a smaller file or a new chat.');
+  return Math.min(8192, available);
+}
+
 export const folders = path => get('system/folders?path=' + encodeURIComponent(path));
 export function subscribe(path, handlers) {
   if (mock) return mock.subscribe(path, handlers);

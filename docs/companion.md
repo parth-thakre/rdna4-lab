@@ -21,6 +21,8 @@ The default shares 128k of context between two slots and leaves about 950 MB of 
 
 Choose **Download & Start** and confirm the download. Once the model is running, select **Open Chat** on its row and type a message. Press Enter to send or Shift + Enter for a new line. **Stop reply** ends the current reply and leaves the model running.
 
+Use **Attach file** to send one file under 20 MB per message. Chat accepts UTF-8 text and code, PDFs with selectable text, and PNG, JPEG, GIF or WebP images on models with Vision. Large documents still need to fit the model’s context. PDF text extraction runs on your PC using `pdftotext` from `poppler-utils` and `prlimit` from `util-linux`. The RPM and DEB include these dependencies. For scanned pages, attach an image instead.
+
 You can return to **Chat** from the sidebar. Reloading the tab or selecting **New chat** clears the conversation. If you switch models, start a new chat or switch back to continue. [Open WebUI](../serve/open-webui.md) is optional and available in **Apps**.
 
 <picture>

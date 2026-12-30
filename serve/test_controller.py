@@ -478,6 +478,30 @@ class SecurityTest(ServerCase):
         for body in (b"{", b"[]", b"{" + b" " * 70_000 + b"}"):
             self.assert_refused(400, "bad_request", "POST", "/api/system/onboarding", body)
 
+    def test_pdf_attachment_is_private_and_bounded(self) -> None:
+        path = "/api/chat/pdf"
+        headers = {"Content-Type": "application/pdf"}
+        data = b"%PDF-1.4\nfixture"
+        with mock.patch("controller.subprocess.run") as run:
+            self.assert_refused(401, "token_required", "POST", path, data, headers, token=False)
+            self.assert_refused(403, "forbidden_origin", "POST", path, data, {**headers, "Origin": "https://example.org"})
+            self.assert_refused(400, "bad_request", "POST", path, data)
+            self.assert_refused(400, "bad_request", "POST", path, b"/etc/passwd", headers)
+            self.assert_refused(400, "bad_request", "POST", path, data, {**headers, "Content-Length": "20000000"})
+            run.assert_not_called()
+
+            def extract(argv, **kwargs):
+                self.assertEqual(kwargs["input"], data)
+                self.assertEqual(argv[-2:], ["-", "-"])
+                kwargs["stdout"].write(b"sample text\n")
+                return SimpleNamespace(returncode=0)
+
+            run.side_effect = extract
+            code, response, body = self.request("POST", path, data, headers)
+            self.assertEqual((code, response["Cache-Control"], json.loads(body)), (200, "no-store", {"text": "sample text"}))
+            run.side_effect = FileNotFoundError()
+            self.assert_refused(503, "unavailable", "POST", path, data, headers)
+
     def test_launch_code_single_use_and_never_leaks_token(self) -> None:
         code = self.post("/api/system/launch-code", {}, 200)["code"]
         own = {"Origin": f"http://127.0.0.1:{self.port}", "Sec-Fetch-Site": "same-origin"}
@@ -564,7 +588,7 @@ esac
             for path in ("/api/apps", "/api/system/folders", "/v1/models", "/metrics", "/admin", "/api/export.csv"):
                 self.assertEqual(phone(path)[0], 404, path)
             for path in (toggle, "/api/system/redeem", "/api/system/launch-code", "/api/probe", "/api/protection",
-                         "/api/apps/open-webui/start", "/v1/chat/completions", "/api/diagnostics/run"):
+                         "/api/apps/open-webui/start", "/v1/chat/completions", "/api/chat/pdf", "/api/diagnostics/run"):
                 self.assertEqual(phone(path, {}, **origin)[0], 404, path)
             unrelated = self.state.jobs.start("diagnostics", None, lambda job: None, (), "Done")
             self.assertEqual(json.loads(phone("/api/jobs")[2]), {"jobs": []})
