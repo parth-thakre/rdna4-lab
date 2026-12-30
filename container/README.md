@@ -183,4 +183,4 @@ The build stage runs this repo's `setup/` scripts on AMD's ROCm 7.2.4 Ubuntu 24.
 The [Wave 3 image](../docs/radiance.md#wave-3) has its own pin in [`wave3/version.sh`](wave3/version.sh):
 
 1. Push the change and run `gh workflow run container.yml --ref <branch> -f image=radiance-wave3`. It publishes the library sources first, then the image.
-2. Put the digest and commit in `WAVE3_DIGEST` and `WAVE3_COMMIT`, then launch both Wave 3 recipes on a GPU. Remove any local build first, since it takes precedence.
+2. Put both digests from the run's summary and the commit in `WAVE3_DIGEST`, `WAVE3_SOURCES` and `WAVE3_COMMIT`, then launch both Wave 3 recipes on a GPU. Remove any local build first, since it takes precedence.

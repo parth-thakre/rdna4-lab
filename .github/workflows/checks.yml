@@ -93,8 +93,14 @@ jobs:
           git fetch -q --depth 1 origin "$WAVE3_COMMIT"
           git diff --exit-code "$WAVE3_COMMIT" HEAD -- container/wave3/{release.Containerfile,source.sh,NOTICE}
           [ "$(git show "$WAVE3_COMMIT:container/wave3/version.sh" | grep ^WAVE3_TREE=)" = "WAVE3_TREE=$WAVE3_TREE" ]
-          gh attestation verify "oci://$WAVE3_REPO@$WAVE3_DIGEST" --repo parth-thakre/rdna4-lab \
-              --source-digest "$WAVE3_COMMIT"
+          for digest in "$WAVE3_DIGEST" "$WAVE3_SOURCES"; do
+            gh attestation verify "oci://$WAVE3_REPO@$digest" --repo parth-thakre/rdna4-lab \
+                --signer-workflow parth-thakre/rdna4-lab/.github/workflows/container.yml --source-digest "$WAVE3_COMMIT"
+          done
+          # Both carry the same attestation, so check that the first is the runtime
+          skopeo inspect --config "docker://$WAVE3_REPO@$WAVE3_DIGEST" | jq -e --arg tree "$WAVE3_TREE" --arg commit "$WAVE3_COMMIT" '
+              .config.Labels | .["radiance.wave3.tree"] == $tree and .["radiance.gpu-targets"] == "gfx1201"
+              and .["org.opencontainers.image.revision"] == $commit'
   latest:
     if: github.event_name == 'push' && github.repository == 'parth-thakre/rdna4-lab'
     needs: image

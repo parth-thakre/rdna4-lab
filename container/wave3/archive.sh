@@ -28,8 +28,10 @@ case ${1:-} in
     save)
         [[ $# == 2 && ! -e $2 && ! -L $2 ]] || die 'Expected a new archive filename'
         source_image=$local_image
-        check "$source_image" 2>/dev/null || source_image=docker://$WAVE3_REPO@$WAVE3_DIGEST
-        check "$source_image"
+        if ! check "$source_image" 2>/dev/null; then
+            source_image=docker://$WAVE3_REPO@$WAVE3_DIGEST
+            check "$source_image"
+        fi
         echo "saving $source_image"
         tmp=$(mktemp -d "$(dirname "$2")/.wave3.XXXXXXXX")
         trap 'rm -rf -- "$tmp"' EXIT

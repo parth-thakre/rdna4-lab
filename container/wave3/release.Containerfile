@@ -2,11 +2,13 @@
 # It carries the runtime for the two Wave 3 recipes and the license of every file in it. No models or vectors.
 # .github/workflows/container.yml publishes it, with the library sources beside it.
 #
-#   podman build -f container/wave3/release.Containerfile --target runtime -t radiance-wave3 container/wave3
+#   source container/wave3/version.sh
+#   podman build -f container/wave3/release.Containerfile --build-arg TREE="$WAVE3_TREE" --target runtime \
+#       -t radiance-wave3-release container/wave3
 #
 # Adapted from Radiance's own Dockerfile (Apache-2.0). That one uses ROCm 10.1, whose LLVM 24 miscompiles two
 # Wave 3 kernels (github.com/bernardolsp/rx-9070-xt-local-ai/issues/1). ROCm 7.2 has the LLVM 22 we test with.
-# Base images are pinned by digest: ubuntu:24.04 and rocm/dev-ubuntu-24.04:7.2.4.
+# The base image is pinned by digest: rocm/dev-ubuntu-24.04:7.2.4.
 ARG ROCM_IMAGE=docker.io/rocm/dev-ubuntu-24.04@sha256:bdc8e61026cbb844ede93d44d2c50055f51ebb2041906b60182bf3bee3139054
 
 # FFmpeg without GPL or nonfree parts, network access, encoders or muxers. Only what vision input decodes.
@@ -66,7 +68,9 @@ FROM build AS rootfs
 COPY NOTICE /recipe/
 ARG REPOSITORY=ghcr.io/parth-thakre/radiance-wave3
 ARG TAG=local
-RUN set -eu; R=/rootfs; A=$R/opt/radiance; H=$A/share/radiance; L=$R/usr/lib/x86_64-linux-gnu; D=$A/share/doc/radiance; \
+ARG TREE
+RUN set -eu; . /recipe/version.sh; [ "${TREE:-}" = "$WAVE3_TREE" ] || { echo 'Pass --build-arg TREE=$WAVE3_TREE' >&2; exit 1; }; \
+    R=/rootfs; A=$R/opt/radiance; H=$A/share/radiance; L=$R/usr/lib/x86_64-linux-gnu; D=$A/share/doc/radiance; \
     DESTDIR=/stage cmake --install build --strip > /dev/null; S=/stage/opt/radiance; \
     mkdir -p "$A/bin" "$H/architectures" "$A/share/doc" "$L" "$R/lib64" "$R/usr/share/libdrm" "$R/data" "$R/tmp"; \
     chmod 1777 "$R/tmp"; \
@@ -78,8 +82,9 @@ RUN set -eu; R=/rootfs; A=$R/opt/radiance; H=$A/share/radiance; L=$R/usr/lib/x86
     mkdir "$D/wave3"; cp /recipe/NOTICE "$D/wave3/"; \
     git -C src diff --cached --name-status > "$D/wave3/CHANGED-FILES"; \
     comgr=/opt/rocm/lib/libamd_comgr.so.3; ids=/usr/share/libdrm/amdgpu.ids; \
-    libs=$({ ldd "$comgr"; find "$A" -type f \( -name '*.so' -o -path '*/bin/*' \) -exec ldd {} \;; } \
-        | awk '/not found/ {print "missing", $1 > "/dev/stderr"; bad=1} /=> \// {print $3} END {exit bad}' | sort -u); \
+    { ldd "$comgr"; find "$A" -type f \( -name '*.so' -o -path '*/bin/*' \) -exec ldd {} \;; } > /tmp/libs; \
+    if grep 'not found' /tmp/libs; then exit 1; fi; \
+    libs=$(awk '/=> \// {print $3}' /tmp/libs | sort -u); \
     cp -L $libs "$comgr" "$L/"; \
     cp -L /lib64/ld-linux-x86-64.so.2 "$R/lib64/"; \
     cp -L "$ids" "$R/usr/share/libdrm/"; \
@@ -88,6 +93,10 @@ RUN set -eu; R=/rootfs; A=$R/opt/radiance; H=$A/share/radiance; L=$R/usr/lib/x86
         'The FFmpeg tarball and the source packages of every Ubuntu library above are in the same registry:' \
         "$REPOSITORY:$TAG-sources" >> "$R/usr/share/doc/THIRD-PARTY"; \
     cat /recipe/NOTICE >> "$R/usr/share/doc/THIRD-PARTY"; \
+    for f in $(cd "$R" && find opt/radiance usr/lib -type f \( -name '*.so*' -o -path '*/bin/*' \)); do \
+        chroot "$R" /lib64/ld-linux-x86-64.so.2 --list "/$f" > /tmp/libs || { echo "$f doesn't load" >&2; exit 1; }; \
+        if grep 'not found' /tmp/libs; then echo "$f lacks a library" >&2; exit 1; fi; \
+    done; \
     chroot "$R" /opt/radiance/bin/radiance --help > /dev/null
 
 # Source packages at the exact versions the image holds, for the LGPL and GPL libraries among them.

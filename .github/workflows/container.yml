@@ -1,7 +1,7 @@
 # Build an image at this commit and publish it with BuildKit provenance and a GitHub build attestation
 # (gh attestation verify oci://ghcr.io/<owner>/<image>@sha256:<digest> --owner <owner>).
 #   exl3-rdna4      container/Dockerfile
-#   radiance-wave3  container/wave3/release.Containerfile, with its library sources under the tag <commit>-sources
+#   radiance-wave3  container/wave3/release.Containerfile, with its library sources under the same tag plus -sources
 name: container
 on:
   workflow_dispatch:   # tagged by commit; checks.yml moves exl3-rdna4:latest once container/image.sh pins the digest
@@ -61,6 +61,8 @@ jobs:
     timeout-minutes: 350
     env:
       IMAGE: ghcr.io/${{ github.repository_owner }}/radiance-wave3
+      # Unique to this run: a rebuild may hold other package versions and must not replace the sources of an older image
+      TAG: ${{ github.sha }}-${{ github.run_id }}.${{ github.run_attempt }}
     steps:
       - name: Free runner disk
         run: |
@@ -87,10 +89,10 @@ jobs:
             TREE=${{ env.TREE }}
             RECIPE_COMMIT=${{ github.sha }}
             REPOSITORY=${{ env.IMAGE }}
-            TAG=${{ github.sha }}
+            TAG=${{ env.TAG }}
             JOBS=3
           push: true
-          tags: ${{ env.IMAGE }}:${{ github.sha }}-sources
+          tags: ${{ env.IMAGE }}:${{ env.TAG }}-sources
       - id: build
         uses: docker/build-push-action@v6
         with:
@@ -100,7 +102,7 @@ jobs:
           build-args: *args
           push: true
           provenance: mode=max
-          tags: ${{ env.IMAGE }}:${{ github.sha }}
+          tags: ${{ env.IMAGE }}:${{ env.TAG }}
       - uses: actions/attest-build-provenance@v2
         with:
           subject-name: ${{ env.IMAGE }}
@@ -115,4 +117,8 @@ jobs:
         if: always()
         run: |
           df -h /
-          echo "$IMAGE@${{ steps.build.outputs.digest }} (recipe ${{ github.sha }})" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "$IMAGE@${{ steps.build.outputs.digest }} (recipe ${{ github.sha }})"
+            echo
+            echo "$IMAGE:$TAG-sources@${{ steps.sources.outputs.digest }}"
+          } >> "$GITHUB_STEP_SUMMARY"

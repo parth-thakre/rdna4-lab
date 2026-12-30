@@ -104,8 +104,7 @@ and skips the CPU-tail trellis test because its API is missing. Breadchonk runs 
 under MIT-0 or Apache-2.0, including the commit we pin, and agreed to prebuilt binaries. FFmpeg is
 built without its GPL parts, under LGPL 2.1 or later. `/usr/share/doc/THIRD-PARTY` in the image lists
 every component with its license and credits. The FFmpeg and Ubuntu library sources are published beside
-the image as `ghcr.io/parth-thakre/radiance-wave3:<commit>-sources`, where `<commit>` is `WAVE3_COMMIT`
-in [`version.sh`](../container/wave3/version.sh). Radiance's server also contains prompt text from
+the image, at the digest `WAVE3_SOURCES` in [`version.sh`](../container/wave3/version.sh). Radiance's server also contains prompt text from
 Liquid AI's d1. Its [license](https://git.radiance.stilldeadco.de/radiance/radiance-ro/src/tag/v2.13.0/core/server/adapters/LICENSE.lfm)
 does not cover commercial use by legal entities with USD 10 million or more in annual revenue. These recipes don't use that text.
 

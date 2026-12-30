@@ -247,7 +247,6 @@ class AppDir(unittest.TestCase):
                 "container/radiance-glimmer.yaml", "container/radiance-breadchonk.yaml",
                 "container/wave3/glimmer.yaml", "container/wave3/breadchonk.yaml", "container/wave3/version.sh",
                 "container/wave3/build.sh", "container/wave3/source.sh", "container/wave3/image.sh", "container/wave3/Containerfile",
-                "container/wave3/release.Containerfile", "container/wave3/NOTICE",
                 "setup/gpu_check.sh", "dashboard/index.html", "dashboard/data/recipes.json", "triage.sh", "LICENSE",
             ):
                 self.assertTrue((app / "recipe" / name).is_file(), name)

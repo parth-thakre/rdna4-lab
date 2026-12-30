@@ -1,6 +1,7 @@
-# The published image, pinned by digest, and the recipe commit CI built it from.
+# The published image and its library sources, pinned by digest, and the recipe commit CI built them from.
 WAVE3_REPO=ghcr.io/parth-thakre/radiance-wave3
 WAVE3_DIGEST=sha256:0000000000000000000000000000000000000000000000000000000000000000
+WAVE3_SOURCES=sha256:0000000000000000000000000000000000000000000000000000000000000000
 WAVE3_COMMIT=0000000000000000000000000000000000000000
 # The local build (build.sh) and the patched source tree both images must come from.
 WAVE3_IMAGE=localhost/radiance-wave3:2.13.0-gfx1201
