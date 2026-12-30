@@ -343,7 +343,7 @@ class Models:
         if saved:
             return {
                 **out, "id": saved["profile_id"], "state": "paused", "error": self._error, "auto_resume": self.sleeping(saved),
-                **{k: saved[k] for k in ("mode", "context", "slots", "summary")},
+                "vision": saved.get("vision"), **{k: saved[k] for k in ("mode", "context", "slots", "summary")},
             }
         # Shutting the computer down kills it as well, and that's no failure
         killed_before_boot = c and c["exit_code"] == KILLED and 0 < (c["finished_ms"] or 0) < boot_ms()
@@ -979,7 +979,7 @@ class Models:
         ]
         return {
             "profile_id": profile.id, "name": profile.name, "mode": mode, "env": env, "context": k, "slots": live.get("slots"),
-            "summary": " · ".join(filter(None, parts)),
+            "summary": " · ".join(filter(None, parts)), "vision": live.get("vision"),
             "agreed": last.get("agreed") if c["launch"] and c["launch"] == last.get("job") else None, "at": tabby_telemetry.utc_now_iso(),
         }
 

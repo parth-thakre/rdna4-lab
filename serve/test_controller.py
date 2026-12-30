@@ -978,7 +978,10 @@ class PauseTest(ServerCase):
         self.assertEqual(answer[0], 200)
         self.state.poll_status_once()
         self.idle()
-        self.assertTrue(self.get("/api/models")["active"]["auto_resume"])
+        active = self.get("/api/models")["active"]
+        self.assertTrue(active["auto_resume"])
+        self.assertEqual(active["vision"], self.tabby.use_vision)
+        self.assertEqual(self.get("/api/usage/bar")["state"], "sleeping")
         self.assertEqual(self.get("/v1/models")["data"][0]["status"], "sleeping")
         self.assertFalse(self.tabby.loaded)
         with mock.patch.object(self.state.models, "resume", wraps=self.state.models.resume) as resume:

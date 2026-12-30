@@ -2,7 +2,8 @@ import { demo, get, post, chatBudget } from '../api.js';
 import { $, esc, mutate } from '../elements.js';
 import { modelLogo, modelName } from './models.js';
 
-const ready = (bar, id) => bar.model?.id === id && ['idle','reading','generating'].includes(bar.state);
+const available = (bar, id) => bar.model?.id === id && ['idle','reading','generating','sleeping'].includes(bar.state);
+const canChat = active => active?.state === 'ready' || active?.auto_resume;
 
 export function createChat(s, tools, refresh) {
   const log = $('#messages');
@@ -17,25 +18,25 @@ export function createChat(s, tools, refresh) {
   const stop = $('#stop-reply');
   const reset = $('#new-chat');
   const history = [];
-  let model, request;
+  let model, request, waking;
   const name = id => modelName(s.models.find(m => m.id === id)) || id;
 
   function notice() {
     const active = s.active;
     if (s.offline || !s.writable) return ''; // The dashboard already explains why.
-    if (active?.state === 'paused') {
+    if (active?.state === 'paused' && !active.auto_resume) {
       return esc(name(active.id)) + ' is paused. ' + mutate('resume','Resume','','primary');
     }
     if (active?.draining) return 'Finishing current replies before pausing…';
     if (active?.state === 'starting') return 'Starting ' + esc(name(active.id)) + '…';
     if (active?.state === 'stopping') return active.pausing ? 'Pausing…' : 'Stopping…';
-    if (active?.state !== 'ready' || !active.id) {
+    if (!active?.id || !canChat(active)) {
       return 'Start a model to chat. <a class="button primary" href="#models">Choose a model</a>';
     }
     if (model && model !== active.id) {
       return esc(name(active.id)) + ' is running. Start a new chat to use it, or switch back in <a href="#models">Models</a>.';
     }
-    if (!ready(s.bar, active.id)) return 'Checking the running model…';
+    if (!available(s.bar, active.id)) return 'Checking the running model…';
     return '';
   }
 
@@ -51,7 +52,9 @@ export function createChat(s, tools, refresh) {
         el.innerHTML = html;
       }
     }
-    if (request && (s.active?.id !== model || s.active.state !== 'ready')) request.abort();
+    // The proxy holds the first request while it reloads the sleeping model.
+    const reloading = waking && s.active?.state === 'starting';
+    if (request && (s.active?.id !== model || (!canChat(s.active) && !reloading))) request.abort();
     reset.hidden = !log.childElementCount;
     input.disabled = !!state || s.offline || !s.writable;
     form.hidden = input.disabled && !request;
@@ -115,6 +118,7 @@ export function createChat(s, tools, refresh) {
     request = controller;
     const {signal} = controller;
     model = s.active.id;
+    waking = s.active.auto_resume;
     const file = attachment;
     const prompt = input.value.trim();
     const user = {role:'user', content:prompt || 'Describe this file.'};
@@ -167,7 +171,7 @@ export function createChat(s, tools, refresh) {
       }
       // The public alias follows the server. Check it again if another tab switched between samples.
       async function checkModel() {
-        if (!ready(await get('usage/bar', signal), model)) throw new Error('The running model changed. Check Models and try again.');
+        if (!available(await get('usage/bar', signal), model)) throw new Error('The running model changed. Check Models and try again.');
         signal.throwIfAborted();
       }
       await checkModel();
