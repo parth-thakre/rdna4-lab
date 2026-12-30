@@ -86,7 +86,7 @@ impl View {
         let number = |pointer: &str| bar.pointer(pointer).and_then(Value::as_f64);
         let state = bar["state"].as_str().unwrap_or("off").to_string();
         let mut detail = Vec::new();
-        if state == "paused" {
+        if state == "paused" || state == "sleeping" {
             detail.extend(bar["paused"].as_str().map(str::to_string));
         } else if !matches!(state.as_str(), "off" | "error") {
             if let Some(speed) = number("/speed/now_tps") {
@@ -121,6 +121,7 @@ impl View {
             "off" => "Server off".to_string(),
             "loading" => format!("{model} loading"),
             "error" => format!("{model} failed"),
+            "sleeping" => format!("{model} unloaded until next request"),
             "paused" => format!("{model} paused"),
             "draining" => format!("{model} finishing {}", count(self.requests, "request")),
             _ => format!("{model} running"),
@@ -157,7 +158,11 @@ impl View {
             lines.push(("Open Chat".into(), Some(Action::Chat)));
         }
         let cuts = if self.requests > 0 { format!(" (interrupts {})", count(self.requests, "request")) } else { String::new() };
-        if self.state == "paused" {
+        if self.state == "sleeping" {
+            lines.push(("Resume now".into(), Some(Action::Resume)));
+            lines.push(("Pause for gaming".into(), Some(Action::PauseAfter)));
+            lines.push(("Stop model".into(), Some(Action::Stop)));
+        } else if self.state == "paused" {
             lines.push((format!("Resume {}", self.model.as_deref().unwrap_or("model")), Some(Action::Resume)));
         } else if self.state == "draining" {
             if self.pausing.is_some() {
@@ -387,7 +392,7 @@ fn run() -> Result<(), String> {
             Some(Some(since)) if since.elapsed() > OFFLINE_LIMIT => return Ok(()),
             _ => {}
         }
-        let quiet = matches!(view.state.as_str(), "" | "off" | "error" | "paused");
+        let quiet = matches!(view.state.as_str(), "" | "off" | "error" | "paused" | "sleeping");
         let action = match actions.recv_timeout(if quiet { POLL_QUIET } else { POLL_ACTIVE }) {
             Ok(action) => action,
             Err(RecvTimeoutError::Timeout) => continue,

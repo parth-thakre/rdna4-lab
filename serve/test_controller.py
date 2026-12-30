@@ -887,6 +887,61 @@ class PauseTest(ServerCase):
         self.start_model("qwen4-256k", restart=True, confirm=["replace_running"])
         self.assertNotIn("EXL3_TUNING", self.run_env())
 
+    def idle(self):
+        self.state.models.check_idle()
+        self.state.models.last_activity -= 901
+        self.state.models.check_idle()
+
+    def test_idle_unload_and_wake_on_request(self):
+        self.start_model("qwen4-256k", mode="desktop", overrides={"SPLIT": "170"})
+        self.idle()
+        self.assertTrue(self.tabby.loaded, "off by default")
+        self.post("/api/system/desktop", {"name": "idle", "enabled": True}, 200)
+        thread, answer = self.slow_chat()
+        self.idle()
+        self.assertTrue(self.tabby.loaded)
+        self.tabby.tps = 5000
+        thread.join(10)
+        self.assertEqual(answer[0], 200)
+        self.state.poll_status_once()
+        self.idle()
+        self.assertTrue(self.get("/api/models")["active"]["auto_resume"])
+        self.assertEqual(self.get("/v1/models")["data"][0]["status"], "sleeping")
+        self.assertFalse(self.tabby.loaded)
+        with mock.patch.object(self.state.models, "resume", wraps=self.state.models.resume) as resume:
+            result = []
+            def request():
+                result.append(self.request("POST", "/run/test/v1/chat/completions", self.CHAT, token=False)[0])
+            threads = [threading.Thread(target=request) for _ in range(2)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(10)
+            self.assertEqual(result, [200, 200])
+            self.assertEqual(resume.call_count, 1)
+        self.assertEqual(self.settings()["SPLIT"], "170")
+
+    def test_manual_actions_override_idle_and_login(self):
+        self.state.store.set(idle=True)
+        for action in ("pause", "stop"):
+            self.start_model("qwen4-256k")
+            self.idle()
+            self.assertFalse(self.tabby.loaded)
+            self.assertEqual(self.wait_job(self.post("/api/models/" + action)["job_id"])["state"], "succeeded")
+            self.state.models.restore()
+            self.assertNotEqual(self.request("POST", "/v1/chat/completions", self.CHAT, token=False)[0], 200)
+            self.assertFalse(self.tabby.loaded)
+
+    def test_login_restore_needs_a_download_and_respects_stop(self):
+        self.start_model("qwen4-256k", mode="desktop", overrides={"SPLIT": "170"})
+        self.tabby.container.unlink()
+        self.state.models.restore()
+        self.assertTrue(self.tabby.loaded)
+        self.assertEqual(self.settings()["SPLIT"], "170")
+        self.wait_job(self.post("/api/models/stop")["job_id"])
+        self.state.models.restore()
+        self.assertFalse(self.tabby.loaded)
+
     def test_resume_brings_back_the_same_settings(self) -> None:
         self.start_model("qwen4-256k", mode="desktop", overrides={"SPLIT": "170", "CTX": "128k", "BATCH": "2", "VISION": "0"})
         before, mode = self.settings(), self.get("/api/models")["active"]["mode"]

@@ -53,6 +53,7 @@ class Job:
         self.finished_at: str | None = None
         self.cancellable = True
         self.cancel_event = threading.Event()
+        self.done = threading.Event()
         self.waiting = False  # for something that hurry ends
         self.hurry = threading.Event()
         self.log_path: Path | None = None
@@ -118,6 +119,7 @@ class Job:
             self.bytes_per_s = self.eta_s = None
             self.finished_at = tabby_telemetry.utc_now_iso()
             self._emit("done", self.view())
+            self.done.set()
 
     def check_cancelled(self) -> None:
         if self.cancel_event.is_set():

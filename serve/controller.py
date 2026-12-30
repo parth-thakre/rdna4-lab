@@ -140,6 +140,7 @@ class CompanionState(tabby_telemetry.TelemetryState):
         super().start()
         self._bar_thread = threading.Thread(target=self._bar_loop, name="usage-bar", daemon=True)
         self._bar_thread.start()
+        threading.Thread(target=self._idle_loop, name="idle-model", daemon=True).start()
         if self.desktop.package in PACKAGES:
             threading.Thread(target=self.desktop.watch, args=(self,), name="updates", daemon=True).start()
         if self.login and self.desktop.login_enabled() and self.store.get("restore"):
@@ -150,6 +151,13 @@ class CompanionState(tabby_telemetry.TelemetryState):
         self.stop_event.set()
         self.phone.change(False)
         super().stop()
+
+    def _idle_loop(self) -> None:
+        while not self.stop_event.wait(1.0):
+            try:
+                self.models.check_idle()
+            except (ApiError, OSError):
+                self.models.last_activity = time.monotonic()
 
     def _bar_loop(self) -> None:
         while not self.stop_event.wait(1.0):
@@ -372,7 +380,7 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
             # It answers nothing while it reads a long prompt. An app that saw an empty list would drop the model.
             rows.append({**row, "max_model_len": self.state.models.limits(ask=False)[0]})
         elif paused := self.state.models.paused():  # keep it too: a chat request then says why there is no answer
-            rows.append({**row, "max_model_len": paused["context"], "status": "paused"})
+            rows.append({**row, "max_model_len": paused["context"], "status": "sleeping" if self.state.models.sleeping(paused) else "paused"})
         self._send_json(200, {"object": "list", "data": rows})
         return True
 
@@ -381,13 +389,17 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
     def _proxy_request(self) -> None:
         if self.command in ("GET", "HEAD", "OPTIONS"):
             return super()._proxy_request()
-        self._ticket, reason = self.state.models.admit()
+        path = urllib.parse.urlsplit(self.path).path
+        run = tabby_telemetry.RUN_PATH_RE.match(path)
+        infer = self.command == "POST" and (self._agent_route() or (run[2] if run else path) in tabby_telemetry.COMPLETION_PATHS)
+        self._ticket, reason = self.state.models.admit(infer)
         if self._ticket is not None:
             try:
                 return super()._proxy_request()
             except CutOff:
                 return self._send_paused("The model was paused while this request was being sent. Try again.")
             finally:
+                self.state.models.last_activity = time.monotonic()
                 self.state.models.gate.leave(self._ticket)
                 self._ticket = None  # the connection may bring more requests
         try:
@@ -466,7 +478,13 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
         return {**self.state.models.detect(refresh=query.get("refresh") == ["1"]), "desktop": self.state.desktop.view()}
 
     def post_desktop(self, body, query):
-        return self.state.desktop.preference(body)
+        with self.state.models.transition:
+            if body.get("name") == "idle":
+                self.state.models.last_activity = time.monotonic()
+                saved = self.state.models.paused()
+                if body.get("enabled") is False and saved and saved.get("idle"):
+                    self.state.store.set(paused={**saved, "idle": False}, restore_allowed=False)
+            return self.state.desktop.preference(body)
 
     def post_updates(self, body, query):
         return self.state.desktop.check()

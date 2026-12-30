@@ -197,7 +197,11 @@ export function models(s) {
     : '<p>No profiles available. <a href="#settings">Check health</a></p>';
   const changed = running.length && s.active.mode && s.active.mode !== s.mode;
   const held = s.active?.state === 'paused' && s.models.find(m => m.id === s.active.id);
-  return `${held ? `<section class="paused" aria-label="Paused model">
+  return `${held && s.active.auto_resume ? `<section class="paused" aria-label="Idle model">
+      ${modelLogo(held.id)}<div><strong>${esc(modelName(held))} is unloaded</strong>
+        <div class="spec">The next request will reload it. This may take a few minutes.</div></div>
+      <div class="actions">${mutate('stop','Stop')}${mutate('pause','Pause for gaming')}${mutate('resume','Resume now')}</div></section>`
+    : held ? `<section class="paused" aria-label="Paused model">
       ${modelLogo(held.id)}<div><strong>${esc(modelName(held))} is paused</strong><div class="spec">${esc(s.active.summary)}</div>
         <div class="spec">Its VRAM and RAM are free. Apps get a clear error until you resume. <a href="https://github.com/parth-thakre/rdna4-lab/blob/main/docs/companion.md#pause-for-gaming" target="_blank" rel="noopener noreferrer">Use with Steam</a></div></div>
       ${mutate('resume','Resume ' + modelName(held),'','primary')}</section>` : ''}

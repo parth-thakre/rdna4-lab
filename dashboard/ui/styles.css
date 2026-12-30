@@ -338,6 +338,7 @@ input[role=switch]:checked::after {transform:translateX(13px)}
 #speed {text-align:right}
 #pause:not(:empty) {margin-top:12px}
 #pause button {width:100%}
+#pause button+button {margin-top:6px}
 #pause button:not(.primary) {border-color:var(--outline);background:var(--canvas)}
 #pause p {margin:0 0 10px;color:var(--muted);font-size:12px;line-height:1.5}
 #pause p:last-child {margin:0}

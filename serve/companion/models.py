@@ -32,6 +32,7 @@ BEFORE_REPLACING = ("checking", "pulling_image", "downloading_model", "checking_
 STOPPED_ON_PURPOSE = (0, 130, 143)
 KILLED = 137  # our own stop deletes the container, so something else killed it: mostly Linux, when RAM runs out
 OUT_OF_RAM = "The model was stopped, most likely because the computer ran out of RAM. Close other apps or browser tabs, then start it again."
+IDLE_S = 15 * 60
 CONTAINER_TTL_S = 5.0
 SILENT_S = 20.0  # how long a model server may fail to say whether it is busy before a pause gives up
 LONG_PROMPT_S = 900.0  # the same if it was last seen at work: a 1M-token prompt takes over 9 minutes to read
@@ -88,6 +89,9 @@ class Models:
         self._error: dict[str, Any] | None = None
         self._starting_mode: str | None = None  # of the start_model job, if there is one
         self.gate = Gate()
+        self.transition = threading.RLock()
+        self.last_activity = time.monotonic()
+        self._counters = {}
         self.on_ready: Callable[[Job], None] = lambda job: None  # set by Apps: tells agents the new context size
 
     # ---- Folder, engine and container ----
@@ -275,7 +279,7 @@ class Models:
             saved = None
         if saved:
             return {
-                **out, "id": saved["profile_id"], "state": "paused", "error": self._error,
+                **out, "id": saved["profile_id"], "state": "paused", "error": self._error, "auto_resume": self.sleeping(saved),
                 **{k: saved[k] for k in ("mode", "context", "slots", "summary")},
             }
         # Shutting the computer down kills it as well, and that's no failure
@@ -594,6 +598,7 @@ class Models:
                 self.container(max_age=0)
             card, expected = self.model_card(), profile.expected(mode, env)
             able = {k: card[k] if card.get(k) is not None else expected[k] for k in expected}
+            self.last_activity = time.monotonic()
             self.store.set(
                 engine=engine, paused=None, restore_allowed=True, last_start={"profile_id": profile.id, "mode": launch_mode, "env": {k: v for k, v in env.items() if k != "IMAGE"}, **able, "at": tabby_telemetry.utc_now_iso(),
                             "job": job.id, "agreed": accepted},
@@ -620,6 +625,13 @@ class Models:
         return self.jobs.start("download_model", profile.id, work, MODEL_JOBS, f"{profile.name} is downloaded")
 
     def stop(self, body: dict[str, Any]) -> Job:
+        with self.transition:
+            saved = self.paused()
+            if saved and saved.get("idle") and not self._is_up(max_age=0):
+                return self._manual_hold(saved, stop=True)
+            return self._stop(body)
+
+    def _stop(self, body: dict[str, Any]) -> Job:
         confirmed = confirm_list(body)
         c = self.container(max_age=0)
         if not c or not c["running"]:
@@ -681,7 +693,60 @@ class Models:
     def _paused_message(name: str) -> str:
         return f"{name} is paused to free the graphics card. Choose Resume in RDNA4 Lab or its tray icon, then try again."
 
-    def admit(self) -> tuple[int | None, str]:
+    def sleeping(self, saved: dict | None) -> bool:
+        return bool(saved and saved.get("idle") and self.store.get("idle"))
+
+    def _manual_hold(self, saved: dict, stop: bool) -> Job:
+        """A game or an explicit Stop can arrive while the card is already free."""
+        def work(job):
+            job.commit()
+            self.store.set(paused=None if stop else {**saved, "idle": False}, restore_allowed=False)
+            self._error = None
+
+        return self.jobs.start("stop_model" if stop else "pause_model", saved["profile_id"], work, RUN_JOBS,
+                               "Model stopped" if stop else "Model paused")
+
+    def check_idle(self) -> None:
+        """Called even without a browser. Include work observed directly on the server."""
+        now = time.monotonic()
+        counters = self.state.usage.sample_fields()
+        changed, self._counters = counters != self._counters, counters
+        if (not self.store.get("idle") or not self.state.usage.ready or changed or self.requests_left()
+                or self.jobs.active(MODEL_JOBS)):
+            self.last_activity = now
+            return
+        if now - self.last_activity < IDLE_S:
+            return
+        # A request that arrives during the unload waits here, then initiates a single shared restart.
+        with self.transition:
+            if time.monotonic() - self.last_activity < IDLE_S or self.requests_left():
+                return
+            self.last_activity = time.monotonic()
+            c = self.container(max_age=0)
+            last = self.store.get("last_start") or {}
+            if not c or not c["running"] or not c["launch"] or c["launch"] != last.get("job"):
+                return
+            if self.state.poll_status_once() != "ok" or self.requests_left() or counters != self.state.usage.sample_fields():
+                return
+            self._pause({}, idle=True).done.wait()
+
+    def admit(self, inference: bool = True) -> tuple[int | None, str]:
+        with self.transition:
+            self.last_activity = time.monotonic()
+            saved = self.paused()
+            if inference and self.sleeping(saved):
+                if not self.catalog.require(saved["profile_id"]).downloaded(self.models_dir, saved["env"]):
+                    return None, "The model files are missing. Check the models folder in RDNA4 Lab."
+                try:
+                    job = self.resume({})
+                except ApiError as exc:
+                    return None, f"Couldn't reload the model. {exc} Open RDNA4 Lab to resume."
+                job.done.wait()
+                if job.state != "succeeded":
+                    return None, f"Couldn't reload the model. {job.message}"
+            return self._ticket()
+
+    def _ticket(self) -> tuple[int | None, str]:
         """A ticket that lets a request through to the model, to be given back with gate.leave(), or None and why not."""
         ticket = self.gate.enter()
         reason = self.refusal()
@@ -691,6 +756,13 @@ class Models:
         return ticket, reason or "The model was just paused or resumed. Try again."
 
     def pause(self, body: dict[str, Any]) -> Job:
+        with self.transition:
+            saved = self.paused()
+            if saved and saved.get("idle") and not self._is_up(max_age=0):
+                return self._manual_hold(saved, stop=False)
+            return self._pause(body)
+
+    def _pause(self, body: dict[str, Any], idle: bool = False) -> Job:
         """
         Free the card and remember the settings. when: "finish" (running requests first) or "now". Without it, asks if there
         are any. While it waits, "now" ends the wait.
@@ -736,11 +808,17 @@ class Models:
                 if not now or not now["running"] or now["id"] != c["id"]:
                     raise JobFailed("The model was stopped or replaced in the meantime, so there was nothing to pause", "conflict")
                 saved = self._remember(now, profile)
+                if idle:
+                    if (not self.store.get("idle") or now["launch"] != (self.store.get("last_start") or {}).get("job")
+                            or self.state.poll_status_once() != "ok" or self.requests_left()
+                            or self._counters != self.state.usage.sample_fields()):
+                        raise Cancelled
+                    saved["idle"] = True
                 job.commit()
                 job.update(phase="pausing", message="Freeing the graphics card")
                 self.gate.cut(self._paused_message(profile.name))
                 try:
-                    self.store.set(paused=saved, restore_allowed=False)  # first: it mustn't stop without a way back
+                    self.store.set(paused=saved, restore_allowed=idle)  # first: it mustn't stop without a way back
                 except OSError as exc:
                     raise JobFailed(f"The settings couldn't be saved, so the model keeps running: {exc.strerror}", "internal") from exc
                 try:
@@ -816,9 +894,14 @@ class Models:
             return True
 
     def restore(self) -> None:
+        with self.transition:
+            self._restore()
+
+    def _restore(self) -> None:
         """Login never replaces a server, downloads weights or answers a confirmation."""
-        last = self.store.get("last_start")
-        if not last or not self.store.get("restore_allowed") or self.store.get("paused"):
+        saved = self.store.get("paused")
+        last = saved or self.store.get("last_start")
+        if not last or not self.store.get("restore_allowed") or (saved and not self.sleeping(saved)):
             return
         profile = self.catalog.get(last["profile_id"])
         if not profile or not profile.downloaded(self.models_dir, last["env"]):
@@ -826,7 +909,7 @@ class Models:
         self.state.poll_status_once()
         if not self._is_up(max_age=0):
             try:
-                self._launch(profile, last["mode"], {}, [], last)
+                self._launch(profile, last["mode"], {}, [], last).done.wait()
             except ApiError as exc:
                 self.state.games.tell(f"Couldn't restore {profile.name}", str(exc))
 

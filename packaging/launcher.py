@@ -421,7 +421,8 @@ def stop_containers() -> None:
     if chat.get("owned") and "stop" in chat.get("actions", ()):
         print("Stopping chat")
         finish_job(request("POST", "/api/apps/open-webui/stop", {}, timeout=60)["job_id"])
-    if request("GET", "/api/models", timeout=60)["active"]["state"] in ("starting", "ready"):
+    active = request("GET", "/api/models", timeout=60)["active"]
+    if active["state"] in ("starting", "ready") or active.get("auto_resume"):
         print("Stopping the model")
         try:
             finish_job(request("POST", "/api/models/stop", {"confirm": ["requests_in_flight"]}, timeout=60)["job_id"])
