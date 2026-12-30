@@ -62,7 +62,7 @@ In RDNA4 Lab, choose **Start with vector**. Connected clients can select `exl3-l
 
 Wave 3 is Radiance 2.13.0 with [bernardolsp's RX 9070 XT patches](https://github.com/bernardolsp/rx-9070-xt-local-ai).
 It needs the same system as the stock recipes. No compiler or host ROCm is needed. The first
-launch downloads our prebuilt gfx1201 image (about 190 MB) and reuses the matching stock weights.
+launch downloads our prebuilt gfx1201 image (about 180 MB) and reuses the matching stock weights.
 
 ```bash
 MODEL=radiance-glimmer-wave3 container/run.sh

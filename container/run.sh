@@ -377,7 +377,7 @@ fi
 # shouldn't be stopped until its new image is here
 image_pulled=false
 if ! "$CT" image inspect "$IMAGE" >/dev/null 2>&1; then
-    if [[ $MODEL == *-wave3 ]]; then echo "pulling $IMAGE (Radiance Wave 3, ~190 MB download)"
+    if [[ $MODEL == *-wave3 ]]; then echo "pulling $IMAGE (Radiance Wave 3, ~180 MB download)"
     elif $radiance; then echo "pulling $IMAGE (Radiance, ~523 MB download)"
     else echo "pulling $IMAGE (~7 GB download, ~17 GB unpacked)"; fi
     "$CT" pull "$IMAGE" || die "couldn't pull $IMAGE"
