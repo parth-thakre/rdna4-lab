@@ -1,0 +1,36 @@
+
+Radiance 2.13.0 Wave 3
+======================
+
+This is a modified build of Radiance 2.13.0 (Copyright 2026 Deadcode and the radiance contributors,
+Apache License 2.0). RDNA4 Lab builds it. It is not an official Radiance release. The Radiance license,
+notices and bundled components' licenses are in /opt/radiance/share/doc/radiance/. wave3/CHANGED-FILES
+there lists every file changed since commit fdf733d9307ee462d1ac270973b7b7c18fde8609.
+
+The changes come from https://github.com/bernardolsp/rx-9070-xt-local-ai at commit
+03840be3f9251ea748aa7364571e002e75490744. The author's own work is offered under MIT-0 or Apache-2.0
+and is used here under Apache-2.0, as confirmed for this commit and for prebuilt binaries in
+https://github.com/bernardolsp/rx-9070-xt-local-ai/issues/3#issuecomment-8190886917.
+The upstream pull requests it bundles stay under Radiance's Apache License 2.0. RDNA4 Lab adjusted
+context lines in the patch and left out one test. container/wave3/source.sh in
+https://github.com/parth-thakre/rdna4-lab reproduces the exact source.
+
+  bernardolsp      Glimmer turbo and rotated KV patches, checkpoint aging, NemoChonk rotated KV,
+                   decode fusions, prefill work and Quest V2.1
+  ErikBAndersen    Radiance pull requests 1657, 1743, 1745, 1767, 1781 and 1782
+  gostar, TP4-Lab  1796, 1798 and 1799
+  rescbr           1749
+  meeow            1752
+  demilenos        1675
+  gregnetau        1673
+  Hermsi1337       1730
+  Sergey7210       1751
+  Hero422          1761
+  rexnode          the report behind the checkpoint aging fix (1656)
+
+One part has a commercial-use limit. Radiance's server contains prompt text from Liquid AI's d1 under the
+LFM Open License v1.0, which does not license commercial use of that text by a legal entity with annual
+revenue of USD 10 million or more. RDNA4 Lab's recipes do not use it. The license is
+/opt/radiance/share/doc/radiance/third_party/liquidai-d1.LICENSE.
+
+rapidyaml is Copyright (c) 2018, Joao Paulo Magalhaes, under the MIT License in the same folder.

@@ -24,7 +24,8 @@
 #   container/run.sh logs             follow the server log
 #   container/run.sh stop
 #
-#   MODEL=radiance-glimmer-wave3 or radiance-breadchonk-wave3 after container/wave3/build.sh
+#   MODEL=radiance-glimmer-wave3 container/run.sh     same weights on Radiance Wave 3 (512k, vision)
+#   MODEL=radiance-breadchonk-wave3 container/run.sh  same for Breadchonk
 # Radiance uses its own image and fixed settings. The model tuning and IMAGE variables below apply to EXL3.
 # Environment: MODEL (default glimmer with 128k Desktop headroom), CTX
 # (context; default the config's 256k for qwen4/nemochonk/glimmer, with CTX=1m for Qwen4's native 1M preset, 96k for
@@ -375,16 +376,18 @@ fi
 # Pull the image before anything else uses it: the capability probes below hide their output, and a running server
 # shouldn't be stopped until its new image is here
 image_pulled=false
-if [[ $MODEL == *-wave3 ]]; then
-    # This is a local build, never a registry fallback. Check before stopping a healthy server.
-    tree=$("$CT" image inspect --format '{{index .Config.Labels "radiance.wave3.tree"}}' "$IMAGE" 2>/dev/null || true)
-    [[ $tree == "$WAVE3_TREE" ]] || die "build the Wave 3 image first: CT=$CT container/wave3/build.sh"
-elif ! "$CT" image inspect "$IMAGE" >/dev/null 2>&1; then
-    if $radiance; then echo "pulling $IMAGE (Radiance, ~523 MB download)"
+if ! "$CT" image inspect "$IMAGE" >/dev/null 2>&1; then
+    if [[ $MODEL == *-wave3 ]]; then echo "pulling $IMAGE (Radiance Wave 3, ~190 MB download)"
+    elif $radiance; then echo "pulling $IMAGE (Radiance, ~523 MB download)"
     else echo "pulling $IMAGE (~7 GB download, ~17 GB unpacked)"; fi
     "$CT" pull "$IMAGE" || die "couldn't pull $IMAGE"
     image_pulled=true
     $radiance || echo "older versions stay on disk (~17 GB each); see them with: $CT images $IMAGE_REPO"
+fi
+if [[ $MODEL == *-wave3 ]]; then
+    # Check before stopping a healthy server.
+    [[ $(wave3_tree "$IMAGE") == "$WAVE3_TREE" ]] || die "$IMAGE was not built from the Wave 3 source this checkout expects"
+    echo "using $IMAGE"
 fi
 # Probe a feature inside $IMAGE; pull once if the local image lacks it, then re-check.
 image_has() {

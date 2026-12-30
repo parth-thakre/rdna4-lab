@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run in the build directory. Bundle the complete install and the local x86-64 runtime.
-# This produces a local image only. See docs/radiance.md before redistributing binaries.
+# For local use only. It bundles this machine's libraries, such as a GPL FFmpeg, without their sources.
+# release.Containerfile builds the image we publish.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 ct=${CT:-podman}

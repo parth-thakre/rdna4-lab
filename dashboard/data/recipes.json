@@ -97,8 +97,7 @@
         "reasoning_note": "Use the default reasoning settings supplied by Radiance.",
         "source": "container/wave3/glimmer.yaml, container/radiance.sh",
         "backend": "radiance",
-        "requirements": "Two slots share one cache. Use a single session for the full 512k window. Uses the same download as the 256k recipe.",
-        "local_build": true
+        "requirements": "Two slots share one cache. Use a single session for the full 512k window. Uses the same download as the 256k recipe."
       },
       "radiance-breadchonk-wave3": {
         "served_model": "breadchonk-95b-wave3",
@@ -110,8 +109,7 @@
         "reasoning_note": "Use the default reasoning settings supplied by Radiance.",
         "source": "container/wave3/breadchonk.yaml, container/radiance.sh",
         "backend": "radiance",
-        "requirements": "Close memory-heavy apps. The 19.5 GiB expert pool and on-demand vision can cause swapping on 32 GB RAM. Uses the same download as the 256k recipe.",
-        "local_build": true
+        "requirements": "Close memory-heavy apps. The 19.5 GiB expert pool and on-demand vision can cause swapping on 32 GB RAM. Uses the same download as the 256k recipe."
       },
       "qwen4": {
         "served_model": "Qwen4-35B-A3B-EXL3-3.65bpw",
@@ -948,6 +946,7 @@
         "visible_requests": 3
       },
       "commands": {
+        "install": "curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | MODEL=radiance-glimmer-wave3 bash",
         "container": "MODEL=radiance-glimmer-wave3 container/run.sh"
       },
       "caveats": [
@@ -993,6 +992,7 @@
         "visible_requests": 0
       },
       "commands": {
+        "install": "curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | MODEL=radiance-breadchonk-wave3 bash",
         "container": "MODEL=radiance-breadchonk-wave3 container/run.sh"
       },
       "caveats": [

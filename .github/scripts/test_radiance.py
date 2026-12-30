@@ -17,7 +17,12 @@ WAVE3 = dict(line.split("=", 1) for line in (REPO / "container/wave3/version.sh"
 PODMAN = r"""
 case "$1" in
     info) echo crun ;;
-    image) echo "$IMAGE_TREE" ;;
+    image) [[ $* == *localhost/* ]] && tree=$LOCAL_TREE || tree=$PULLED_TREE
+        # Like Podman, fail for an image that isn't here. The published one arrives with the pull.
+        [[ $* == *localhost/* || -e $HOME/pulled ]] || exit 125
+        [[ $tree ]] || exit 125
+        echo "$tree" ;;
+    pull) touch "$HOME/pulled" ;;
     inspect) printf '%064d %s ["radiance"]\n' 1 "${OWNER:-1}" ;;
     run) if [[ " $* " == *" --check "* ]]; then exit "${CHECK_RC:-0}"; fi
          printf '%064d\n' 2 ;;
@@ -78,11 +83,12 @@ class RadianceTest(unittest.TestCase):
     def launch(self, action="serve", model="radiance-iq4r", *, ok=True, **env):
         calls = self.root / "calls"
         calls.write_text("")
+        (self.root / "pulled").unlink(missing_ok=True)
         result = subprocess.run(
             ["bash", "container/run.sh", action], cwd=self.root, text=True, capture_output=True, timeout=10,
             env={"PATH": f"{self.root}:/usr/bin:/bin", "HOME": str(self.root), "CT": "podman", "MODEL": model,
                  "MODELS": str(self.root / "models"), "PORT": "18296", "EXPECTED": self.expected[model],
-                 "PAYLOAD": model.removesuffix("-wave3"), "IMAGE_TREE": WAVE3["WAVE3_TREE"], **env},
+                 "PAYLOAD": model.removesuffix("-wave3"), "LOCAL_TREE": "", "PULLED_TREE": WAVE3["WAVE3_TREE"], **env},
         )
         self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr + calls.read_text())
         return calls.read_text()
@@ -120,9 +126,9 @@ class RadianceTest(unittest.TestCase):
                 self.assertNotIn("huggingface.co", calls)
                 self.assertIn(f"podman rm -f {1:064d}", calls)
                 if wave3:
-                    self.assertIn("podman image inspect", calls)
-                    self.assertNotIn("podman pull", calls)
-                    self.assertRegex(calls, r"podman run -d .*--pull=never .*" + re.escape(WAVE3["WAVE3_IMAGE"]))
+                    published = f"{WAVE3['WAVE3_REPO']}@{WAVE3['WAVE3_DIGEST']}"
+                    self.assertIn(f"podman pull {published}\n", calls)
+                    self.assertRegex(calls, r"podman run -d .*--pull=never .*" + re.escape(published))
                     if "glimmer" in model:
                         self.assertIn("RADIANCE_GLIMMER_SELECTOR_GTT=1", calls)
                     else:
@@ -145,12 +151,17 @@ class RadianceTest(unittest.TestCase):
                 self.assertIn("127.0.0.1:18296:8096", calls)
                 self.assertIn("127.0.0.1:18296/v1/models", calls)
 
-    def test_wave3_requires_matching_image_before_replacing_server(self):
-        for tree in ("", "other"):
-            calls = self.launch(model="radiance-breadchonk-wave3", IMAGE_TREE=tree, ok=False)
-            self.assertIn("podman image inspect", calls)
-            for op in ("podman pull", "podman run", "podman rm", "huggingface.co"):
-                self.assertNotIn(op, calls)
+    def test_wave3_prefers_a_matching_local_build(self):
+        model = "radiance-breadchonk-wave3"
+        calls = self.launch(model=model, LOCAL_TREE=WAVE3["WAVE3_TREE"])
+        self.assertNotIn("podman pull", calls)
+        self.assertRegex(calls, r"podman run -d .*--pull=never .*" + re.escape(WAVE3["WAVE3_IMAGE"]))
+        self.assertRegex(self.launch(model=model, LOCAL_TREE="other"), "podman run -d .*" + WAVE3["WAVE3_DIGEST"])
+
+    def test_wave3_rejects_other_source_before_replacing_server(self):
+        calls = self.launch(model="radiance-breadchonk-wave3", PULLED_TREE="other", ok=False)
+        for op in ("podman run", "podman rm", "huggingface.co"):
+            self.assertNotIn(op, calls)
 
     def test_wave3_rejects_short_cache(self):
         calls = self.launch(model="radiance-glimmer-wave3", CACHE="516752", ok=False)

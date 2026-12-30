@@ -85,6 +85,16 @@ jobs:
           fi
           gh attestation verify "oci://$IMAGE_REPO@$IMAGE_DIGEST" --repo "$repo" \
               --source-digest "$IMAGE_COMMIT"
+      - name: The pinned Wave 3 image was built from this code
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          source container/wave3/version.sh
+          git fetch -q --depth 1 origin "$WAVE3_COMMIT"
+          git diff --exit-code "$WAVE3_COMMIT" HEAD -- container/wave3/{release.Containerfile,source.sh,NOTICE}
+          [ "$(git show "$WAVE3_COMMIT:container/wave3/version.sh" | grep ^WAVE3_TREE=)" = "WAVE3_TREE=$WAVE3_TREE" ]
+          gh attestation verify "oci://$WAVE3_REPO@$WAVE3_DIGEST" --repo parth-thakre/rdna4-lab \
+              --source-digest "$WAVE3_COMMIT"
   latest:
     if: github.event_name == 'push' && github.repository == 'parth-thakre/rdna4-lab'
     needs: image

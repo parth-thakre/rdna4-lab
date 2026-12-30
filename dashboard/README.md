@@ -14,9 +14,8 @@ The interface uses browser modules and local assets. The reference data lives in
 
 ### Radiance
 
-Select **Full GPU** for the [Radiance recipes](../docs/radiance.md). The 512k variants need
-the [local Wave 3 image](../docs/radiance.md#wave-3-local-build). Library shows the build
-command under **Requirements** if that image is missing. The [short speed tests](../notes/quick-speed.md)
+Select **Full GPU** for the [Radiance recipes](../docs/radiance.md). The 512k variants use
+the [Wave 3 image](../docs/radiance.md#wave-3), downloaded on first launch. The [short speed tests](../notes/quick-speed.md)
 use the same three Python tasks and two fresh prefill inputs for Radiance and EXL3.
 Earlier archive tests remain in recipe details.
 See the [matched 95B tests](../notes/measurements.md#matched-95b-prefill-2026-12-26) for a
