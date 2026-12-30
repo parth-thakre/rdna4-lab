@@ -140,7 +140,7 @@
     {
       "id": "qwen38-96k",
       "name": "Qwen3.8 27B",
-      "tagline": "Safest next to a busy desktop, in 16 GB of RAM",
+      "tagline": "96k context with desktop headroom",
       "context": 98048,
       "slots": 3,
       "vision": true,
@@ -163,8 +163,8 @@
       },
       "presets": [],
       "files": [
-        {"dir": "Qwen3.8-27B-EXL3-SC3.0bpw-H4", "bytes": 13482568175, "marker": null, "needs": []},
-        {"dir": "draft/Qwen3.8-27B-DFlash2-EXL3-3.0bpw", "bytes": 932083920, "marker": null, "needs": []}
+        {"dir": "Qwen3.8-27B-EXL3-SC3.0bpw-H4", "bytes": 13482568175, "marker": null, "storage_marker": "turboderp/Qwen3.8-27B-exl3@86b95530f9d365d90dd24d01a997a8de0cdf6c55", "needs": []},
+        {"dir": "draft/Qwen3.8-27B-DFlash2-EXL3-3.0bpw", "bytes": 932083920, "marker": null, "storage_marker": "parth-thakre/Qwen3.8-27B-DFlash2-EXL3-3.0bpw@3d915b126ceecdb3ce41587ca19faa782a91fee0", "needs": []}
       ]
     },
     {
@@ -194,8 +194,8 @@
       },
       "presets": [],
       "files": [
-        {"dir": "Inkling-2-Mini-EXL3-3.6bpw", "bytes": 12677058300, "marker": null, "needs": []},
-        {"dir": "draft/Inkling-2-Mini-DFlash2-EXL3-8.0bpw", "bytes": 600732000, "marker": null, "needs": []}
+        {"dir": "Inkling-2-Mini-EXL3-3.6bpw", "bytes": 12677058300, "marker": null, "storage_marker": "turboderp/Inkling-2-Mini-exl3@91947fcbe5fc5a5486ca85f23979d39808a4d58f", "needs": []},
+        {"dir": "draft/Inkling-2-Mini-DFlash2-EXL3-8.0bpw", "bytes": 600732000, "marker": null, "storage_marker": "parth-thakre/Inkling-2-Mini-DFlash2-EXL3-8.0bpw@b98b0818dbe67b03497495567f3bfa543ef4dc61", "needs": []}
       ]
     },
     {

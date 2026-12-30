@@ -53,6 +53,7 @@ class Job:
         self.finished_at: str | None = None
         self.cancellable = True
         self.cancel_event = threading.Event()
+        self.done = threading.Event()
         self.waiting = False  # for something that hurry ends
         self.hurry = threading.Event()
         self.log_path: Path | None = None
@@ -118,6 +119,7 @@ class Job:
             self.bytes_per_s = self.eta_s = None
             self.finished_at = tabby_telemetry.utc_now_iso()
             self._emit("done", self.view())
+            self.done.set()
 
     def check_cancelled(self) -> None:
         if self.cancel_event.is_set():
@@ -177,6 +179,7 @@ class Jobs:
         self._lock = threading.Lock()
         self._jobs: dict[str, Job] = {}
         self._history = self._load()
+        self.on_finish: Callable[[Job], None] = lambda job: None
 
     def _load(self) -> list[dict[str, Any]]:
         """Finished jobs from earlier runs. One that was still running was cut off with the controller."""
@@ -261,6 +264,7 @@ class Jobs:
             finally:
                 job.finish("failed", "Something went wrong")  # only if none of the above could
                 self._save(job)
+                self.on_finish(job)
 
         try:
             threading.Thread(target=main, name=f"job-{kind}", daemon=True).start()

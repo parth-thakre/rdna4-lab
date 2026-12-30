@@ -8,6 +8,7 @@ Standard library only; no GPU, container engine, or network needed.
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import os
@@ -31,6 +32,7 @@ sys.path[:0] = [str(SERVE), str(REPO / "dashboard/scripts")]
 import controller  # noqa: E402
 import mock_tabby  # noqa: E402
 from companion import ApiError, CONTAINER  # noqa: E402
+from companion.desktop import PACKAGES, release  # noqa: E402
 from companion.detect import System, choose_models_dir, list_folder  # noqa: E402
 from companion.jobs import JobFailed, Jobs  # noqa: E402
 from companion.proc import clean_env, redact, run  # noqa: E402
@@ -137,6 +139,7 @@ class DetectAndRecommendTest(TempCase):
     def test_recommendations_and_cutoffs(self) -> None:
         def pick(**changes: Any) -> tuple[Any, Any, str]:
             r = CATALOG.recommend({**self.BASE, **changes})
+            self.assertNotIn("qwen38-96k", r["alternatives"])
             return r["profile_id"], r["env"].get("SPLIT"), r["fit"]
 
         for changes, want in (
@@ -145,7 +148,8 @@ class DetectAndRecommendTest(TempCase):
             ({"held_mib": 950, "ram_gib": 15.5}, ("glimmer-256k", None, "tight")),
             ({"held_mib": 951, "available_gib": 29}, ("nemochonk-256k", "400", "tight")),
             ({"held_mib": 951}, ("qwen4-256k", "160", "good")),
-            ({"held_mib": 1001, "ram_gib": 27.9}, ("qwen38-96k", None, "good")),
+            ({"held_mib": 1000, "ram_gib": 15.5}, ("inkling-128k", None, "tight")),
+            ({"held_mib": 1001, "ram_gib": 27.9}, (None, None, "none")),
             ({"held_mib": 2201}, (None, None, "none")),
             ({"gpu_ok": False}, (None, None, "none")),
         ):
@@ -346,6 +350,7 @@ class ServerCase(TempCase):
     def setUp(self) -> None:
         super().setUp()
         self.bin = self.tmp / "bin"
+        write(self.bin / "notify-send", "#!/bin/sh\nexit 0\n", 0o755)
         write(self.bin / "podman", FAKE_PODMAN, 0o755)
         write(self.bin / "docker", "#!/bin/sh\nexit 1\n", 0o755)
         write(self.tmp / "recipe/container/run.sh", FAKE_RUN_SH, 0o755)
@@ -444,8 +449,119 @@ class ServerCase(TempCase):
         return dict(line.split("=", 1) for line in (self.bin / "env").read_text().splitlines() if "=" in line)
 
 
+class StorageTest(ServerCase):
+    def download(self, profile_id):
+        profile = CATALOG.require(profile_id)
+        for item in profile["files"]:
+            folder = self.models_dir / item["dir"]
+            for name in [*item["needs"], "model.safetensors"]:
+                path = write(folder / name, "weights")
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                rev = item["marker"].split("@")[1]
+                write(folder / ".cache/huggingface/download" / (name + ".metadata"), f"{rev}\n{digest}\n1.0")
+            write(folder / ".download-complete", item["marker"])
+        return self.models_dir / profile["files"][0]["dir"]
+
+    def manage(self, path, **body):
+        err = self.post(path, body, 409)["error"]
+        self.assertEqual(err["code"], "needs_confirm", err)
+        return self.wait_job(self.post(path, {**body, "confirm": err["confirm"]})["job_id"])
+
+    def test_presets_share_a_download_and_keep_personal_files(self):
+        folder = self.download("qwen4-256k")
+        mine = write(folder / "notes.txt", "mine")
+        rows = self.get("/api/system/detect")["storage"]["downloads"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(len(rows[0]["names"]), 2)
+        self.assertEqual(rows[0]["bytes"], sum(p.stat().st_blocks * 512 for p in self.models_dir.rglob("*") if p.is_file() and p != mine))
+        self.assertEqual(self.manage("/api/models/qwen4-1m/delete")["state"], "succeeded")
+        self.assertEqual(mine.read_text(), "mine")
+        self.assertFalse((folder / "model.safetensors").exists())
+
+    def test_keep_shared_draft_links_and_active_download(self):
+        folder = self.download("glimmer-256k")
+        self.download("glimmer-128k")
+        self.assertEqual(self.manage("/api/models/glimmer-128k/delete")["state"], "succeeded")
+        self.assertTrue(CATALOG.require("glimmer-256k").downloaded(self.models_dir))
+        path = "/api/models/glimmer-256k/delete"
+        self.start_model("glimmer-256k")
+        self.assertEqual(self.post(path, {}, 409)["error"]["code"], "conflict")
+        weight = folder / "model.safetensors"
+        weight.rename(self.tmp / "mine")
+        link(weight, self.tmp / "mine")
+        self.assertFalse(self.get("/api/system/detect")["storage"]["downloads"][0]["managed"])
+
+    def test_move_keeps_originals_until_verified(self):
+        folder = self.download("qwen4-256k")
+        mine = write(folder / "notes.txt", "mine")
+        target = self.tmp / "new"
+        path = "/api/system/storage/move"
+        weight = folder / "model.safetensors"
+        modified = weight.stat().st_mtime_ns
+        weight.write_text("changed")
+        os.utime(weight, ns=(modified, modified))
+        self.assertEqual(self.manage(path, models_dir=str(target))["state"], "failed")
+        self.assertEqual(weight.read_text(), "changed")
+        self.assertEqual(self.state.models.models_dir, self.models_dir)
+        self.assertFalse(list(target.iterdir()))
+        self.download("qwen4-256k")
+        foreign = write(target / "other", "mine")
+        self.assertEqual(self.post(path, {"models_dir": str(target)}, 409)["error"]["code"], "conflict")
+        foreign.unlink()
+        with mock.patch.object(self.state.store, "set", side_effect=OSError("disk full")):
+            self.assertEqual(self.manage(path, models_dir=str(target))["state"], "failed")
+        self.assertTrue(weight.exists())
+        self.assertFalse(list(target.iterdir()))
+        job = self.manage(path, models_dir=str(target))
+        self.assertEqual(job["state"], "succeeded", job)
+        self.assertEqual(mine.read_text(), "mine")
+        self.assertEqual(self.state.models.models_dir, target)
+        self.assertTrue(CATALOG.require("qwen4-256k").downloaded(target))
+        self.assertFalse(weight.exists())
+
+
+class DesktopTest(ServerCase):
+    def test_release_links_and_versions(self):
+        for package, asset in PACKAGES.items():
+            data = {"tag_name": "companion-v1.10.0", "draft": False, "prerelease": False,
+                    "assets": [{"name": asset, "browser_download_url": "https://example.com"}]}
+            result = release(data, package, "1.9.9")
+            self.assertEqual(result["url"], f"https://github.com/parth-thakre/rdna4-lab/releases/download/companion-v1.10.0/{asset}")
+            self.assertEqual(release(data, package, "1.10.0")["status"], "current")
+            self.assertEqual(release(data, package, "1.10.0-rc1")["status"], "available")
+            for changes in ({"prerelease": True}, {"draft": True}, {"tag_name": "companion-v2.0.0-rc1"}, {"tag_name": "v3"}):
+                with self.assertRaises(ValueError):
+                    release({**data, **changes}, package)
+
+    def test_login_entry(self):
+        d = self.state.desktop
+        d.entry = self.tmp / "config/autostart/exl3-companion.desktop"
+        d.command = str(self.tmp / "Lab 100%.AppImage")
+        def set_pref(name, enabled, status=200):
+            return self.post("/api/system/desktop", {"name": name, "enabled": enabled}, status)
+        self.assertFalse(any(d.view()[k] for k in ("login", "restore", "idle")))
+        set_pref("restore", True, 409)
+        self.assertTrue(set_pref("login", True)["login"])
+        self.assertIn('Lab 100%%.AppImage" login', d.entry.read_text())
+        self.assertTrue(set_pref("restore", True)["restore"])
+        self.assertFalse(set_pref("login", False)["restore"])
+        self.assertFalse(d.entry.exists())
+        write(d.entry, "mine")
+        set_pref("login", True, 409)
+        set_pref("login", False, 409)
+        self.assertEqual(d.entry.read_text(), "mine")
+
+    def test_notifications(self):
+        notified = threading.Event()
+        self.installed("qwen4-256k")
+        with mock.patch("companion.desktop.GameHook.tell", side_effect=lambda *_: notified.set()) as tell:
+            self.start_model("qwen4-256k")
+            self.assertTrue(notified.wait(5))
+            tell.assert_called_once_with("Qwen4 35B is ready", "RDNA4 Lab")
+
+
 class SecurityTest(ServerCase):
-    CHANGES = ("/api/models/glimmer-256k/ablation", "/api/system/onboarding", "/api/models/qwen4-256k/start", "/api/models/stop",
+    CHANGES = ("/api/system/storage/move", "/api/models/qwen4-256k/delete", "/api/system/desktop", "/api/system/updates", "/api/models/glimmer-256k/ablation", "/api/system/onboarding", "/api/models/qwen4-256k/start", "/api/models/stop",
                "/api/models/pause", "/api/models/resume", "/api/game/start", "/api/apps/open-webui/install", "/api/system/launch-code",
                "/api/protection", "/api/system/gpu-optimizations", "/api/requests/req-0123456789ab/stop")
 
@@ -844,6 +960,105 @@ class PauseTest(ServerCase):
         self.start_model("qwen4-256k", restart=True, confirm=["replace_running"])
         self.assertNotIn("EXL3_TUNING", self.run_env())
 
+    def idle(self):
+        self.state.models.check_idle()
+        self.state.models.last_activity -= 901
+        self.state.models.check_idle()
+
+    def test_idle_unload_and_wake_on_request(self):
+        self.start_model("qwen4-256k", mode="desktop", overrides={"SPLIT": "170"})
+        self.idle()
+        self.assertTrue(self.tabby.loaded, "off by default")
+        self.post("/api/system/desktop", {"name": "idle", "enabled": True}, 200)
+        thread, answer = self.slow_chat()
+        self.idle()
+        self.assertTrue(self.tabby.loaded)
+        self.tabby.tps = 5000
+        thread.join(10)
+        self.assertEqual(answer[0], 200)
+        self.state.poll_status_once()
+        self.idle()
+        active = self.get("/api/models")["active"]
+        self.assertTrue(active["auto_resume"])
+        self.assertEqual(active["vision"], self.tabby.use_vision)
+        self.assertEqual(self.get("/api/usage/bar")["state"], "sleeping")
+        self.assertEqual(self.get("/v1/models")["data"][0]["status"], "sleeping")
+        self.assertFalse(self.tabby.loaded)
+        with mock.patch.object(self.state.models, "resume", wraps=self.state.models.resume) as resume:
+            result = []
+            def request():
+                result.append(self.request("POST", "/run/test/v1/chat/completions", self.CHAT, token=False)[0])
+            threads = [threading.Thread(target=request) for _ in range(2)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(10)
+            self.assertEqual(result, [200, 200])
+            self.assertEqual(resume.call_count, 1)
+        self.assertEqual(self.settings()["SPLIT"], "170")
+
+    def test_interrupt_a_shared_wake(self):
+        models = self.state.models
+        self.state.store.set(idle=True)
+        for action in ("pause", "stop", "cancel", "failure"):
+            self.start_model("qwen4-256k")
+            self.idle()
+            loading = threading.Event()
+            def delayed(job, *_):
+                loading.set()
+                if action == "failure" or not job.cancel_event.wait(5):
+                    raise JobFailed("load failed")
+                job.check_cancelled()
+
+            with mock.patch.object(models, "_run_script", side_effect=delayed) as launch:
+                results = []
+                waiters = [threading.Thread(target=lambda: results.append(models.admit()[0])) for _ in range(2)]
+                for waiter in waiters:
+                    waiter.start()
+                self.assertTrue(loading.wait(2))
+                if action == "cancel":
+                    self.post(f"/api/jobs/{models._automatic.id}/cancel")
+                elif action != "failure":
+                    job = self.wait_job(self.post("/api/models/" + action)["job_id"])
+                    self.assertEqual(job["state"], "succeeded", job)
+                for waiter in waiters:
+                    waiter.join(5)
+                self.assertEqual(results, [None, None])
+                self.assertEqual(launch.call_count, 1)
+                self.assertFalse(self.tabby.loaded)
+                self.assertFalse(models.sleeping(models.paused()))
+                self.assertFalse(self.state.store.get("restore_allowed"))
+
+    def test_manual_actions_override_idle_and_login(self):
+        self.state.store.set(idle=True)
+        for action in ("pause", "stop"):
+            self.start_model("qwen4-256k")
+            self.idle()
+            self.assertFalse(self.tabby.loaded)
+            self.assertEqual(self.wait_job(self.post("/api/models/" + action)["job_id"])["state"], "succeeded")
+            self.state.models.restore()
+            self.assertNotEqual(self.request("POST", "/v1/chat/completions", self.CHAT, token=False)[0], 200)
+            self.assertFalse(self.tabby.loaded)
+
+    def test_login_restore_needs_a_download_and_respects_stop(self):
+        self.start_model("qwen4-256k", mode="desktop", overrides={"SPLIT": "170"})
+        self.tabby.container.unlink()
+        self.models_dir.rename(self.tmp / "offline")
+        self.state.models.restore()
+        self.assertFalse(self.tabby.loaded)
+        (self.tmp / "offline").rename(self.models_dir)
+        self.state.models.restore()
+        self.assertTrue(self.tabby.loaded)
+        self.assertEqual(self.settings()["SPLIT"], "170")
+        self.wait_job(self.post("/api/models/stop")["job_id"])
+        self.state.models.restore()
+        self.assertFalse(self.tabby.loaded)
+        self.state.store.set(restore_allowed=True)
+        with mock.patch.object(self.state.models, "_require_engine", side_effect=ApiError("unavailable", "offline")):
+            self.state.models.restore()
+        self.assertIsNone(self.state.models.paused())
+        self.assertFalse(self.state.store.get("restore_allowed"))
+
     def test_resume_brings_back_the_same_settings(self) -> None:
         self.start_model("qwen4-256k", mode="desktop", overrides={"SPLIT": "170", "CTX": "128k", "BATCH": "2", "VISION": "0"})
         before, mode = self.settings(), self.get("/api/models")["active"]["mode"]
@@ -998,7 +1213,7 @@ class PauseTest(ServerCase):
         self.assertEqual(json.loads(self.request("POST", "/api/game/start", {}, **hook)[2]), {"paused": False})
         self.start_model("qwen4-256k")
         self.assertEqual(json.loads(self.request("POST", "/api/game/start", {}, **hook)[2]), {"paused": True})
-        self.assertEqual(notices(), "")
+        self.assertNotIn("is paused", notices())
         self.request("POST", "/api/game/end", {}, **hook)
         self.wait_for(lambda: "Qwen4 35B is paused Full GPU · 256k context · 4 slots" in notices())
         self.wait_for(lambda: not [t for t in threading.enumerate() if t.name == "game-resume"])

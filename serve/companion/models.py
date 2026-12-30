@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -16,22 +17,25 @@ from typing import TYPE_CHECKING, Any, Callable
 import tabby_telemetry
 
 from . import CONTAINER, LABEL, MODEL_ALIAS, ApiError
-from .detect import System
+from .detect import System, choose_models_dir
 from .jobs import Cancelled, Job, JobFailed, Jobs
 from .pause import Gate
 from .proc import clean_env, kill_group, run
 from .profiles import DESKTOP, FULL_GPU, MODES, Catalog, Profile
 from .state import Store
+from .storage import Library, space, transfer
 
 if TYPE_CHECKING:
     from controller import CompanionState
 
 MODEL_JOBS = ("start_model", "download_model", "stop_model", "pause_model")
+STORAGE_JOBS = (*MODEL_JOBS, "storage_model")  # transfers stay local and exclude all model jobs
 RUN_JOBS = ("start_model", "stop_model", "pause_model")  # what a model that is already downloaded has to wait for
 BEFORE_REPLACING = ("checking", "pulling_image", "downloading_model", "checking_weights")  # before run.sh replaces a model
 STOPPED_ON_PURPOSE = (0, 130, 143)
 KILLED = 137  # our own stop deletes the container, so something else killed it: mostly Linux, when RAM runs out
 OUT_OF_RAM = "The model was stopped, most likely because the computer ran out of RAM. Close other apps or browser tabs, then start it again."
+IDLE_S = 15 * 60
 CONTAINER_TTL_S = 5.0
 SILENT_S = 20.0  # how long a model server may fail to say whether it is busy before a pause gives up
 LONG_PROMPT_S = 900.0  # the same if it was last seen at work: a 1M-token prompt takes over 9 minutes to read
@@ -88,6 +92,11 @@ class Models:
         self._error: dict[str, Any] | None = None
         self._starting_mode: str | None = None  # of the start_model job, if there is one
         self.gate = Gate()
+        self.transition = threading.RLock()
+        self._automatic: Job | None = None
+        self._holding = False
+        self.last_activity = time.monotonic()
+        self._counters = {}
         self.on_ready: Callable[[Job], None] = lambda job: None  # set by Apps: tells agents the new context size
 
     # ---- Folder, engine and container ----
@@ -99,10 +108,68 @@ class Models:
         return Path(chosen).expanduser().absolute() if chosen else Path(cache) / "exl3-rdna4/models"
 
     def set_models_dir(self, path: Path) -> None:
-        if self.jobs.active(MODEL_JOBS):
+        if self.jobs.active(STORAGE_JOBS):
             raise ApiError("busy", "Wait for the current download or start to finish first")
         self.store.set(models_dir=str(path))
         self._dir_flag = None
+
+    def manage(self, body: dict, target: str | None = None) -> Job:
+        """Move the library or delete a single quant, after confirming this exact set of files."""
+        if self.jobs.active(STORAGE_JOBS):
+            raise ApiError("busy", "Wait for model tasks to finish first.")
+        library = Library(self.models_dir, self.catalog)
+        plan = library.plan(target)
+        if not plan:
+            raise ApiError("conflict", "Only complete downloads with verifiable files can be managed.")
+        destination = None
+        if target:
+            profile = self.catalog.require(target)
+            group = library.groups[profile["files"][0]["dir"]]
+            names = " and ".join(p.name for p in group)
+            size = sum(f.allocated for f in plan.values())
+            question = f"Delete the download for {names} from {library.root}? This frees about {space(size)}."
+            action, done = "Delete download", "Download deleted"
+        else:
+            destination = choose_models_dir(body.get("models_dir"))
+            if destination.is_relative_to(library.root) or any(destination.iterdir()):
+                raise ApiError("conflict", "Choose an empty folder outside your current models folder.")
+            disk = os.statvfs(destination)
+            size = sum(f.size for f in plan.values())
+            if disk.f_bavail * disk.f_frsize < size:
+                raise ApiError("conflict", f"The new folder needs {space(size)} of free space.")
+            question = (f"Move {space(size)} of downloads from {library.root} to {destination}? "
+                        "Other files stay where they are. New downloads will use this folder.")
+            action, done = "Move downloads", "Downloads moved"
+
+        def check():
+            if self.state.poll_status_once() in ("busy", "auth") or self._is_up(max_age=0) or self.requests_left() or self.paused():
+                raise ApiError("conflict", "Stop the model before managing downloads.")
+            engines = self.engine(refresh=True)
+            for engine in ("podman", "docker"):
+                if engines[engine]:
+                    code, out, err = run([engine, "ps", "--format", "{{.Names}}"])
+                    if (engine == "docker" and code and "unix://" in err and "permission denied" not in err.lower()
+                            and re.search("cannot connect to the docker daemon|connection refused|no such file", err, re.I)):
+                        continue  # CLI installed, local daemon stopped
+                    if code or {CONTAINER, CONTAINER + "-download"}.intersection(out.splitlines()):
+                        raise ApiError("conflict", "Check that the model and downloader are stopped.")
+            if self.models_dir.resolve() != library.root or Library(library.root, self.catalog).plan(target) != plan:
+                raise ApiError("conflict", "The downloads changed. Refresh and try again.")
+
+        check()
+        code = hashlib.sha256((question + repr(plan)).encode()).hexdigest()[:24]
+        require_confirmed([("storage_" + code, question, action)], confirm_list(body))
+
+        def work(job):
+            def publish(path):
+                self.store.set(models_dir=str(path))
+                self._dir_flag = None
+            try:
+                transfer(job, library.root, plan, destination, check, publish)
+            except (ApiError, OSError, ValueError) as exc:
+                raise JobFailed(str(exc) or "A file changed. Refresh and try again.") from exc
+
+        return self.jobs.start("storage_model", target, work, STORAGE_JOBS, done)
 
     def engine(self, refresh: bool = False) -> dict[str, Any]:
         return self.system.engine(self.store.get("engine"), refresh)
@@ -275,8 +342,8 @@ class Models:
             saved = None
         if saved:
             return {
-                **out, "id": saved["profile_id"], "state": "paused", "error": self._error,
-                **{k: saved[k] for k in ("mode", "context", "slots", "summary")},
+                **out, "id": saved["profile_id"], "state": "paused", "error": self._error, "auto_resume": self.sleeping(saved),
+                "vision": saved.get("vision"), **{k: saved[k] for k in ("mode", "context", "slots", "summary")},
             }
         # Shutting the computer down kills it as well, and that's no failure
         killed_before_boot = c and c["exit_code"] == KILLED and 0 < (c["finished_ms"] or 0) < boot_ms()
@@ -516,7 +583,7 @@ class Models:
         if not saved and profile.backend == "tabby" and not self.store.get("gpu_optimizations"):
             env["EXL3_TUNING"] = "0"
         to_download = self._require_space(profile, env)
-        exclusive = RUN_JOBS if profile.downloaded(self.models_dir, env) else MODEL_JOBS
+        exclusive = (*RUN_JOBS, "storage_model") if profile.downloaded(self.models_dir, env) else STORAGE_JOBS
         other = self.jobs.active(exclusive)
         if other:
             raise ApiError("busy", "Another model task is still running. Wait for it or cancel it first.", job_id=other.id)
@@ -569,6 +636,8 @@ class Models:
                 if up or to_download:
                     # All that takes long comes first, while the model that is running still answers
                     self._run_script(job, "download", env, profile, engine)
+                    if to_download:
+                        self.state.games.tell(f"{profile.name} is downloaded", "Starting the model.")
                     self._check_requests(job, profile, up, agreed)
                     job.check_cancelled()
                 replacing = True
@@ -594,8 +663,9 @@ class Models:
                 self.container(max_age=0)
             card, expected = self.model_card(), profile.expected(mode, env)
             able = {k: card[k] if card.get(k) is not None else expected[k] for k in expected}
+            self.last_activity = time.monotonic()
             self.store.set(
-                engine=engine, paused=None, last_start={"profile_id": profile.id, "mode": launch_mode, "env": {k: v for k, v in env.items() if k != "IMAGE"}, **able, "at": tabby_telemetry.utc_now_iso(),
+                engine=engine, paused=None, restore_allowed=True, last_start={"profile_id": profile.id, "mode": launch_mode, "env": {k: v for k, v in env.items() if k != "IMAGE"}, **able, "at": tabby_telemetry.utc_now_iso(),
                             "job": job.id, "agreed": accepted},
             )
             try:
@@ -617,9 +687,39 @@ class Models:
             self._run_script(job, "download", env, profile, engine)
             return {"profile_id": profile.id}
 
-        return self.jobs.start("download_model", profile.id, work, MODEL_JOBS, f"{profile.name} is downloaded")
+        return self.jobs.start("download_model", profile.id, work, STORAGE_JOBS, f"{profile.name} is downloaded")
 
     def stop(self, body: dict[str, Any]) -> Job:
+        return self._hold(body, stop=True)
+
+    def _hold(self, body: dict, stop: bool, heartbeat=None) -> Job:
+        """Manual intent wins even if a request is waiting for the model to reload."""
+        with self.transition:
+            if self._holding:
+                raise ApiError("busy", "The model is already being stopped or paused.")
+            pending = self._automatic
+            if not pending or pending.finished:
+                return self._begin_hold(body, stop, interrupted=False)
+            self._holding = True
+        try:
+            if pending.kind == "start_model":
+                pending.cancel()
+            while not pending.done.wait(0.3):
+                if heartbeat:
+                    heartbeat()  # keep the game hook alive through container cleanup
+            with self.transition:
+                return self._begin_hold(body, stop, interrupted=True)
+        finally:
+            with self.transition:
+                self._holding = False
+
+    def _begin_hold(self, body: dict, stop: bool, interrupted: bool) -> Job:
+        saved = self.paused()
+        if saved and (stop or interrupted or saved.get("idle")) and not self._is_up(max_age=0):
+            return self._manual_hold(saved, stop)
+        return self._stop(body) if stop else self._pause(body)
+
+    def _stop(self, body: dict[str, Any]) -> Job:
         confirmed = confirm_list(body)
         c = self.container(max_age=0)
         if not c or not c["running"]:
@@ -634,6 +734,7 @@ class Models:
 
         def work(job: Job) -> None:
             job.update(phase="checking", message="Stopping the model")
+            self.store.set(restore_allowed=False)
             self._remove_server(job, engine, c["id"])
             self.store.set(paused=None)
 
@@ -680,7 +781,74 @@ class Models:
     def _paused_message(name: str) -> str:
         return f"{name} is paused to free the graphics card. Choose Resume in RDNA4 Lab or its tray icon, then try again."
 
-    def admit(self) -> tuple[int | None, str]:
+    def sleeping(self, saved: dict | None) -> bool:
+        return bool(saved and saved.get("idle") and self.store.get("idle"))
+
+    def _manual_hold(self, saved: dict, stop: bool) -> Job:
+        """A game or an explicit Stop can arrive while the card is already free."""
+        def work(job):
+            job.commit()
+            self.store.set(paused=None if stop else {**saved, "idle": False}, restore_allowed=False)
+            self._error = None
+
+        return self.jobs.start("stop_model" if stop else "pause_model", saved["profile_id"], work, RUN_JOBS,
+                               "Model stopped" if stop else "Model paused")
+
+    def check_idle(self) -> None:
+        """Called even without a browser. Include work observed directly on the server."""
+        now = time.monotonic()
+        counters = self.state.usage.sample_fields()
+        changed, self._counters = counters != self._counters, counters
+        if (not self.store.get("idle") or not self.state.usage.ready or changed or self.requests_left()
+                or self.jobs.active(STORAGE_JOBS)):
+            self.last_activity = now
+            return
+        if now - self.last_activity < IDLE_S:
+            return
+        # A request that arrives during the unload waits here, then initiates a single shared restart.
+        with self.transition:
+            if self._holding or time.monotonic() - self.last_activity < IDLE_S or self.requests_left():
+                return
+            self.last_activity = time.monotonic()
+            c = self.container(max_age=0)
+            last = self.store.get("last_start") or {}
+            if not c or not c["running"] or not c["launch"] or c["launch"] != last.get("job"):
+                return
+            if self.state.poll_status_once() != "ok" or self.requests_left() or counters != self.state.usage.sample_fields():
+                return
+            self._automatic = job = self._pause({}, idle=True)
+        job.done.wait()
+
+    def admit(self, inference: bool = True) -> tuple[int | None, str]:
+        while True:
+            with self.transition:
+                self.last_activity = time.monotonic()
+                job = self._automatic
+                if self._holding:
+                    return None, "The model is being stopped or paused."
+                if not job or job.finished:
+                    saved = self.paused()
+                    if not inference or not self.sleeping(saved) or self.jobs.active(RUN_JOBS):
+                        return self._ticket()
+                    if not self.catalog.require(saved["profile_id"]).downloaded(self.models_dir, saved["env"]):
+                        return None, "The model files are missing. Check the models folder in RDNA4 Lab."
+                    try:
+                        # Consume the wake once. Failure or cancellation leaves a manual pause.
+                        self.store.set(paused={**saved, "idle": False}, restore_allowed=False)
+                        self._automatic = job = self.resume({})
+                    except (ApiError, OSError) as exc:
+                        return None, f"Couldn't reload the model. {exc} Open RDNA4 Lab to resume."
+            # Requests arriving during unload or reload join the same job without blocking controls.
+            job.done.wait()
+            if job.kind == "start_model":
+                with self.transition:
+                    if job.state != "succeeded":
+                        return None, f"Couldn't reload the model. {job.message}"
+                    if self._holding or self.jobs.active(RUN_JOBS) or self._automatic is not job or not self.state.usage.ready:
+                        return None, "The model was stopped or replaced while loading."
+                    return self._ticket()
+
+    def _ticket(self) -> tuple[int | None, str]:
         """A ticket that lets a request through to the model, to be given back with gate.leave(), or None and why not."""
         ticket = self.gate.enter()
         reason = self.refusal()
@@ -689,7 +857,10 @@ class Models:
             ticket = None
         return ticket, reason or "The model was just paused or resumed. Try again."
 
-    def pause(self, body: dict[str, Any]) -> Job:
+    def pause(self, body: dict[str, Any], heartbeat=None) -> Job:
+        return self._hold(body, stop=False, heartbeat=heartbeat)
+
+    def _pause(self, body: dict[str, Any], idle: bool = False) -> Job:
         """
         Free the card and remember the settings. when: "finish" (running requests first) or "now". Without it, asks if there
         are any. While it waits, "now" ends the wait.
@@ -735,11 +906,17 @@ class Models:
                 if not now or not now["running"] or now["id"] != c["id"]:
                     raise JobFailed("The model was stopped or replaced in the meantime, so there was nothing to pause", "conflict")
                 saved = self._remember(now, profile)
+                if idle:
+                    if (not self.store.get("idle") or now["launch"] != (self.store.get("last_start") or {}).get("job")
+                            or self.state.poll_status_once() != "ok" or self.requests_left()
+                            or self._counters != self.state.usage.sample_fields()):
+                        raise Cancelled
+                    saved["idle"] = True
                 job.commit()
                 job.update(phase="pausing", message="Freeing the graphics card")
                 self.gate.cut(self._paused_message(profile.name))
                 try:
-                    self.store.set(paused=saved)  # first: it mustn't stop without a way back
+                    self.store.set(paused=saved, restore_allowed=idle)  # first: it mustn't stop without a way back
                 except OSError as exc:
                     raise JobFailed(f"The settings couldn't be saved, so the model keeps running: {exc.strerror}", "internal") from exc
                 try:
@@ -802,7 +979,7 @@ class Models:
         ]
         return {
             "profile_id": profile.id, "name": profile.name, "mode": mode, "env": env, "context": k, "slots": live.get("slots"),
-            "summary": " · ".join(filter(None, parts)),
+            "summary": " · ".join(filter(None, parts)), "vision": live.get("vision"),
             "agreed": last.get("agreed") if c["launch"] and c["launch"] == last.get("job") else None, "at": tabby_telemetry.utc_now_iso(),
         }
 
@@ -814,7 +991,39 @@ class Models:
         except (OSError, KeyError):
             return True
 
+    def restore(self) -> None:
+        with self.transition:
+            job = self._restore()
+        if job:
+            job.done.wait()
+
+    def _restore(self) -> Job | None:
+        """Login never replaces a server, downloads weights or answers a confirmation."""
+        saved = self.store.get("paused")
+        last = saved or self.store.get("last_start")
+        if self._holding or not last or not self.store.get("restore_allowed") or (saved and not self.sleeping(saved)):
+            return
+        profile = self.catalog.get(last["profile_id"])
+        if not profile or not profile.downloaded(self.models_dir, last["env"]):
+            return
+        self.state.poll_status_once()
+        if not self._is_up(max_age=0):
+            try:
+                # A cancelled login restore must also leave Stop and Pause a way back.
+                hold = {"name": profile.name, "summary": "Last launch settings", "slots": None, **last, "idle": False}
+                self.store.set(paused=hold, restore_allowed=False)
+                self._automatic = self._launch(profile, last["mode"], {}, [], last)
+                return self._automatic
+            except ApiError as exc:
+                if not saved:  # preflight refused the launch, so there is nothing to resume
+                    self.store.set(paused=None)
+                self.state.games.tell(f"Couldn't restore {profile.name}", str(exc))
+
     def resume(self, body: dict[str, Any]) -> Job:
+        with self.transition:
+            return self._resume(body)
+
+    def _resume(self, body: dict[str, Any]) -> Job:
         confirmed = confirm_list(body)
         saved = self.paused()
         c = self.container(max_age=0)

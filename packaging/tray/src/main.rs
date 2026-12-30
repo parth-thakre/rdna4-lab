@@ -86,7 +86,7 @@ impl View {
         let number = |pointer: &str| bar.pointer(pointer).and_then(Value::as_f64);
         let state = bar["state"].as_str().unwrap_or("off").to_string();
         let mut detail = Vec::new();
-        if state == "paused" {
+        if state == "paused" || state == "sleeping" {
             detail.extend(bar["paused"].as_str().map(str::to_string));
         } else if !matches!(state.as_str(), "off" | "error") {
             if let Some(speed) = number("/speed/now_tps") {
@@ -121,11 +121,12 @@ impl View {
             "off" => "Server off".to_string(),
             "loading" => format!("{model} loading"),
             "error" => format!("{model} failed"),
+            "sleeping" => format!("{model} unloaded until next request"),
             "paused" => format!("{model} paused"),
             "draining" => format!("{model} finishing {}", count(self.requests, "request")),
             _ => format!("{model} running"),
         };
-        format!("EXL3 · {what}")
+        format!("RDNA4 Lab · {what}")
     }
 
     fn model_is_up(&self) -> bool {
@@ -152,12 +153,16 @@ impl View {
         if self.quitting {
             return lines;
         }
-        lines.push(("Open EXL3".into(), Some(Action::Open)));
+        lines.push(("Open RDNA4 Lab".into(), Some(Action::Open)));
         if self.chat_url.is_some() {
             lines.push(("Open Chat".into(), Some(Action::Chat)));
         }
         let cuts = if self.requests > 0 { format!(" (interrupts {})", count(self.requests, "request")) } else { String::new() };
-        if self.state == "paused" {
+        if self.state == "sleeping" {
+            lines.push(("Resume now".into(), Some(Action::Resume)));
+            lines.push(("Pause for gaming".into(), Some(Action::PauseAfter)));
+            lines.push(("Stop model".into(), Some(Action::Stop)));
+        } else if self.state == "paused" {
             lines.push((format!("Resume {}", self.model.as_deref().unwrap_or("model")), Some(Action::Resume)));
         } else if self.state == "draining" {
             if self.pausing.is_some() {
@@ -177,7 +182,7 @@ impl View {
         }
         lines.push((String::new(), None));
         let cuts = self.work().map(|work| format!(" (interrupts {work})")).unwrap_or_default();
-        lines.push((format!("Quit EXL3{cuts}"), Some(Action::Quit)));
+        lines.push((format!("Quit RDNA4 Lab{cuts}"), Some(Action::Quit)));
         lines
     }
 }
@@ -387,7 +392,7 @@ fn run() -> Result<(), String> {
             Some(Some(since)) if since.elapsed() > OFFLINE_LIMIT => return Ok(()),
             _ => {}
         }
-        let quiet = matches!(view.state.as_str(), "" | "off" | "error" | "paused");
+        let quiet = matches!(view.state.as_str(), "" | "off" | "error" | "paused" | "sleeping");
         let action = match actions.recv_timeout(if quiet { POLL_QUIET } else { POLL_ACTIVE }) {
             Ok(action) => action,
             Err(RecvTimeoutError::Timeout) => continue,
@@ -419,7 +424,7 @@ fn run() -> Result<(), String> {
                 // The menu showed what was running up to 15 seconds ago, or longer if it stayed open
                 if let Ok(now) = View::ask(&api, view.chat_url.clone()) {
                     if view.hides(&now) {
-                        notify(&format!("Still running: {}. Choose Quit EXL3 again to stop anyway.", now.work().unwrap_or_default()));
+                        notify(&format!("Still running: {}. Choose Quit RDNA4 Lab again to stop anyway.", now.work().unwrap_or_default()));
                         continue; // the menu says so from now on
                     }
                     view = now;
@@ -476,14 +481,14 @@ mod tests {
         assert_eq!(
             labels(&view),
             [
-                "EXL3 · Qwen4 35B running",
+                "RDNA4 Lab · Qwen4 35B running",
                 "142 tok/s · 14.2/15.9 GB",
-                "Open EXL3",
+                "Open RDNA4 Lab",
                 "Open Chat",
                 "Pause for gaming after 2 requests",
                 "Pause for gaming now (interrupts 2 requests)",
                 "Stop model (interrupts 2 requests)",
-                "Quit EXL3 (interrupts 2 requests)",
+                "Quit RDNA4 Lab (interrupts 2 requests)",
             ]
         );
         assert_eq!(view.lines()[0].1, None, "the status can't be clicked");
@@ -492,9 +497,9 @@ mod tests {
     #[test]
     fn quitting_says_what_it_cuts_off() {
         let quit = |requests, tasks| labels(&View { requests, tasks, ..View::new(&bar("idle"), None) }).pop().unwrap();
-        assert_eq!(quit(0, 0), "Quit EXL3");
-        assert_eq!(quit(0, 1), "Quit EXL3 (interrupts 1 task)");
-        assert_eq!(quit(1, 2), "Quit EXL3 (interrupts 1 request and 2 tasks)");
+        assert_eq!(quit(0, 0), "Quit RDNA4 Lab");
+        assert_eq!(quit(0, 1), "Quit RDNA4 Lab (interrupts 1 task)");
+        assert_eq!(quit(1, 2), "Quit RDNA4 Lab (interrupts 1 request and 2 tasks)");
         let shown = View { requests: 1, tasks: 0, ..View::default() };
         for (requests, tasks, more) in [(0, 0, false), (1, 0, false), (2, 0, true), (0, 1, true)] {
             assert_eq!(shown.hides(&View { requests, tasks, ..View::default() }), more, "{requests} {tasks}");
@@ -518,19 +523,19 @@ mod tests {
         let view = View::new(&idle, None);
         assert_eq!(
             labels(&view),
-            ["EXL3 · Qwen4 35B running", "14.2/15.9 GB", "Open EXL3", "Pause for gaming", "Stop model", "Quit EXL3"]
+            ["RDNA4 Lab · Qwen4 35B running", "14.2/15.9 GB", "Open RDNA4 Lab", "Pause for gaming", "Stop model", "Quit RDNA4 Lab"]
         );
         let off = json!({"state": "off", "speed": {}, "gpu": {"vram_used_mib": 60, "vram_total_mib": 16304}, "model": null});
         let view = View::new(&off, None);
-        assert_eq!(labels(&view), ["EXL3 · Server off", "Open EXL3", "Start model", "Quit EXL3"]);
-        assert_eq!(labels(&View::new(&bar("loading"), None))[0], "EXL3 · Qwen4 35B loading");
+        assert_eq!(labels(&view), ["RDNA4 Lab · Server off", "Open RDNA4 Lab", "Start model", "Quit RDNA4 Lab"]);
+        assert_eq!(labels(&View::new(&bar("loading"), None))[0], "RDNA4 Lab · Qwen4 35B loading");
         assert!(!labels(&View::new(&bar("loading"), None)).iter().any(|l| l.contains(" model")));
-        assert_eq!(labels(&View::new(&bar("error"), None))[..2], ["EXL3 · Qwen4 35B failed", "Open EXL3"]);
-        assert_eq!(labels(&View::default()), ["EXL3 · Not running", "Open EXL3", "Quit EXL3"]);
+        assert_eq!(labels(&View::new(&bar("error"), None))[..2], ["RDNA4 Lab · Qwen4 35B failed", "Open RDNA4 Lab"]);
+        assert_eq!(labels(&View::default()), ["RDNA4 Lab · Not running", "Open RDNA4 Lab", "Quit RDNA4 Lab"]);
         let quitting = View { quitting: true, ..View::new(&off, None) };
-        assert_eq!(labels(&quitting), ["EXL3 · Stopping"]);
+        assert_eq!(labels(&quitting), ["RDNA4 Lab · Stopping"]);
         // Anything unexpected must not crash the tray
-        assert_eq!(View::new(&json!([1]), None).status(), "EXL3 · Server off");
+        assert_eq!(View::new(&json!([1]), None).status(), "RDNA4 Lab · Server off");
     }
 
     #[test]
@@ -541,12 +546,12 @@ mod tests {
         assert_eq!(
             labels(&view),
             [
-                "EXL3 · Qwen4 35B finishing 2 requests",
+                "RDNA4 Lab · Qwen4 35B finishing 2 requests",
                 "142 tok/s · 14.2/15.9 GB",
-                "Open EXL3",
+                "Open RDNA4 Lab",
                 "Pause now (interrupts 2 requests)",
                 "Keep running",
-                "Quit EXL3 (interrupts 2 requests)",
+                "Quit RDNA4 Lab (interrupts 2 requests)",
             ]
         );
         assert_eq!(view.pausing.as_deref(), Some("ab"));
@@ -559,7 +564,7 @@ mod tests {
         paused["paused"] = json!("Full GPU · 256k context · 4 slots");
         assert_eq!(
             labels(&View::new(&paused, None)),
-            ["EXL3 · Qwen4 35B paused", "Full GPU · 256k context · 4 slots", "Open EXL3", "Resume Qwen4 35B", "Quit EXL3"]
+            ["RDNA4 Lab · Qwen4 35B paused", "Full GPU · 256k context · 4 slots", "Open RDNA4 Lab", "Resume Qwen4 35B", "Quit RDNA4 Lab"]
         );
     }
 
@@ -575,7 +580,7 @@ mod tests {
                 (item.activate)(&mut tray);
             }
         }
-        assert_eq!(seen[0], "EXL3 · my__model running");
+        assert_eq!(seen[0], "RDNA4 Lab · my__model running");
         assert_eq!(actions.try_iter().collect::<Vec<_>>(), [Action::Open, Action::PauseAfter, Action::Stop, Action::Quit]);
     }
 

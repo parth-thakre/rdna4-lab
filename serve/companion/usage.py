@@ -60,7 +60,7 @@ def usage_bar(state: CompanionState, models: Models) -> dict[str, Any]:
     sensor = "junction" if sample.get("temp_junction_c") is not None else "edge"
     since = snap["since_ms"]
     return {
-        "state": bar_state(active["state"], snap["stages"], state.in_flight), "failing": stuck,
+        "state": "sleeping" if active.get("auto_resume") else bar_state(active["state"], snap["stages"], state.in_flight), "failing": stuck,
         "speed": {k: snap[k] for k in ("now_tps", "last_tps", "jobs", "prefill_pct")},
         "hour": snap["hour"], "running": state.running_requests(),
         "server": {

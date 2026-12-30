@@ -39,6 +39,39 @@ function protection({limits: saved, ranges}, draft) {
     </form>`;
 }
 export const healthTools = () => `<div class="actions">${mutate('diagnostics', 'Check setup', 'basic')}${mutate('diagnostics', 'Deep check', 'deep')}</div>`;
+export function updateNotice(update) {
+  if (update?.status !== 'available') return '';
+  const help = update.package === 'AppImage' ? 'Download the new AppImage, quit the app and replace the old file at the same path.'
+    : update.package === 'release' ? 'Choose your Linux package on GitHub.'
+    : 'Open the downloaded .' + update.package + ' in your software installer, then reopen RDNA4 Lab.';
+  return `<div class="notice line"><div>RDNA4 Lab ${esc(update.version)} is available<small>${esc(help)}</small></div>
+    <a class="button primary" target="_blank" rel="noopener noreferrer" href="${esc(update.url)}">Update ${icon('external')}</a></div>`;
+}
+function desktop(d) {
+  if (!d) return '';
+  const toggle = (name, text, help) => `<div class="line row"><div>${text}<small>${help}</small></div>
+    <button type="button" data-write disabled data-action="preference" data-id="${name}"
+      aria-label="${text}" aria-pressed="${!!d[name]}">${d[name] ? 'On' : 'Off'}</button></div>`;
+  const status = {current:'Up to date', checking:'Checking for updates…', offline:'Couldn’t check for updates', manual:'Source checkout'};
+  return `<section class="health desktop"><h2>Desktop</h2>
+    ${toggle('idle', 'Free memory after 15 minutes of inactivity', 'The next request reloads the model. Stop and Pause keep it off.')}
+    ${d.login_supported ? toggle('login', 'Start at login', 'Run RDNA4 Lab in the background without opening a browser.') : ''}
+    ${d.login ? toggle('restore', 'Restore the last model at login', 'Only if you left it running and its files are still here.') : ''}
+    <div class="line row"><div>RDNA4 Lab ${esc(d.installed)}<small>${status[d.update.status] || 'Update available'}</small></div>
+      ${d.update.status === 'available' ? '' : mutate('updates', 'Check for updates')}</div></section>`;
+}
+function downloads(s, storage) {
+  if (!storage.downloads?.length) return '';
+  const stopped = ['stopped', 'failed'].includes(s.active?.state);
+  const size = bytes => bytes >= 1e9 ? gb(bytes / 1e9) : bytes >= 1e6 ? number(bytes / 1e6) + ' MB' : number(bytes / 1e3) + ' KB';
+  return `<ul class="report">${storage.downloads.map(item => `<li class="line row">
+    <div>${esc(item.names[0])}${item.names.length > 1 ? `<small>Also used by ${esc(item.names.slice(1).join(', '))}</small>` : ''}</div>
+    <div class="actions">${item.managed ? `<span>Frees about ${size(item.bytes)}</span>${stopped ? mutate('delete','Delete…',item.id) : ''}`
+      : 'Unverified files · kept in place'}</div></li>`).join('')}</ul>
+    <div class="line row storage"><small>${!stopped ? 'Stop the model first to move or delete downloads.'
+      : !storage.move_bytes ? 'Moving requires verified downloads for every model.' : 'Shared files stay until the last model using them is deleted.'}</small>
+    ${stopped && storage.move_bytes ? mutate('move','Move downloads…') : ''}</div>`;
+}
 export function settings(s) {
   const {storage, blockers = [], gpu, cpu} = s.system;
   const rows = s.report?.checks || [];
@@ -49,6 +82,7 @@ export function settings(s) {
       <div class="line row storage"><div class="identity">${icon('folder')}<code>${esc(storage.models_dir)}</code></div>
         <div class="actions"><span>${esc(storage.kind?.toUpperCase())} · ${gb(storage.free_gb)} free${storage.writable ? '' : ' · Read only'}</span>
         ${mutate('folder', 'Change…')}</div></div>
+      ${downloads(s, storage)}
     </section>
     ${s.models.some(m => m.backend === 'tabby') ? `<section class="health">
       <h2><label class="line" for="gpu-optimizations">GPU optimizations for EXL3
@@ -66,6 +100,7 @@ export function settings(s) {
           : `<span>Off</span>${mutate('phone','Turn on with Tailscale','on')}`}
       </div>
     </section>`}
+    ${desktop(s.system.desktop)}
     ${protection(s.protection, s.limitDraft)}
     <section class="health">
       <div class="line"><h2>System health ${overall ? badge(overall[0]) : ''}</h2>

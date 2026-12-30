@@ -57,6 +57,19 @@ Open **Apps → Client setup** for configuration files that follow the running m
 
 Phone access is off by default. Any device signed in to that Tailscale account can use the link. The PC still runs the models. App setup, diagnostics and the inference API stay local. Select **Turn off** on the PC or quit RDNA4 Lab to disconnect phones. This leaves the model and other Tailscale shares running.
 
+## Desktop settings
+
+Under **Health → Storage**, **Change** selects a folder without moving files. **Move downloads** copies completed downloads to an empty folder, checks the copies and switches folders before removing the originals. Stop the model first. Leave room for the full copy, even on the same drive. Personal files, local edits such as control vectors and unfinished downloads stay behind.
+
+**Delete** asks first and shows the estimated space freed. Presets that use the same weights appear together. A shared drafter stays until the last model that uses it is removed. RDNA4 Lab checks the recipe marker and file hashes. Keep downloads without their original Hugging Face metadata in place or manage them manually.
+
+The options under **Desktop** are off by default.
+
+- **Free memory after 15 minutes of inactivity** unloads a model started here. The next request through port 8097 waits for it to reload. A client with a short timeout may need to retry. Port 8096 goes directly to the model and cannot wake it.
+- **Start at login** runs the launcher in the background. Turn on **Restore the last model at login** to load a model you left running. Stop and Pause for gaming prevent both automatic starts.
+
+Linux packages check GitHub for stable releases at startup and daily. **Update** opens the matching official download. Install it yourself and reopen RDNA4 Lab. For an AppImage, keep the same path for login startup. The app uses `notify-send` for updates, completed downloads, ready models and failed starts.
+
 ## Compare models
 
 Open **Models → Leaderboard** to compare overall scores out of 10, low-effort and direct-answer decode speeds, and prefill. The score comes from one private evaluation at low effort per quant. Speeds come from separate Full GPU tests on the RX 9070 XT. Select a model to see its presets and the speeds for each mode.

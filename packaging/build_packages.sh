@@ -23,5 +23,6 @@ for format in "$@"; do
         rpm) filename=RDNA4-Lab-x86_64.rpm ;;
         deb) filename=RDNA4-Lab-amd64.deb ;;
     esac
+    printf '%s\n' "$format" > packages/usr/lib/exl3-companion/package-type
     VERSION=$VERSION nfpm package --config "$PACKAGING/nfpm.yaml" --packager "$format" --target "$DIST/$filename"
 done

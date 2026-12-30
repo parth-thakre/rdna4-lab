@@ -296,12 +296,13 @@ def run_unit(argv: list[str]) -> bool | None:
     return None
 
 
-def start_service() -> None:
+def start_service(login: bool = False) -> None:
+    command = "login-daemon" if login else "daemon"
     names = sorted(k for k in os.environ if SERVICE_ENV.fullmatch(k))
     # KillMode=process: stopping the service mustn't take Podman's network helpers, and so the containers, with it
     argv = [
         "--collect", "--quiet", "--description=RDNA4 Lab",
-        "-p", "KillMode=process", "-p", "Type=exec", *(f"--setenv={k}" for k in names), "--", own_command(), "daemon",
+        "-p", "KillMode=process", "-p", "Type=exec", *(f"--setenv={k}" for k in names), "--", own_command(), command,
     ]
     log = STATE / "companion.log"
     where = str(log)
@@ -314,7 +315,7 @@ def start_service() -> None:
     if started:
         where = f"journalctl --user -u {unit}"
     else:
-        detach("daemon", log)
+        detach(command, log)
     deadline = time.monotonic() + START_S
     while time.monotonic() < deadline:
         with contextlib.suppress(OSError, ValueError, Refused):
@@ -337,11 +338,11 @@ def busy() -> bool | None:
     return None
 
 
-def ensure_service(replace: bool = False) -> None:
+def ensure_service(replace: bool = False, login: bool = False) -> None:
     with one_at_a_time():
         on_port = Holder()
         if on_port.kind == "service":
-            if version_key(on_port.version) >= version_key(own_version()):
+            if login or version_key(on_port.version) >= version_key(own_version()):
                 return
             working = busy()
             if working:
@@ -357,6 +358,8 @@ def ensure_service(replace: bool = False) -> None:
             stop_tray()  # it is the older version's too
             terminate(on_port.pid)
         elif on_port.kind == "collector":
+            if login:
+                raise Failed("The telemetry collector is running. Open RDNA4 Lab to switch.")
             question = (
                 f"Port {PORT} is used by the plain telemetry collector (tabby_telemetry.py, process {on_port.pid}). "
                 "RDNA4 Lab includes it. Stop it and start RDNA4 Lab instead?"
@@ -373,7 +376,7 @@ def ensure_service(replace: bool = False) -> None:
                 f"Port {PORT} is used by {on_port.describe()}. Stop it, then open RDNA4 Lab again. "
                 "Your apps are set up for this port, so RDNA4 Lab doesn't use another."
             )
-        start_service()
+        start_service(login)
 
 
 def tray_pid() -> int | None:
@@ -418,7 +421,8 @@ def stop_containers() -> None:
     if chat.get("owned") and "stop" in chat.get("actions", ()):
         print("Stopping chat")
         finish_job(request("POST", "/api/apps/open-webui/stop", {}, timeout=60)["job_id"])
-    if request("GET", "/api/models", timeout=60)["active"]["state"] in ("starting", "ready"):
+    active = request("GET", "/api/models", timeout=60)["active"]
+    if active["state"] in ("starting", "ready") or active.get("auto_resume"):
         print("Stopping the model")
         try:
             finish_job(request("POST", "/api/models/stop", {"confirm": ["requests_in_flight"]}, timeout=60)["job_id"])
@@ -444,9 +448,12 @@ def page() -> str:
 
 
 def cmd_open(args: argparse.Namespace) -> int:
-    ensure_service(args.replace)
+    login = args.command == "login"
+    ensure_service(args.replace, login)
     if tray_binary() and not tray_pid():
         detach("tray", STATE / "tray.log")  # it exits by itself where there is no tray, such as stock GNOME
+    if login:
+        return 0
     address = page()  # last: the code doesn't work for long
     try:
         opened = subprocess.run(["xdg-open", address], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
@@ -463,8 +470,13 @@ def cmd_daemon(args: argparse.Namespace) -> NoReturn:
         ca = next((f for f in CA_FILES if os.path.isfile(f)), None)
         if ca:
             os.environ["SSL_CERT_FILE"] = ca
-    os.environ.pop("APPIMAGE", None)
+    command = own_command()
+    marker = HERE.parent / "package-type"
+    package = "AppImage" if os.environ.pop("APPIMAGE", None) else marker.read_text().strip() if marker.is_file() else "source"
     argv = [sys.executable, "-I", "-B", str(CONTROLLER), "--listen", f"127.0.0.1:{PORT}", "--no-browser"]
+    argv.extend(["--desktop-command", command, "--package", package])
+    if args.command == "login-daemon":
+        argv.append("--login")
     os.execv(sys.executable, argv)
 
 
@@ -566,6 +578,8 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("open", help="start RDNA4 Lab if needed and open its page")
     c.add_argument("--replace", action="store_true", help=f"stop a plain telemetry collector on port {PORT} without asking")
     c.set_defaults(run=cmd_open)
+    sub.add_parser("login", help="start in the background at login").set_defaults(run=cmd_open, replace=False)
+    sub.add_parser("login-daemon").set_defaults(run=cmd_daemon)
     sub.add_parser("daemon", help="run the service in the foreground").set_defaults(run=cmd_daemon)
     sub.add_parser("tray", help="run the tray icon in the foreground").set_defaults(run=cmd_tray)
     c = sub.add_parser("stop", help="stop the service and the tray icon")

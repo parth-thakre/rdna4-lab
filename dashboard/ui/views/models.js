@@ -111,12 +111,26 @@ export function modelLogo(id) {
   return file ? `<img src="./ui/logos/${file}" alt="">` : icon('models');
 }
 
+// The leaderboard measures quality separately from the preset's coding speed.
+function uses(s, m) {
+  const fits = r => r.fit !== 'none' && r.speed_tps > 0 &&
+    (s.active?.state === 'ready' || s.system.ram.available_gib == null || r.free_ram_gib <= s.system.ram.available_gib) &&
+    (s.system.gpu.held_mib ?? 0) <= r.max_held_mib && r.id !== 'qwen38-96k';
+  if (!fits(m)) return '';
+  if (m.id === 'nemochonk-256k') return 'Quality';
+  if (m.slots >= 4) return 'Multitasking';
+  if (m.speed_tps === Math.max(...s.models.filter(fits).map(r => r.speed_tps))) return 'Speed';
+  // Both Glimmer quants returned visible text on all three low-effort coding prompts (recipes.json comparison).
+  if (m.id === 'glimmer-256k' || m.id === 'glimmer-128k') return 'Coding';
+  return '';
+}
+
 function row(s, m, featured) {
   const running = s.active?.state === 'ready' && s.active.id === m.id;
   const selected = featured === m && m.fit !== 'none' && !['ready', 'paused'].includes(s.active?.state);
   const subtitle = (running
     ? [context(s.active), slotCount(s.active.slots), modes[s.active.mode] || 'Preset unknown', s.active.ablation && 'Ablation on', s.active.control_vector && 'Vector loaded']
-    : [context(m), slotCount(m.slots), m.fit !== 'none' && m.speed_tps && measured(m.speed_tps) + ' decode',
+    : [uses(s, m), context(m), slotCount(m.slots), m.fit !== 'none' && m.speed_tps && measured(m.speed_tps) + ' decode',
        m.fit !== 'none' && m.prefill_tps && measured(m.prefill_tps) + ' prefill']).filter(Boolean);
   const status = running ? '' : [selected && 'Recommended', canUseFullGpu(m) ? 'Full GPU only' : m.fit !== 'good' && fitLabels[m.fit]].filter(Boolean).join(' · ');
   return `<div class="model${running ? ' running' : ''}">
@@ -154,7 +168,7 @@ function onboarding(s) {
       <span class="sr">${ok ? 'Ready' : 'Check'}</span>${icon(ok ? 'check' : 'close')}${esc(text)}</li>`).join('')}</ul>
     <div class="recommendation">
       ${ready ? `${modelLogo(m.id)}<div><strong>${esc(modelName(m))}</strong>
-        <div class="spec">${esc(specs(m))} · ${size(m)}</div>
+        <div class="spec">${esc([uses(s, m), specs(m), size(m)].filter(Boolean).join(' · '))}</div>
         <div class="spec">${modes[s.mode]} · <span class="fit ${esc(m.fit)}">${fitLabels[m.fit]}</span></div></div>
         ${action(s, m, true, true)}`
       : `<div>${esc(blockers?.[0]?.title || m?.fit_reason || recommendation?.reasons?.join(' ') || 'No compatible profile found.')}</div>
@@ -184,10 +198,14 @@ export function models(s) {
     : '<p>No profiles available. <a href="#settings">Check health</a></p>';
   const changed = running.length && s.active.mode && s.active.mode !== s.mode;
   const held = s.active?.state === 'paused' && s.models.find(m => m.id === s.active.id);
-  return `${held ? `<section class="paused" aria-label="Paused model">
+  return `${held && s.active.auto_resume ? `<section class="paused" aria-label="Idle model">
+      ${modelLogo(held.id)}<div><strong>${esc(modelName(held))} is unloaded</strong>
+        <div class="spec">The next request will reload it. This may take a few minutes.</div></div>
+      <div class="actions">${mutate('stop','Stop')}${mutate('pause','Pause for gaming')}${mutate('resume','Resume now')}</div></section>`
+    : held ? `<section class="paused" aria-label="Paused model">
       ${modelLogo(held.id)}<div><strong>${esc(modelName(held))} is paused</strong><div class="spec">${esc(s.active.summary)}</div>
         <div class="spec">Its VRAM and RAM are free. Apps get a clear error until you resume. <a href="https://github.com/parth-thakre/rdna4-lab/blob/main/docs/companion.md#pause-for-gaming" target="_blank" rel="noopener noreferrer">Use with Steam</a></div></div>
-      ${mutate('resume','Resume ' + modelName(held),'','primary')}</section>` : ''}
+      <div class="actions">${mutate('stop','Stop')}${mutate('resume','Resume ' + modelName(held),'','primary')}</div></section>` : ''}
     ${s.active?.error ? '<p class="notice">' + esc(s.active.error.message || s.active.error) + '</p>' : ''}
     ${changed ? `<p class="mode-change">Previewing ${esc(modes[s.mode])}. ${esc(modelName(running[0]))} is still running in ${esc(modes[s.active.mode])}.</p>` : ''}
     ${section('Running', running, false)}

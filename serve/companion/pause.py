@@ -103,10 +103,10 @@ class GameHook:
         self._close_notice()
         earlier = self.models.jobs.active(("pause_model",))
         try:
-            job = self.models.pause({"when": "finish"})
+            job = self.models.pause({"when": "finish"}, heartbeat=still_there)
         except ApiError as exc:
             if exc.code != "conflict" or self.models.state.usage.ready:  # else there is nothing to pause
-                self._tell("The model wasn't paused", str(exc))
+                self.tell("The model wasn't paused", str(exc))
             return {"paused": self.models.paused() is not None}
         offered = False
         while not job.finished:
@@ -117,7 +117,7 @@ class GameHook:
                 job.cancel()  # nothing happens if it is too late for that
             time.sleep(0.1)
         if job.state == "failed":
-            self._tell("The model wasn't paused", job.message)
+            self.tell("The model wasn't paused", job.message)
         return {"paused": job.state == "succeeded"}
 
     def end(self) -> dict[str, Any]:
@@ -154,20 +154,14 @@ class GameHook:
 
         while self._ask(title, text, {"resume": label, "dismiss": "Dismiss"}, relevant) == "resume":
             try:
-                job = self.models.resume({"confirm": confirmed})
+                self.models.resume({"confirm": confirmed})
             except ApiError as exc:
                 error = exc.body["error"]
                 if exc.code != "needs_confirm":
-                    return self._tell(f"{name} is still paused", str(exc))
+                    return self.tell(f"{name} is still paused", str(exc))
                 confirmed.append(error["confirm_code"])
                 title, text, label = f"Resume {name}?", str(exc), error["action"]["label"]
                 continue
-            while not job.finished:
-                time.sleep(0.2)
-            if job.state == "succeeded":
-                self._tell(job.message, saved["summary"])
-            elif job.state == "failed":
-                self._tell(f"{name} is still paused", job.message)
             return
 
     # ---- Desktop notifications ----
@@ -201,10 +195,11 @@ class GameHook:
                         proc.communicate()
                     return None
 
-    def _tell(self, title: str, text: str) -> None:
+    @staticmethod
+    def tell(title: str, text: str) -> None:
         try:
             subprocess.run(
-                self._argv(title, text), env=clean_env(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                GameHook._argv(title, text), env=clean_env(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL, timeout=10,
             )
         except (OSError, subprocess.TimeoutExpired):

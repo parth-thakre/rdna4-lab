@@ -98,7 +98,7 @@ export function usage(s) {
   $('#memory').textContent = known ? vram(used) + ' / ' + vram(total) + ' GiB' : 'Unavailable';
   $('#vram-fill').style.width = (known ? Math.min(100, Math.max(0, used / total * 100)) : 0) + '%';
   $('#free').textContent = known ? vram(Math.max(0, total - used)) + ' GiB free' : '';
-  const target = [s.last, s.system.recommendation?.profile_id, ...s.models.map(m => m.id)]
+  const target = [s.last, s.system.recommendation?.profile_id, ...s.models.filter(m => m.id !== 'qwen38-96k').map(m => m.id)]
     .map(id => s.models.find(m => m.id === id && m.downloaded && m.fit !== 'none')).find(Boolean);
   const start = !s.system.blockers?.length ? target : null;
   const quick = failing ? mutate('restart','Restart',s.active.id,'mini') : on ? mutate('stop','Stop','','mini')
@@ -110,13 +110,13 @@ export function usage(s) {
   }
   $('#phase').parentElement.hidden = !on;
   update('#quick', quick);
-  update('#pause', paused ? `<p>Paused. ${esc(s.active.summary)}</p>${mutate('resume','Resume','','primary')}`
+  update('#pause', s.active?.auto_resume ? '<p>Unloaded until the next request.</p>' + mutate('resume','Resume now') + mutate('pause','Pause for gaming') + mutate('stop','Stop') : paused ? `<p>Paused. ${esc(s.active.summary)}</p>${mutate('resume','Resume','','primary') + mutate('stop','Stop')}`
     : draining ? '<p>Finishing current requests before the pause</p>'
     : on && !failing ? mutate('pause','Pause for gaming','') : '');
   $('#pause').title = on ? 'Frees the GPU for a game or any other app. Resume brings back the same model and settings.' : '';
 }
 
-const phases = {draining:'Finishing requests', pausing:'Freeing the GPU', checking:'Checking requirements', pulling_image:'Downloading runtime', downloading_model:'Downloading model',
+const phases = {moving:'Moving downloads', draining:'Finishing requests', pausing:'Freeing the GPU', checking:'Checking requirements', pulling_image:'Downloading runtime', downloading_model:'Downloading model',
   checking_weights:'Checking downloaded file',
   downloading:'Downloading', installing:'Installing', starting:'Starting', loading_model:'Loading model', configuring:'Configuring', verifying:'Checking connection'};
 const states = {queued:'Queued', failed:'Failed', needs_action:'Needs attention', cancelled:'Cancelled'};

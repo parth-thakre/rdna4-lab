@@ -63,6 +63,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tabby_telemetry  # noqa: E402
 from companion import MODEL_ALIAS, ApiError  # noqa: E402
 from companion.apps import Apps  # noqa: E402
+from companion.desktop import PACKAGES, Desktop  # noqa: E402
 from companion.detect import System, choose_models_dir, list_folder  # noqa: E402
 from companion.diagnostics import Diagnostics  # noqa: E402
 from companion.jobs import FINISHED, JobFailed, Jobs  # noqa: E402
@@ -71,6 +72,7 @@ from companion.pause import GameHook  # noqa: E402
 from companion.phone import PhoneAccess, root_peer  # noqa: E402
 from companion.profiles import Catalog  # noqa: E402
 from companion.state import Sessions, Store  # noqa: E402
+from companion.storage import Library  # noqa: E402
 from companion.usage import usage_bar  # noqa: E402
 
 RECIPE = Path(__file__).resolve().parents[1]
@@ -104,6 +106,9 @@ class CompanionState(tabby_telemetry.TelemetryState):
         self.models = Models(self, self.store, self.jobs, self.system, Catalog(), args.recipe, args.models_dir)
         self.apps = Apps(self.store, self.models)
         self.phone = PhoneAccess(self, PhoneHandler)
+        self.desktop = Desktop(self.store, args.desktop_command, args.package)
+        self.login = args.login
+        self.jobs.on_finish = self.desktop.finished
         self.games = GameHook(self.models, self.store.root)
         self.diagnostics = Diagnostics(self.models, self.apps, 0)  # the port is known once the server listens
         self._bar_thread: threading.Thread | None = None
@@ -136,12 +141,24 @@ class CompanionState(tabby_telemetry.TelemetryState):
         super().start()
         self._bar_thread = threading.Thread(target=self._bar_loop, name="usage-bar", daemon=True)
         self._bar_thread.start()
+        threading.Thread(target=self._idle_loop, name="idle-model", daemon=True).start()
+        if self.desktop.package in PACKAGES:
+            threading.Thread(target=self.desktop.watch, args=(self,), name="updates", daemon=True).start()
+        if self.login and self.desktop.login_enabled() and self.store.get("restore"):
+            threading.Thread(target=self.models.restore, name="restore-model", daemon=True).start()
         threading.Thread(target=self.apps.resume, name="resume-apps", daemon=True).start()
 
     def stop(self) -> None:
         self.stop_event.set()
         self.phone.change(False)
         super().stop()
+
+    def _idle_loop(self) -> None:
+        while not self.stop_event.wait(1.0):
+            try:
+                self.models.check_idle()
+            except (ApiError, OSError):
+                self.models.last_activity = time.monotonic()
 
     def _bar_loop(self) -> None:
         while not self.stop_event.wait(1.0):
@@ -364,7 +381,7 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
             # It answers nothing while it reads a long prompt. An app that saw an empty list would drop the model.
             rows.append({**row, "max_model_len": self.state.models.limits(ask=False)[0]})
         elif paused := self.state.models.paused():  # keep it too: a chat request then says why there is no answer
-            rows.append({**row, "max_model_len": paused["context"], "status": "paused"})
+            rows.append({**row, "max_model_len": paused["context"], "status": "sleeping" if self.state.models.sleeping(paused) else "paused"})
         self._send_json(200, {"object": "list", "data": rows})
         return True
 
@@ -373,13 +390,17 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
     def _proxy_request(self) -> None:
         if self.command in ("GET", "HEAD", "OPTIONS"):
             return super()._proxy_request()
-        self._ticket, reason = self.state.models.admit()
+        path = urllib.parse.urlsplit(self.path).path
+        run = tabby_telemetry.RUN_PATH_RE.match(path)
+        infer = self.command == "POST" and (self._agent_route() or (run[2] if run else path) in tabby_telemetry.COMPLETION_PATHS)
+        self._ticket, reason = self.state.models.admit(infer)
         if self._ticket is not None:
             try:
                 return super()._proxy_request()
             except CutOff:
                 return self._send_paused("The model was paused while this request was being sent. Try again.")
             finally:
+                self.state.models.last_activity = time.monotonic()
                 self.state.models.gate.leave(self._ticket)
                 self._ticket = None  # the connection may bring more requests
         try:
@@ -455,7 +476,24 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
         return auth
 
     def get_detect(self, query: dict[str, list[str]]) -> Any:
-        return self.state.models.detect(refresh=query.get("refresh") == ["1"])
+        models = self.state.models
+        system = models.detect(refresh=query.get("refresh") == ["1"])
+        if self.runtime == b"local":
+            system["desktop"] = self.state.desktop.view()
+            system["storage"].update(Library(models.models_dir, models.catalog).view())
+        return system
+
+    def post_desktop(self, body, query):
+        with self.state.models.transition:
+            if body.get("name") == "idle":
+                self.state.models.last_activity = time.monotonic()
+                saved = self.state.models.paused()
+                if body.get("enabled") is False and saved and saved.get("idle"):
+                    self.state.store.set(paused={**saved, "idle": False}, restore_allowed=False)
+            return self.state.desktop.preference(body)
+
+    def post_updates(self, body, query):
+        return self.state.desktop.check()
 
     def get_folders(self, query: dict[str, list[str]]) -> Any:
         # It lists folder names from the whole disk, which other local users and containers shouldn't get from us
@@ -599,17 +637,24 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
         return {"gpu_optimizations": body["enabled"]}
 
     def post_storage(self, body: dict[str, Any], query: dict[str, list[str]]) -> Any:
-        self.state.models.set_models_dir(choose_models_dir(body.get("models_dir")))
+        with self.state.models.transition:
+            self.state.models.set_models_dir(choose_models_dir(body.get("models_dir")))
         return self.state.system.storage(self.state.models.models_dir)
 
+    def post_manage(self, body, query, model_id=None):
+        with self.state.models.transition:
+            return 202, {"job_id": self.state.models.manage(body, model_id).id}
+
     def post_start(self, body: dict[str, Any], query: dict[str, list[str]], model_id: str) -> Any:
-        return 202, {"job_id": self.state.models.start(model_id, body).id}
+        with self.state.models.transition:
+            return 202, {"job_id": self.state.models.start(model_id, body).id}
 
     def post_ablation(self, body: dict[str, Any], query: dict[str, list[str]], model_id: str) -> Any:
         return self.state.models.set_ablation(model_id, body.get("enabled"))
 
     def post_download(self, body: dict[str, Any], query: dict[str, list[str]], model_id: str) -> Any:
-        return 202, {"job_id": self.state.models.download(model_id).id}
+        with self.state.models.transition:
+            return 202, {"job_id": self.state.models.download(model_id).id}
 
     def post_stop(self, body: dict[str, Any], query: dict[str, list[str]]) -> Any:
         return 202, {"job_id": self.state.models.stop(body).id}
@@ -738,11 +783,15 @@ ROUTES: list[Route] = [
         ("POST", r"/api/system/launch-code", H.post_launch_code),
         ("POST", r"/api/system/redeem", H.post_redeem),
         ("GET", r"/api/system/detect", H.get_detect),
+        ("POST", r"/api/system/desktop", H.post_desktop),
+        ("POST", r"/api/system/updates", H.post_updates),
         ("GET", r"/api/system/folders", H.get_folders),
         ("POST", r"/api/system/phone", H.post_phone),
         ("POST", r"/api/system/onboarding", H.post_onboarding),
         ("POST", r"/api/system/gpu-optimizations", H.post_gpu_optimizations),
         ("POST", r"/api/system/storage", H.post_storage),
+        ("POST", r"/api/system/storage/move", H.post_manage),
+        ("POST", r"/api/models/([\w.-]+)/delete", H.post_manage),
         ("GET", r"/api/models", H.get_models),
         ("POST", r"/api/models/stop", H.post_stop),
         ("POST", r"/api/models/pause", H.post_pause),
@@ -779,6 +828,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--state-dir", default=tabby_telemetry.DEFAULT_LOG_DIR, help="settings and logs (default: %(default)s)")
     p.add_argument("--models-dir", default=None, help="where models are stored (default: the one chosen in the page)")
     p.add_argument("--no-browser", action="store_true", help="don't open the page")
+    p.add_argument("--desktop-command", help=argparse.SUPPRESS)
+    p.add_argument("--login", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--package", choices=["source", *PACKAGES], default="source", help=argparse.SUPPRESS)
     p.add_argument("--recipe", type=Path, default=RECIPE, help=argparse.SUPPRESS)  # for tests
     args = p.parse_args(argv)
     try:
