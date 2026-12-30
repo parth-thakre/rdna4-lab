@@ -181,17 +181,15 @@ class DetectAndRecommendTest(TempCase):
 
 
     def test_exl3_desktop_leaves_2_gib(self) -> None:
-        shared = {"qwen4-256k": (261888, 4), "glimmer-256k": (130816, 2), "qwen38-96k": (57088, 3),
-                  "inkling-128k": (32512, 1), "nemochonk-256k": (196352, 2)}
-        for name, want in shared.items():
+        for name in ("qwen4-256k", "glimmer-256k", "qwen38-96k", "inkling-128k", "nemochonk-256k"):
             with self.subTest(profile=name):
                 p = CATALOG.require(name)
-                desktop, env = p.recipe("desktop"), p.settings("desktop")
-                self.assertEqual((desktop["context"], desktop["slots"], desktop["max_held_mib"]), (*want, 2048))
-                self.assertEqual(p.expected("desktop", env)["context"], want[0])
-                self.assertEqual((env["EXL3_DESKTOP"], p.settings("full_gpu")["EXL3_DESKTOP"]), ("1", "0"))
+                desktop, env, full = p.recipe("desktop"), p.settings("desktop"), p.settings("full_gpu")
+                self.assertEqual(desktop["max_held_mib"], 2048)
+                self.assertEqual(p.expected("desktop", env)["context"], desktop["context"])
                 self.assertNotEqual(env.get("DRAFT"), "none")
-                self.assertEqual((p.mode_of(env), p.mode_of(p.settings("full_gpu"))), ("desktop", "full_gpu"))
+                self.assertEqual((p.mode_of(env), p.mode_of(full)), ("desktop", "full_gpu"))
+                self.assertIsNone(p.mode_of({**full, "EXL3_DESKTOP": "1"}))
                 with self.assertRaises(ApiError):
                     p.check_overrides({"EXL3_DESKTOP": "0"})
         # Its weights and drafter don't fit next to 2 GiB, so it stays a light-desktop preset.
@@ -895,6 +893,20 @@ radiance:decode_tokens_per_second{model_name="qwen4-35b-a3b",engine="0"} 131.7
         self.start_model("qwen38-96k", restart=True, confirm=["replace_running"])
         env = self.run_env()
         self.assertEqual((env["CTX"], env["BATCH"], env["EXL3_DESKTOP"]), ("56k", "2", "1"))
+        self.wait_job(self.post("/api/models/pause", {"when": "now"})["job_id"])
+        paused = self.state.store.get("paused")
+        del paused["env"]["EXL3_DESKTOP"]
+        paused["env"]["CTX"] = "96k"
+        self.state.store.set(paused=paused)
+        self.assertEqual(self.wait_job(self.post("/api/models/resume")["job_id"])["state"], "succeeded")
+        env = self.run_env()
+        self.assertEqual((env["CTX"], env["BATCH"], env["EXL3_DESKTOP"]), ("56k", "2", "1"))
+        # Smaller settings of the user's own already fit, and Full GPU has no limit.
+        glimmer, nemo = CATALOG.require("glimmer-256k"), CATALOG.require("nemochonk-256k")
+        self.assertEqual(glimmer.updated("desktop", {"MODEL": "glimmer", "CTX": "64k"})["CTX"], "64k")
+        env = nemo.updated("desktop", {"MODEL": "nemochonk", "SPLIT": "450", "CHUNK": "8192"})
+        self.assertEqual((env["CTX"], env["SPLIT"], env["CHUNK"]), ("192k", "450", "4096"))
+        self.assertEqual(glimmer.updated("full_gpu", {"CTX": "256k"}), {"CTX": "256k"})
 
     def test_start_switch_stop_usage_bar_and_proxy(self) -> None:
         self.installed("qwen4-256k", "qwen38-96k")

@@ -48,7 +48,7 @@ class RadianceTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        for name, body in (("podman", PODMAN), ("curl", CURL)):
+        for name, body in (("podman", PODMAN), ("curl", CURL), ("sleep", "")):
             exe = self.root / name
             exe.write_text(f'#!/bin/bash\necho "{name} $*" >> "$HOME/calls"\n' + body)
             exe.chmod(0o755)
@@ -139,6 +139,8 @@ class RadianceTest(unittest.TestCase):
             self.assertNotIn("RDNA4_VRAM_RESERVE_MIB", self.launch(model=model, IMAGE="test", **env))
         self.assertNotIn("podman rm", self.launch(model="glimmer", EXL3_DESKTOP="2", ok=False))
         self.assertNotIn("podman rm", self.launch(EXL3_DESKTOP="1", ok=False))
+        self.expected["qwen4"] = ""
+        self.assertNotIn("podman rm", self.launch(model="qwen4", EXL3_DESKTOP="1", CTX="1024k", ok=False))
         self.expected["glimmer35"] = ""
         self.assertNotIn("podman rm", self.launch(model="glimmer35", EXL3_DESKTOP="1", ok=False))
 

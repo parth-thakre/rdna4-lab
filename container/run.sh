@@ -94,6 +94,7 @@ fi
 
 # Don't replace an unrelated container with the same name. Older EXL3 servers predate
 # the ownership label. Remove the inspected ID so a concurrent start cannot change the target.
+removed=false
 remove_server() {
     local info id
     if ! info=$("$CT" inspect --type container --format '{{.Id}} {{index .Config.Labels "io.exl3.companion"}} {{json .Config.Entrypoint}}' "$NAME" 2>/dev/null); then
@@ -111,6 +112,7 @@ remove_server() {
         $info == *' "/opt/recipe/container/entrypoint.sh"' ) ]] ||
         die "refusing to remove an unrelated container named $NAME"
     "$CT" rm -f "$id" >/dev/null || die "couldn't stop $NAME"
+    removed=true
 }
 
 case ${1:-serve} in
@@ -217,6 +219,9 @@ if [ "$MODEL" = nemochonk ]; then
     export EXL3_EMBED_STREAM=${EXL3_EMBED_STREAM:-1}
 fi
 if [ -n "${CTX:-}" ]; then
+    if [[ ${EXL3_DESKTOP:-0} == 1 && $CTX =~ ^(1[mM]|1024[kK])$ ]]; then
+        bad "Qwen4's 1M context needs the whole card. With EXL3_DESKTOP=1, leave CTX unset for 256k"
+    fi
     if [ "$MODEL" = qwen4 ] && { [ "$CTX" = 1m ] || [ "$CTX" = 1M ]; }; then
         :
     else
@@ -574,7 +579,19 @@ held_vram_mib() {
     fi
 }
 
+before=$(held_vram_mib)
 remove_server replace
+# The driver can free the old server's memory a little late. Don't count that as other apps: wait until usage has dropped
+# and settled. A server that had already exited held nothing, so give up on a drop after 5 seconds.
+if $removed && [ "${EXL3_DESKTOP:-0}${RADIANCE_DESKTOP:-0}" != 00 ]; then
+    last=$before
+    for i in {1..20}; do
+        held=$(held_vram_mib)
+        if (( last - held < 50 && (before - held >= 50 || i > 10) )); then break; fi
+        last=$held
+        sleep 0.5
+    done
+fi
 if $radiance; then mount_radiance_config; fi
 # ExLlamaV3 only limits itself while loading, then its memory pool can fill the card. Measure after replacing the
 # previous server. The margin covers GPU memory outside that pool (650-1,050 MiB) and keeps the driver from evicting other apps.

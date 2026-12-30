@@ -1,6 +1,6 @@
 # Models for 16 GB of system RAM
 
-If your desktop shares the GPU, start with **Qwen3.8 at 56k**. Both models run the language model on the 16 GB GPU, keep the vision tower in system RAM and support tool calls.
+If your desktop shares the GPU, start with [Muse-Glimmer 3.0 bpw at 128k](glimmer.md), or Qwen3.8 at 56k from this page. Both models here run the language model on the 16 GB GPU, keep the vision tower in system RAM and support tool calls.
 
 | Profile | Disk | Shared cache | Low (tok/s) | Direct (tok/s) | Three slots (tok/s) | Short prefill (tok/s) |
 |---|---:|---:|---:|---:|---:|---:|

@@ -34,7 +34,7 @@ For [Radiance Desktop headroom](../docs/radiance.md), add `RADIANCE_DESKTOP=1` t
 ## Host requirements
 
 - An RX 9070 or RX 9070 XT (`gfx1201`; only the **9070 XT** has been tested).
-  - **Radiance** needs a free card, 32 GB RAM, a local SSD, curl, flock and sha256sum. See the [Qwen4 verification results](../notes/measurements.md#radiance-2130-on-qwen4-2026-12-26).
+  - **Radiance** needs a free card (or `RADIANCE_DESKTOP=1`), 32 GB RAM, a local SSD, curl, flock and sha256sum. See the [Qwen4 verification results](../notes/measurements.md#radiance-2130-on-qwen4-2026-12-26).
   - **Qwen4-35B-A3B (`MODEL=qwen4`):** at `SPLIT=128` (256k shared, 4 slots), it fits a free card or a light desktop (~1 GB): the server holds 13,738 MiB and the card peaked at 14,790 of 16,304 MiB over a 261k-token sweep, and with 1,000 MiB held it passed a 33k-token needle (`PINNED=1`, card peak 15,968 MiB; `PINNED=0` holds about the same, 13,738 vs 13,750 MiB). Next to a heavier desktop (~1.9 GB), `SPLIT=128` doesn't load; use `SPLIT=144` (303 MiB spare at 33k) or `SPLIT=160` (1,131 MiB spare at 33k, safer for full context). `CTX=1m` (native 1M, `SPLIT=240`, `BATCH=1`, `VISION=0`) peaked at 14,988 MiB (1.28 GiB free) and needs a free card.
   - **Qwen4 host RAM & SSD:** requires **32 GB of system RAM** and models on an **SSD / NVMe**, since the 20.8 GB 8-bit n-gram table streams from disk. On the 32 GB test machine `MemAvailable` fell 11.0–13.1 GB in `PINNED=0` API runs and 13.26 GB (12.35 GiB) over the 261k sweep (0 swap growth); the 1M climb left 6.01 GiB RAM free. `NGRAM_RAM=1` didn't load on 32 GB (48–64 GB estimated, untested).
   - **NemoChonk-Nano-95B-A7B (`MODEL=nemochonk`):** requires **32 GB of system RAM minimum** (close memory-heavy apps; `380/512` CPU experts, `CHUNK=12288`, `EXL3_VISION_STREAM=auto` keeping Pixtral vision at 0 MiB idle RAM/VRAM, and `EXL3_EMBED_STREAM=1` — 64 GB RAM gives generous headroom) and a dedicated 16 GB GPU (`16,214 MiB` 50 ms single-stream peak / `16,237 MiB` 2-slot peak on `2ebd5193` at `SPLIT=380 CHUNK=12288 256k`, with 0 single-stream retries and 1 recovered retry during 2-slot `20k+30k`; `16,248 MiB` max post-request / 0 retries at `CTX=128k SPLIT=352 CHUNK=8192` up to 64k on `a7c9ade2`; raise `SPLIT` to `384–400` with `CHUNK=8192` or lower `CTX` if sharing with a desktop). Inside containers, host `systemd-run` swap locking (`NOSWAP`) is skipped automatically, and `EXL3_MOE_EXPERT_CACHE=1` falls back safely to loaded placement if container `memlock` is restricted (pass `--ulimit memlock=-1` when running Docker/Podman directly to enable moving experts, or `-e EXL3_MOE_EXPERT_CACHE=0` to disable explicitly).
@@ -84,8 +84,7 @@ container/run.sh                       # Muse-Glimmer Desktop headroom (128k), h
 # Qwen4-35B-A3B (32 GB RAM and SSD)
 MODEL=qwen4 container/run.sh                       # 256k shared, 4 slots, SPLIT=128 (~39.6 GB on first run) -> http://127.0.0.1:8096/v1
 MODEL=qwen4 CTX=1m container/run.sh                # native 1M context preset (1024k, BATCH=1, SPLIT=240, VISION=0; needs a free card)
-MODEL=qwen4 SPLIT=160 container/run.sh             # 32 more experts per layer on CPU (~1.7 GiB more VRAM headroom next to a ~1.9 GB desktop)
-MODEL=qwen4 SPLIT=144 container/run.sh             # 16 more experts per layer on CPU (~0.8 GiB more VRAM, tighter next to a desktop)
+MODEL=qwen4 SPLIT=160 EXL3_DESKTOP=1 container/run.sh  # leaves 2 GiB of VRAM for other apps
 MODEL=qwen4 VISION=0 container/run.sh              # disable vision tower (saves host RAM)
 MODEL=qwen4 DRAFT=mtp container/run.sh             # built-in 3-bit MTP head (no drafter download, slower than DFlash2)
 MODEL=qwen4 PINNED=1 container/run.sh              # pinned expert arena (faster prefill, slower code decode; bare-metal hosts)
@@ -109,7 +108,7 @@ container/run.sh logs
 container/run.sh stop
 ```
 
-The one-liner takes the same settings, e.g. `curl -fsSL .../install.sh | MODEL=qwen38 bash` or `| MODEL=qwen4 SPLIT=160 bash`. One model runs at a time; starting another replaces the running container.
+The one-liner takes the same settings, e.g. `curl -fsSL .../install.sh | MODEL=qwen38 bash` or `| MODEL=qwen4 SPLIT=160 EXL3_DESKTOP=1 bash`. One model runs at a time; starting another replaces the running container.
 
 ## Launcher settings
 

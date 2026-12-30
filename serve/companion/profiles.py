@@ -65,7 +65,21 @@ class Profile:
         defaults = self.data.get("container_defaults", self["modes"][FULL_GPU]["env"])
         env = {**{k: v.lower() for k, v in defaults.items()}, **{k: v.lower() for k, v in env.items()}}
         fits = (m for m in MODES if self["modes"][m]["fit"] != "none")
-        return next((m for m in fits if all(env.get(k) == v for k, v in self["modes"][m]["env"].items())), None)
+        limit = env.get("EXL3_DESKTOP", "0")
+        return next((m for m in fits if limit == self.settings(m).get("EXL3_DESKTOP", "0")
+                     and all(env.get(k) == v for k, v in self["modes"][m]["env"].items())), None)
+
+    def updated(self, mode: str | None, env: Mapping[str, str]) -> dict[str, str]:
+        """Settings of an earlier start. Desktop ones from before the VRAM limit get it, and the sizes that fit under it."""
+        usual = self.settings(mode) if mode in MODES else {}
+        if usual.get("EXL3_DESKTOP") != "1" or "EXL3_DESKTOP" in env:
+            return dict(env)
+
+        def too_big(key: str) -> bool:
+            old, new = (int(e[key].lower().removesuffix("k")) for e in (env, usual))
+            return old < new if key == "SPLIT" else old > new
+
+        return {**env, **{k: v for k, v in usual.items() if k not in env or k in ("CTX", "SPLIT", "CHUNK") and too_big(k)}}
 
     def check_overrides(self, overrides: Any) -> dict[str, str]:
         """Only this profile's own settings, with values it allows, reach container/run.sh."""

@@ -543,10 +543,8 @@ class Models:
         same = all(runs.get(k) == v for k, v in (last.get("env") or {}).items() if k != "MODEL")
         if body.get("restart") and same and last.get("profile_id") == profile.id and last.get("mode") in MODES:
             mode, usual = last["mode"], profile.settings(last["mode"])
-            saved = {k: v for k, v in (last.get("env") or {}).items() if k in profile["overrides"] and usual.get(k) != v}
-            if usual.get("EXL3_DESKTOP") == "1" and "EXL3_DESKTOP" not in last["env"]:
-                # Started by a version without the desktop VRAM limit. Its larger preset won't fit under it.
-                saved = {k: v for k, v in saved.items() if k not in ("CTX", "SPLIT", "CHUNK")}
+            env = profile.updated(mode, last.get("env") or {})
+            saved = {k: v for k, v in env.items() if k in profile["overrides"] and usual.get(k) != v}
             overrides = {**saved, **overrides}
         # Preserve an idle switch across recovery and preset changes. A crashed
         # server cannot answer, so fall back to its last confirmed or launch mode.
@@ -572,6 +570,7 @@ class Models:
         m = self._measure_now()
         launch_mode = mode = mode or (FULL_GPU if saved else self.catalog.start_mode(profile, m))
         if saved:  # mode is what the checks below go by, and the user's own settings may be neither's
+            saved = {**saved, "env": profile.updated(saved["mode"], saved["env"])}
             launch_mode = saved["mode"]
             usual = profile.settings(mode)
             overrides = {k: v for k, v in saved["env"].items() if k in profile["overrides"] and usual.get(k) != v}

@@ -263,7 +263,7 @@
       "caveats": [
         "Needs 32 GB host RAM and an SSD (20.8 GB n-gram table streams from disk).",
         "On a busy desktop, use the Desktop preset for a separate SPLIT=160 speed measurement.",
-        "On ~1.9 GB desktops, switch to SPLIT=144 or SPLIT=160."
+        "On a desktop using up to 2 GiB, add SPLIT=160 EXL3_DESKTOP=1 to the container command."
       ],
       "commands": {
         "install": "curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | MODEL=qwen4 bash",
@@ -312,14 +312,14 @@
         "alloc_retries": "0",
         "visible_requests": 0
       },
-      "summary": "Leaves 1,131 MiB VRAM headroom alongside a 1,900 MiB held desktop at SPLIT=160 (or use SPLIT=144 with 303 MiB spare in the earlier 33k test).",
+      "summary": "The container command leaves 2 GiB of VRAM for other apps, including what they already use. An earlier 33k host test at SPLIT=160 had 1,131 MiB spare next to a 1,900 MiB held desktop.",
       "caveats": [
         "The desktop matrix was measured on ba40190 (and SPLIT=144 on ee128030) at chunk_size 1024, not on v1.7.5.",
         "MemAvailable drops ~13.1 GB at SPLIT=160 (~12.0 GB at SPLIT=144) on 32 GB hosts."
       ],
       "commands": {
-        "install": "curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | MODEL=qwen4 SPLIT=160 bash",
-        "container": "MODEL=qwen4 SPLIT=160 container/run.sh",
+        "install": "curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | MODEL=qwen4 SPLIT=160 EXL3_DESKTOP=1 bash",
+        "container": "MODEL=qwen4 SPLIT=160 EXL3_DESKTOP=1 container/run.sh",
         "host": "SPLIT=160 serve/run_tabby_qwen4.sh"
       },
       "source": "notes/quick-speed.md#long-prompt-recall, notes/quick-speed.md, docs/qwen4.md#sharing-the-gpu, notes/measurements.md#split-next-to-a-desktop-pinned0"

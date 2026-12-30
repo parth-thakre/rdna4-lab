@@ -243,7 +243,7 @@ The defaults come from the [OpenCode evaluation](../notes/opencode-eval.md#metho
 
 If requests are running, choose **Finish current requests** or **Pause now**, or cancel. While it waits you can still pause now or keep the model running.
 
-**Resume** starts the same model again with its mode, context, slots and changed settings, also after a restart of the app or the computer. It works for models started with `container/run.sh` too. If something changed in the meantime, such as another app holding the VRAM, it asks before loading. Nothing resumes by itself.
+**Resume** starts the same model again with its mode, context, slots and changed settings, also after a restart of the app or the computer. It works for models started with `container/run.sh` too. A Desktop start saved before the 2 GiB limit gets that limit, with its context and offload adjusted to fit. If something changed in the meantime, such as another app holding the VRAM, it asks before loading. Nothing resumes by itself.
 
 ![A paused model with its settings and the Resume button, in the demo.](images/companion-paused.png)
 

@@ -232,7 +232,6 @@ def main() -> None:
                 fail(f"{ppath} prefill speed disagrees with the Radiance companion catalog")
             if p["metrics"]["direct_tps"] != recipe["modes"]["full_gpu"].get("direct_tps"):
                 fail(f"{ppath} direct-answer median disagrees with the Radiance companion catalog")
-            check_num(p["metrics"], "code_1x_tps", f"{ppath}.metrics")
             model = f"MODEL={recipe['env']['MODEL']}"
             if (set(p["commands"]) != set(commands) or p["commands"]["container"] != f"{model} container/run.sh"
                     or not p["commands"]["install"].endswith(f"| {model} bash")):

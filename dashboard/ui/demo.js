@@ -128,7 +128,7 @@ function usage() {
       ? {tokens:0,requests:0,generated:0,read:0,buckets:Array(12).fill(0)}
       : {tokens:48210,requests:23,generated:31200,read:17010,buckets:[1100,2800,1200,5400,3300,1800,8100,6900,4210,7700,2100,3600]},
     server:{on_s:model ? 15120 + tick : 0, active_pct:model ? 18.4 : 0, observed_pct:100},
-    gpu:{vram_used_mib:model ? 14790 : 57,vram_total_mib:16304,temp_c:model ? 71 : 41}};
+    gpu:{vram_used_mib:!model ? 57 : active.mode === 'desktop' ? 14040 : 14790,vram_total_mib:16304,temp_c:model ? 71 : 41}};
 }
 const backups = new Map();
 export async function request(path, body) {

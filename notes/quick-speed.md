@@ -95,7 +95,7 @@ We repeated the short prompts on the pinned Radiance 2.13.0 image with the [sing
 | NemoChonk 95B | 256k / 2 | 123.5 | 123.4 | 104.0–133.9 | 0/3 | 4,161 | 111.0 | 162.7 |
 
 The standalone Inkling command uses `MODEL=inkling CTX=64k BATCH=1` with DFlash2.
-Library Desktop uses 128k with MTP. Standalone `MODEL=nemochonk` uses `SPLIT=380 CHUNK=12288`.
+Library Desktop uses 32k with MTP. Standalone `MODEL=nemochonk` uses `SPLIT=380 CHUNK=12288`.
 Library Full GPU uses `SPLIT=368 CHUNK=8192`.
 
 ## Direct answers

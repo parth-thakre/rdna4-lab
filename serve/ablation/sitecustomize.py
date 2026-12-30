@@ -40,7 +40,7 @@ def reserve_vram(reserve_mib):
     @wraps(set_fraction)
     def limited(fraction, device=None):
         total = torch.cuda.get_device_properties(device).total_memory
-        return set_fraction(min(fraction, 1 - reserve_mib * 2**20 / total), device=device)
+        return set_fraction(max(0, min(fraction, 1 - reserve_mib * 2**20 / total)), device=device)
 
     # ExLlamaV3 sets a limit while it loads, then resets the fraction to 1.
     torch.cuda.set_per_process_memory_fraction = limited

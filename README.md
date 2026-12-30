@@ -34,7 +34,7 @@ x86-64 Linux with Docker or Podman · [Windows 11 with WSL2](docs/wsl2.md)
 [Speeds](notes/quick-speed.md) are in tokens per second on Linux in Full GPU mode.
 Low and [Direct](notes/quick-speed.md#direct-answers) show median generation speed across three coding prompts. Low counts reasoning tokens. Direct minimizes reasoning. Prefill measures how fast the model reads the prompt. For graded multi-turn coding, tool, and vision tasks across all profiles, see the [OpenCode real-work evaluation](notes/opencode-eval.md).
 
-Compare [KLD](docs/companion.md#benchmark-notes) only within the same model and test. Lower values mean predictions closer to the original model’s. Stock and Wave 3 use the same weights for each model. Desktop leaves 2 GiB of VRAM for other apps, except Glimmer 3.5 bpw, which leaves about 950 MB. Qwen4 EXL3 at 1M is Full GPU only. See the [Desktop measurements](notes/quick-speed.md#desktop-additions) for VRAM limits.
+Compare [KLD](docs/companion.md#benchmark-notes) only within the same model and test. Lower values mean predictions closer to the original model’s. Stock and Wave 3 use the same weights for each model. Desktop leaves 2 GiB of VRAM for other apps, except Glimmer 3.5 bpw, which leaves about 950 MB. Qwen4 EXL3 at 1M is Full GPU only. See the Desktop measurements for [EXL3](notes/quick-speed.md#exl3-with-2-gib-for-the-desktop) and [Radiance](notes/quick-speed.md#desktop-additions).
 
 </details>
 
