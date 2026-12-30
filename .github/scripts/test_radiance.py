@@ -144,6 +144,27 @@ class RadianceTest(unittest.TestCase):
         self.expected["glimmer35"] = ""
         self.assertNotIn("podman rm", self.launch(model="glimmer35", EXL3_DESKTOP="1", ok=False))
 
+    def test_nemochonk_tlwu_drafter(self):
+        nemo = next(p for p in PROFILES if p["id"] == "nemochonk-256k")
+        self.expected["nemochonk"] = nemo["served_model"]
+        main, draft = nemo["files"]
+        for f in nemo["files"]:
+            folder = self.root / "models" / f["dir"]
+            folder.mkdir(parents=True)
+            (folder / "config.json").write_text("{}")
+        (self.root / "models" / main["dir"] / ".download-complete").write_text(main["marker"] + "\n")
+        calls = self.launch(model="nemochonk", DRAFT="dflash2-tlwu", CTX="512k", IMAGE="test")
+        self.assertIn(f"glimmer_fetch \"$1\" \"$2\" _ {draft['marker']} /models/{draft['dir']}", calls)
+        self.assertIn("-e DRAFT=dflash2-tlwu ", calls)
+        self.assertRegex(calls, r"--entrypoint env .* test -u DRAFT /opt/recipe/container/entrypoint.sh")
+        config = Path(re.search(r"-v (\S+):/opt/recipe/container/config.nemochonk.yml:ro", calls)[1]).read_text()
+        for line in ("draft_mode: model", f"draft_model_name: {draft['dir'].split('/')[1]}", "draft_num_tokens: 15",
+                     "draft_confidence: 0.35", "sysmem_recurrent_cache: 256"):
+            self.assertIn(f"\n  {line}\n", config)
+        experts = json.loads(Path(re.search(r"-v (\S+):/opt/nemochonk-experts.json:ro", calls)[1]).read_text())
+        self.assertEqual({len(counts) for counts in experts["layers"].values()}, {512})
+        self.assertNotIn("nemochonk-experts", self.launch(model="nemochonk", IMAGE="test"))
+
     def test_control_vector_is_explicit_and_qwen_only(self):
         self.assertNotIn("podman rm", self.launch(RADIANCE_CONTROL_VECTOR="1", ok=False))
         base = self.root / "models/ablation"

@@ -42,9 +42,12 @@ class Profile:
         """
         return {"context": self["context"], "slots": self["slots"], "speed_tps": self["speed_tps"], **self["modes"][mode]}
 
-    def free_ram_gib(self, mode: str) -> float:
-        """Free RAM it needs to start. Some modes need more than the others."""
-        return self["modes"][mode].get("available_gib", self["requires"]["available_gib"])
+    def free_ram_gib(self, mode: str, env: Mapping[str, str] | None = None) -> float:
+        """Free RAM it needs to start. Some modes need more than the others, and an earlier start may need less."""
+        recipe = self["modes"][mode]
+        if env and env.get("DRAFT") != recipe["env"].get("DRAFT"):
+            recipe = {**recipe, **recipe.get("other_drafter", {})}
+        return recipe.get("available_gib", self["requires"]["available_gib"])
 
     def settings(self, mode: str, overrides: Mapping[str, str] = {}) -> dict[str, str]:
         """The environment for container/run.sh."""
@@ -52,7 +55,7 @@ class Profile:
 
     def expected(self, mode: str, env: Mapping[str, str]) -> dict[str, Any]:
         """Context size and vision with these settings, for when the model server can't be asked."""
-        k = re.fullmatch(r"(\d+)k", env.get("CTX", ""))
+        k = re.fullmatch(r"(\d+)k", env.get("CTX") or self.data.get("container_defaults", {}).get("CTX", ""))
         return {
             "context": int(k[1]) * 1024 - 256 if k else self.recipe(mode)["context"],
             "vision": self["vision"] and env.get("VISION") != "0",
@@ -71,9 +74,12 @@ class Profile:
 
     def updated(self, mode: str | None, env: Mapping[str, str]) -> dict[str, str]:
         """Settings of an earlier start. Desktop ones from before the VRAM limit get it, and the sizes that fit under it."""
+        env = {**self.data.get("container_defaults", {}), **env}  # what it ran with, whatever the presets are now
         usual = self.settings(mode) if mode in MODES else {}
         if usual.get("EXL3_DESKTOP") != "1" or "EXL3_DESKTOP" in env:
-            return dict(env)
+            return env
+        if env.get("DRAFT") != usual.get("DRAFT"):
+            usual |= self["modes"][mode].get("other_drafter", {})
 
         def too_big(key: str) -> bool:
             old, new = (int(e[key].lower().removesuffix("k")) for e in (env, usual))
@@ -113,7 +119,8 @@ class Profile:
     # ---- Files ----
 
     def files(self, env: Mapping[str, str]) -> list[dict[str, Any]]:
-        return [f for f in self["files"] if env.get("DRAFT") not in f.get("unless_draft", ())]
+        draft = env.get("DRAFT")
+        return [f for f in self["files"] if draft not in f.get("unless_draft", ()) and draft == f.get("only_draft", draft)]
 
     def total_bytes(self, env: Mapping[str, str] = {}) -> int:
         return sum(f["bytes"] for f in self.files(env))

@@ -12,7 +12,7 @@ Weights download once to the host and mount read-only. [Jump to launch commands]
 | [Breadchonk v3 on Radiance](../docs/radiance.md) | `MODEL=radiance-breadchonk` | 256k, 1 text slot | Coupled MTP |
 | [Glimmer Wave 3](../docs/radiance.md#wave-3) | `MODEL=radiance-glimmer-wave3` | 512k shared, 2 slots, vision | Bundled DFlash2 |
 | [Breadchonk Wave 3](../docs/radiance.md#wave-3) | `MODEL=radiance-breadchonk-wave3` | 512k, 1 slot, vision | Adaptive MTP |
-| [NemoChonk-Nano-95B-A7B](../docs/nemochonk.md) | `MODEL=nemochonk` | 256k (or `CTX=128k SPLIT=352 CHUNK=8192`) | Built-in MTP (`dyn3 c=0.55`) or TensorFold DFlash2 |
+| [NemoChonk-Nano-95B-A7B](../docs/nemochonk.md) | `MODEL=nemochonk` | 256k (or `CTX=128k SPLIT=352 CHUNK=8192`) | Built-in MTP (`dyn3 c=0.55`), tlwu DFlash2 (256k or 512k) or TensorFold DFlash2 |
 | [Qwen3.8-27B](../docs/models.md#qwen38-27b) | `MODEL=qwen38` or `MODEL=qwen` | 96k or 128k | inco.ai DFlash2 |
 | [Inkling 2 Mini](../docs/models.md#inkling-2-mini) | `MODEL=inkling` | 128k | inco.ai DFlash2 |
 | [Muse-Glimmer-1.5-30B](../docs/glimmer.md) | `MODEL=glimmer` (3.0 bpw) or `MODEL=glimmer35` (3.5 bpw) | 256k or 128k | Meta DFlash2 (aktor-lab EXL3) |
@@ -23,7 +23,8 @@ To leave 2 GiB of VRAM for other apps on ExLlamaV3, add `EXL3_DESKTOP=1`. The bu
 |---|---|---:|
 | Muse-Glimmer 3.0 bpw | `container/run.sh` | 2 |
 | Qwen4 | `MODEL=qwen4 SPLIT=160 EXL3_DESKTOP=1 container/run.sh` | 4 |
-| NemoChonk | `MODEL=nemochonk CTX=192k SPLIT=400 CHUNK=4096 EXL3_DESKTOP=1 container/run.sh` | 2 |
+| NemoChonk | `MODEL=nemochonk CTX=256k SPLIT=400 CHUNK=4096 DRAFT=dflash2-tlwu EXL3_DESKTOP=1 container/run.sh` | 2 |
+| NemoChonk with MTP | `MODEL=nemochonk CTX=192k SPLIT=400 CHUNK=4096 EXL3_DESKTOP=1 container/run.sh` | 2 |
 | Qwen3.8 | `MODEL=qwen38 CTX=56k EXL3_DESKTOP=1 container/run.sh` | 3 |
 | Inkling 2 Mini | `MODEL=inkling CTX=32k BATCH=1 DRAFT=mtp EXL3_DESKTOP=1 container/run.sh` | 1 |
 
@@ -92,6 +93,7 @@ MODEL=qwen4 PINNED=1 container/run.sh              # pinned expert arena (faster
 # Flagship quality (32 GB RAM)
 MODEL=nemochonk container/run.sh       # NemoChonk-Nano-95B-A7B EXL3 2.60 bpw (~34.1 GB, 256k, 2 slots, SPLIT=380, CHUNK=12288, MTP dyn3)
 MODEL=nemochonk CTX=128k SPLIT=352 CHUNK=8192 container/run.sh  # 128k profile with 28 more GPU experts/layer (pair CHUNK=8192 with SPLIT=352)
+MODEL=nemochonk CTX=512k SPLIT=400 CHUNK=8192 DRAFT=dflash2-tlwu container/run.sh  # 512k shared by 2 slots with tlwu's DFlash2 drafter (+0.5 GB); close other apps first
 
 # Other profiles (16 GB RAM)
 MODEL=qwen38 container/run.sh          # Qwen3.8-27B (~14.3 GB, 96k; CTX=128k for 128k; alias: MODEL=qwen)
@@ -124,8 +126,8 @@ Models download into `~/.cache/exl3-rdna4/models` (`MODELS` changes the path), a
 | `EXL3_DESKTOP` | Set `1` to leave 2 GiB of VRAM for other apps, including current use. On by default only when both `MODEL` and `CTX` are unset. |
 | `BATCH` | Decode requests together. Defaults to 4 for Qwen4, 2 for Muse-Glimmer and NemoChonk, and 3 for the other models, or 1 at native 1M. |
 | `VISION` | Qwen4, Muse-Glimmer and NemoChonk vision tower, on (`1`) by default and off (`0`) at native 1M. |
-| `DRAFT` | `mtp` / `none` on Qwen4, `mtp` on Inkling, `none` on Muse-Glimmer, or `mtp` (default) / `mtp-d2` / `mtp-d1` / `dflash2` / `dflash2-bf16` / `none` on NemoChonk. |
-| `SPLIT` | CPU experts per layer: 0–255 for Qwen4 (default 128 at 256k, 240 at 1M) or 0–511 for NemoChonk (default 380 at 256k with `CHUNK=12288`; pair `SPLIT=368 CHUNK=8192`, or `CTX=128k SPLIT=352 CHUNK=8192` for 128k). |
+| `DRAFT` | `mtp` / `none` on Qwen4, `mtp` on Inkling, `none` on Muse-Glimmer, or `mtp` (default) / `mtp-d2` / `mtp-d1` / `dflash2-tlwu` / `dflash2` / `dflash2-bf16` / `none` on NemoChonk. `dflash2-tlwu` needs `container/run.sh`. |
+| `SPLIT` | CPU experts per layer: 0–255 for Qwen4 (default 128 at 256k, 240 at 1M) or 0–511 for NemoChonk (default 380 at 256k with `CHUNK=12288`; pair `SPLIT=368 CHUNK=8192`, or `CTX=128k SPLIT=352 CHUNK=8192` for 128k; use `SPLIT=400 CHUNK=8192` at 512k with `DRAFT=dflash2-tlwu`). |
 | `CHUNK` / `BALANCE` | NemoChonk prefill chunk size (`256`–`16384`, default `12288`) and heterogeneous split balancing (`0` or `1`, default `1`). |
 | `NOSWAP` | NemoChonk host swap lock (`0` or `1`, default `1` on Linux hosts with user systemd; skipped automatically inside containers). |
 | `PINNED` | Set `1` for a pinned Qwen4 or NemoChonk expert arena. Default `0`. |
@@ -164,6 +166,7 @@ To fetch the weights separately, use `container/run.sh download` or pass a model
 | `Qwen4-35B-A3B-EXL3-3.65bpw` | [turboderp/Qwen4-35B-A3B-exl3](https://huggingface.co/turboderp/Qwen4-35B-A3B-exl3), revision `4e07bf6` (branch `3.65bpw_h5_ng8`; Apache-2.0, ships `chat_template.jinja` and `LICENSE`) |
 | `draft/Qwen4-35B-A3B-DFlash2-bf16` | [RadixArk/Qwen4-35B-A3B-Dflash2](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2), revision `cb9d9b21` (BF16 as published: no license on repo, so no redistributed EXL3 copy; not needed with `-e DRAFT=mtp` or `-e DRAFT=none`) |
 | `NemoChonk-Nano-95B-A7B-EXL3-SC2.60bpw` | [turboderp/NemoChonk-Nano-95B-A7B-Preview-exl3](https://huggingface.co/turboderp/NemoChonk-Nano-95B-A7B-Preview-exl3), revision `e92fe3db` (Mistral 5 Ecosystem Open-Weight License; `MODEL=nemochonk`, uses built-in MTP head by default) |
+| `draft/NemoChonk-Nano-95B-A7B-DFlash2-tlwu-EXL3-4.0bpw` | [parth-thakre/NemoChonk-Nano-95B-A7B-DFlash2-tlwu-EXL3-4.0bpw](https://huggingface.co/parth-thakre/NemoChonk-Nano-95B-A7B-DFlash2-tlwu-EXL3-4.0bpw), revision `0eba4b80`, converted from [tlwu’s drafter](https://huggingface.co/tlwu/NemoChonk-Nano-95B-A7B-DFlash2) (optional; only for `DRAFT=dflash2-tlwu` through `container/run.sh`) |
 | `draft/NemoChonk-Nano-95B-A7B-DFlash2-bf16` | [TensorFold/NemoChonk-Nano-95B-A7B-DFlash2](https://huggingface.co/TensorFold/NemoChonk-Nano-95B-A7B-DFlash2), revision `58774b4a` (optional; only for `-e DRAFT=dflash2-bf16`, or requant to 4.0 bpw EXL3 for `-e DRAFT=dflash2`) |
 | `Qwen3.8-27B-EXL3-SC3.0bpw-H4` | [turboderp/Qwen3.8-27B-exl3](https://huggingface.co/turboderp/Qwen3.8-27B-exl3), revision `86b9553` (branch `SC_3.00bpw_H4`) |
 | `draft/Qwen3.8-27B-DFlash2-EXL3-3.0bpw` | [parth-thakre/Qwen3.8-27B-DFlash2-EXL3-3.0bpw](https://huggingface.co/parth-thakre/Qwen3.8-27B-DFlash2-EXL3-3.0bpw), revision `3d915b1` (our 3.0 bpw quant of inco.ai's draft) |

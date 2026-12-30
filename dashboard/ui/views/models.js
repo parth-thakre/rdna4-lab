@@ -77,7 +77,7 @@ function recipeDetails(m, selected, running, active) {
     ['Context', context], ['Slots', r => r.slots],
     ['Free RAM needed', r => r.free_ram_gib == null ? null : r.free_ram_gib + ' GiB'],
     ['VRAM for other apps', r => r.max_held_mib == null ? null : number(r.max_held_mib,0) + ' MiB'],
-    ['Drafting', r => ({mtp:'MTP',dflash2:'DFlash2'})[r.draft] || r.draft],
+    ['Drafting', r => ({mtp:'MTP',dflash2:'DFlash2','dflash2-tlwu':'DFlash2'})[r.draft] || r.draft],
     ['Code, low effort', r => measured(r.speed_tps)],
     ['Code, direct answer', r => measured(r.direct_tps)],
     ['Short prefill', r => measured(r.prefill_tps)]

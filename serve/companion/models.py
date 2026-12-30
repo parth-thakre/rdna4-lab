@@ -618,10 +618,10 @@ class Models:
         need = profile["requires"]
         if m["ram_gib"] < need["ram_gib"]:
             questions.append(("low_ram", f"{profile.name} needs {profile['min_ram_gb']} GB of RAM.", "Start anyway"))
-        elif m["available_gib"] is not None and m["available_gib"] < profile.free_ram_gib(mode):
+        elif m["available_gib"] is not None and m["available_gib"] < profile.free_ram_gib(mode, env):
             questions.append((
                 "low_ram",
-                f"{m['available_gib']:.1f} GB of RAM is free and {profile.name} needs about {profile.free_ram_gib(mode)} GB. "
+                f"{m['available_gib']:.1f} GB of RAM is free and {profile.name} needs about {profile.free_ram_gib(mode, env)} GB. "
                 "Close other apps first.", "Start anyway",
             ))
         if to_download:
@@ -680,7 +680,7 @@ class Models:
 
     def download(self, profile_id: str) -> Job:
         profile = self.catalog.require(profile_id)
-        env = dict(profile["env"])
+        env = profile.settings(FULL_GPU)  # with its drafter
         engine = self._require_engine(gpu=False)
         if not self._require_space(profile, env) and profile.downloaded(self.models_dir, env):
             raise ApiError("conflict", f"{profile.name} is already downloaded")

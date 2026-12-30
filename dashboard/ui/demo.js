@@ -26,7 +26,7 @@ const specs = {
   'glimmer-128k': ['Muse-Glimmer-1.5-30B-EXL3-3.5bpw', 16, 6, 6, 950, 100],
   'qwen38-96k': ['Qwen3.8-27B-EXL3-SC3.0bpw-H4', 16, 6, 6, 2048, 1000],
   'inkling-128k': ['Inkling-2-Mini-EXL3-3.6bpw', 16, 6, 6, 2048, 100],
-  'nemochonk-256k': ['NemoChonk-Nano-95B-A7B-EXL3-SC2.60bpw', 32, 27, 25.2, 2048, 100],
+  'nemochonk-256k': ['NemoChonk-Nano-95B-A7B-EXL3-SC2.60bpw', 32, 27, 27, 2048, 100],
 };
 const rates = {
   'qwen4-256k': {"desktop":{"direct_tps":134.5,"prefill_tps":2880},"full_gpu":{"direct_tps":160.5,"prefill_tps":3198}},
@@ -35,7 +35,7 @@ const rates = {
   'glimmer-128k': {"desktop":{"direct_tps":127.4,"prefill_tps":1318},"full_gpu":{"direct_tps":128.0,"prefill_tps":1314}},
   'qwen38-96k': {"desktop":{"direct_tps":139.1,"prefill_tps":1413},"full_gpu":{"direct_tps":140.1,"prefill_tps":1413}},
   'inkling-128k': {"desktop":{"direct_tps":154.0,"prefill_tps":3323},"full_gpu":{"direct_tps":214.2,"prefill_tps":3313}},
-  'nemochonk-256k': {"desktop":{"direct_tps":136.2,"prefill_tps":2781},"full_gpu":{"direct_tps":126.4,"prefill_tps":2955}},
+  'nemochonk-256k': {"desktop":{"direct_tps":126.4,"prefill_tps":2635},"full_gpu":{"direct_tps":143.7,"prefill_tps":3088}},
   'qwen4-radiance-iq4r-256k': {"desktop":{"speed_tps":191.4,"direct_tps":192.9,"prefill_tps":2655},"full_gpu":{"direct_tps":224.6,"prefill_tps":3012}},
   'qwen4-radiance-iq3r-256k': {"desktop":{"speed_tps":208.9,"direct_tps":250.5,"prefill_tps":3073},"full_gpu":{"direct_tps":250.8,"prefill_tps":3169}},
   'glimmer-radiance-256k': {"desktop":{"speed_tps":110.2,"direct_tps":198.1,"prefill_tps":1796},"full_gpu":{"direct_tps":202.8,"prefill_tps":2687}},
@@ -44,9 +44,9 @@ const rates = {
   'breadchonk-radiance-wave3-512k': {"desktop":{"speed_tps":92.4,"direct_tps":95.1,"prefill_tps":1573},"full_gpu":{"direct_tps":116.9,"prefill_tps":1735}},
 };
 const models = [
-  ['nemochonk-256k', 'NemoChonk 95B', 34.1, 120.6,
-    recipe(192, 2, 'tight', 'Two slots share 192k. Leaves 2 GiB for desktop apps.', {CTX:'192k', SPLIT:'400', CHUNK:'4096', EXL3_DESKTOP:'1'}, {speed_tps:114.1}),
-    recipe(256, 2, 'tight', '368 experts per layer in RAM with 8,192-token chunks. Close other apps first.', {SPLIT:'368', CHUNK:'8192'})],
+  ['nemochonk-256k', 'NemoChonk 95B', 34.6, 101.0,
+    recipe(256, 2, 'tight', 'Two slots share 256k. Leaves 2 GiB for desktop apps.', {CTX:'256k', SPLIT:'400', CHUNK:'4096', DRAFT:'dflash2-tlwu', EXL3_DESKTOP:'1'}, {speed_tps:106.3}),
+    recipe(512, 2, 'tight', 'Two slots share 512k. Close other apps first.', {CTX:'512k', SPLIT:'400', CHUNK:'8192', DRAFT:'dflash2-tlwu'})],
   ['glimmer-256k', 'Muse-Glimmer 1.5', 16.3, 95.6,
     recipe(128, 2, 'tight', system.recommendation.reasons[0], {CTX:'128k', EXL3_DESKTOP:'1'}, {speed_tps:91.5}),
     recipe(256, 2, 'tight', 'Fills the card at full context.')],

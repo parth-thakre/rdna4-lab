@@ -12,6 +12,8 @@ and coding/prose speeds across all profiles, see [opencode-eval.md](opencode-eva
 
 ## EXL3 · Full GPU
 
+Measured on 27 December 2026, except NemoChonk, which ran on 30 December with [tlwu’s DFlash2 drafter](#library-presets-with-tlwu-dflash2).
+
 | Model | Context / slots | Low | Direct | Low range | Visible | Prefill | Prose | Parallel |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | Glimmer 3.0 bpw | 256k / 2 | 95.6 | 112.5 | 90.5–137.3 | 3/3 | 1,321 | 60.9 | 151.0 |
@@ -20,7 +22,7 @@ and coding/prose speeds across all profiles, see [opencode-eval.md](opencode-eva
 | Inkling 2 Mini | 128k / 3 | 170.8 | 214.2 | 159.1–199.1 | 2/3 | 3,313 | 101.8 | 199.0 |
 | Qwen4 256k | 256k / 4 | 115.2 | 160.5 | 101.4–130.8 | 1/3 | 3,198 | 56.8 | 173.6 |
 | Qwen4 1M | 1M / 1 | 67.6 | 97.6 | 59.4–88.4 | 0/3 | 2,318 | 46.0 | — |
-| NemoChonk 95B | 256k / 2 | 120.6 | 126.4 | 115.4–123.3 | 0/3 | 2,955 | 106.9 | 172.7 |
+| NemoChonk 95B | 512k / 2 | 101.0 | 143.7 | 78.1–107.9 | 0/3 | 3,088 | 92.8 | 119.3 |
 
 ## Radiance · Full GPU
 
@@ -35,7 +37,7 @@ and coding/prose speeds across all profiles, see [opencode-eval.md](opencode-eva
 
 ## EXL3 · Desktop
 
-Measured on 30 December 2026 with 2,050 MiB of VRAM already in use, except Glimmer 3.5 bpw, which ran on 27 December with the card free. See [how the 2 GiB budget works](#exl3-with-2-gib-for-the-desktop).
+Measured on 30 December 2026 with 2,050 MiB of VRAM already in use, except Glimmer 3.5 bpw, which ran on 27 December with the card free. The NemoChonk row is the median of three runs, and its range covers all three. See [how the 2 GiB budget works](#exl3-with-2-gib-for-the-desktop).
 
 | Model | Context / slots | Low | Direct | Low range | Visible | Prefill | Prose | Parallel |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -44,7 +46,7 @@ Measured on 30 December 2026 with 2,050 MiB of VRAM already in use, except Glimm
 | Qwen3.8 | 56k / 3 | 104.5 | 139.1 | 94.6–144.8 | 1/3 | 1,413 | 87.6 | 166.2 |
 | Inkling 2 Mini | 32k / 1 | 124.7 | 154.0 | 104.7–146.6 | 2/3 | 3,323 | 73.5 | — |
 | Qwen4 256k | 256k / 4 | 78.4 | 134.5 | 78.2–101.6 | 1/3 | 2,880 | 52.5 | 145.0 |
-| NemoChonk 95B | 192k / 2 | 114.1 | 136.2 | 105.7–118.8 | 0/3 | 2,781 | 101.2 | 156.1 |
+| NemoChonk 95B | 256k / 2 | 106.3 | 126.4 | 65.5–113.5 | 0/3 | 2,635 | 94.4 | 167.0 |
 
 <details><summary>Earlier Desktop presets on a free card, 27 December 2026</summary>
 
@@ -65,9 +67,9 @@ unchanged. The 27 GiB free RAM recommendation still applies. The two runs had di
 
 </details>
 
-## Experimental NemoChonk with tlwu DFlash2 · 30 December 2026
+## NemoChonk with tlwu DFlash2 · 30 December 2026
 
-These runs use the [tlwu drafter](https://huggingface.co/tlwu/NemoChonk-Nano-95B-A7B-DFlash2/tree/9ab9d4aa5aa89e631f4f2e8b640e96e03943abd6) converted locally to EXL3 4.0 bpw. The Library results above use built-in MTP. Both experiments used a shared Q4 cache, two slots, `SPLIT=400`, two spare expert slots, a saved placement profile, a 256 MiB host recurrent cache and a 1,024 MiB host memory reserve. The conversion maps tlwu’s normalized mixer inputs to ExLlama block readouts 2, 11, 21, 31 and 39.
+These runs use the [tlwu drafter](https://huggingface.co/tlwu/NemoChonk-Nano-95B-A7B-DFlash2/tree/9ab9d4aa5aa89e631f4f2e8b640e96e03943abd6) converted to EXL3 4.0 bpw. These first two experiments came before the [Library presets](#library-presets-with-tlwu-dflash2). Both used a shared Q4 cache, two slots, `SPLIT=400`, two spare expert slots, a saved placement profile, a 256 MiB host recurrent cache and a 1,024 MiB host memory reserve. The conversion maps tlwu’s normalized mixer inputs to ExLlama block readouts 2, 11, 21, 31 and 39.
 
 | Mode · chunk | Context / slots | Low | Direct | Low range | Visible | Prefill | Prose | Parallel |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -77,6 +79,28 @@ These runs use the [tlwu drafter](https://huggingface.co/tlwu/NemoChonk-Nano-95B
 We verified the prompt hashes against the 27 December tests and ran the short tests with the GPU free. The code and documentation excerpts had zero cached tokens. All six Low coding responses hit the 512-token limit before producing visible answer text. Both Direct medians include a 34-token response to the async queue prompt that ended after a plan and contained no implementation. The first Full GPU Direct run stopped at that response because the harness expected a Python function. We repeated the full three-prompt set and retained the short answer in the median.
 
 In separate capacity tests, Full GPU handled **522,554** uncached tokens at **4,022 tok/s**. Desktop handled **260,376** at **4,031 tok/s** with 1,102 MiB of VRAM already occupied. Two simultaneous prompts totaling 519,129 and 257,030 tokens respectively returned all six codes per pair. Both streams generated together for over ten seconds in each test.
+
+### Library presets with tlwu DFlash2
+
+Full GPU shares 512k with `SPLIT=400 CHUNK=8192`. Desktop shares 256k with `SPLIT=400 CHUNK=4096`. The launcher downloads [our EXL3 4.0 bpw conversion](https://huggingface.co/parth-thakre/NemoChonk-Nano-95B-A7B-DFlash2-tlwu-EXL3-4.0bpw) and adds the saved placement profile, a 256 MiB host recurrent cache, two spare expert slots and a 1,024 MiB host memory reserve. We ran these through that launcher. Desktop ran with 2,050 MiB held by another process.
+
+| Preset | Context | Spare VRAM (MiB) | Long input tokens | Long prefill (tok/s) | Two prompts, total tokens | Generating together (s) | Lowest RAM (GiB) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Full GPU | 512k | 1,083 | 497,028 | 3,507 | 484,505 | 3.2 | 2.1 |
+| Desktop, run 1 | 256k | 568 | 250,907 | 3,157 | 232,756 | 3.5 | 1.9 |
+| Desktop, run 2 | 256k | 549 | 250,907 | 3,152 | 232,756 | 3.8 | 1.9 |
+| Desktop, run 3 | 256k | 567 | 250,907 | 3,156 | 232,756 | 3.7 | 1.9 |
+
+Every long prompt returned its three codes, and so did both prompts in each pair. Desktop with `SPLIT=400 CHUNK=8192` passed twice, then ran out of VRAM on the long prompt in a third run, so the preset uses smaller chunks. `SPLIT=408 CHUNK=8192` also passed three times, but low-effort coding fell to 79–84 tok/s and 1.4 GiB of RAM was left.
+
+The MTP presets these replace scored:
+
+| Preset | Context / slots | Low | Direct | Low range | Visible | Prefill | Prose | Parallel |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Full GPU, `SPLIT=368 CHUNK=8192`, 27 December | 256k / 2 | 120.6 | 126.4 | 115.4–123.3 | 0/3 | 2,955 | 106.9 | 172.7 |
+| Desktop, `CTX=192k SPLIT=400 CHUNK=4096` | 192k / 2 | 114.1 | 136.2 | 105.7–118.8 | 0/3 | 2,781 | 101.2 | 156.1 |
+
+The new presets hold more context. Full GPU is slower at low-effort coding and with two requests at once, and Desktop is slower at low-effort coding. To go back, start `container/run.sh` with `MODEL=nemochonk DRAFT=mtp` and those values, plus `EXL3_DESKTOP=1` for Desktop.
 
 ### How we got to 512k
 
@@ -120,7 +144,7 @@ We repeated the short prompts on the pinned Radiance 2.13.0 image with the [sing
 
 The standalone Inkling command uses `MODEL=inkling CTX=64k BATCH=1` with DFlash2.
 Library Desktop uses 32k with MTP. Standalone `MODEL=nemochonk` uses `SPLIT=380 CHUNK=12288`.
-Library Full GPU uses `SPLIT=368 CHUNK=8192`.
+Library Full GPU uses `CTX=512k SPLIT=400 CHUNK=8192 DRAFT=dflash2-tlwu`.
 
 ## Direct answers
 
@@ -231,7 +255,7 @@ The following settings failed before the speed tests. The current Glimmer preset
 
 ExLlamaV3 limits its VRAM only while it loads. Afterwards its memory pool grows until the card is full, whatever the expert split: at 256k, Qwen4 peaked at 16,169, 16,221 and 16,200 MiB with 160, 176 and 184 experts per layer in RAM. `EXL3_DESKTOP=1` keeps a limit on that pool. The launcher subtracts the larger of 2 GiB and current VRAM use, plus a margin for GPU memory outside the pool: 900 MiB for Glimmer 3.0 bpw, 1,000 for Qwen3.8, 1,100 for Inkling and Qwen4 and 1,300 for NemoChonk.
 
-Every preset kept its drafter. **Spare at peak** is the lowest free VRAM during the short and long tests with 2,050 MiB held by a separate HIP allocation before launch. The allocation kept all its VRAM and the engine reported no allocation retries. **Free at peak** repeats the long test from an idle card at 57 MiB. We sampled every 50 ms. The long prompts were uncached with codes at 10%, 50% and 90%. **Lowest RAM** is the minimum available system RAM across both runs on the 32 GB host.
+Every preset kept its drafter. **Spare at peak** is the lowest free VRAM during the short and long tests with 2,050 MiB held by a separate HIP allocation before launch. The allocation kept all its VRAM and the engine reported no allocation retries. **Free at peak** repeats the long test from an idle card at 57 MiB. We sampled every 50 ms. The long prompts were uncached with codes at 10%, 50% and 90%. **Lowest RAM** is the minimum available system RAM across both runs on the 32 GB host. NemoChonk with DFlash2 ran three times with the allocation held, and its row gives the lowest spare VRAM and RAM and the median prefill.
 
 | Preset | Context / slots | Drafter | Free at peak (MiB) | Spare at peak (MiB) | Long input tokens | Long prefill (tok/s) | In-order recall | Lowest RAM (GiB) |
 |---|---:|---|---:|---:|---:|---:|---:|---:|
@@ -239,13 +263,15 @@ Every preset kept its drafter. **Spare at peak** is the lowest free VRAM during 
 | Qwen3.8 | 56k / 3 | DFlash2 | 2,261 | 225 | 56,102 | 1,716.8 | 3/3 | 20.0 |
 | Inkling 2 Mini | 32k / 1 | MTP | 2,370 | 251 | 28,977 | 2,002.4 | 3/3 | 21.8 |
 | Qwen4 | 256k / 4 | DFlash2 | 2,265 | 248 | 253,872 | 3,423.4 | 3/3 | 13.7 |
-| NemoChonk 95B | 192k / 2 | MTP | 2,550 | 455 | 189,766 | 3,088.6 | 3/3 | 2.5 |
+| NemoChonk 95B | 256k / 2 | DFlash2 | 2,564 | 549 | 250,907 | 3,156.1 | 3/3 | 1.9 |
+| NemoChonk 95B, `DRAFT=mtp` | 192k / 2 | MTP | 2,550 | 455 | 189,766 | 3,088.6 | 3/3 | 2.5 |
 
 These larger settings didn’t pass with 2,050 MiB in use:
 
 - **Qwen3.8:** 96k and 80k didn’t load. 64k ran out of memory on long prompts, also with `EXL3_QC_STAGING=0`, or took 29 MiB from the other allocation with a smaller margin.
 - **Inkling:** 128k didn’t load. 64k and 48k ran out of memory with the final margin, also with `EXL3_QC_STAGING=0`. 40k did too, and took 29 MiB from the other allocation with a smaller margin.
-- **NemoChonk:** 256k ran out of memory with 8,192- and 4,096-token chunks, and so did 192k with 8,192.
+- **NemoChonk with MTP:** 256k ran out of memory with 8,192- and 4,096-token chunks, and so did 192k with 8,192.
+- **NemoChonk with DFlash2:** 256k with `SPLIT=400 CHUNK=8192` passed two of three runs, then ran out of memory.
 - **Glimmer 3.5 bpw:** 64k, 32k and 16k didn’t load with DFlash2. Its Desktop preset stays at 64k for up to 950 MiB of other apps and has no fixed limit.
 
 The held allocation simulates other apps. We tested text only, and a live desktop can use more than 2 GiB.

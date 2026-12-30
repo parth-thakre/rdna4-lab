@@ -4,7 +4,7 @@
 
 **NemoChonk-Nano-95B-A7B-Preview** (Mistral 5 Nano) is a 95.2B-total / 6.7B-active hybrid MoE multimodal reasoning model combining 3-stream WideResidual connections, Gated DeltaProduct linear attention, NoPE Sparse MQA, 512 routed experts per layer, an MTP head, and Pixtral Vision.
 
-Turboderp’s **EXL3 2.60 bpw** quant (0.0376 KLD, 34.1 GB) fits on a 16 GB RX 9070 XT with 32 GB of host RAM. The [27 December tests](../notes/quick-speed.md) cover the Library Full GPU preset and the standalone defaults separately. See [benchmarks](#benchmarks) for the earlier 8k–250k runs and VRAM peaks.
+Turboderp’s **EXL3 2.60 bpw** quant (0.0376 KLD, 34.1 GB) fits on a 16 GB RX 9070 XT with 32 GB of host RAM. The [27 December tests](../notes/quick-speed.md) cover the standalone defaults. The [30 December tests](../notes/quick-speed.md#library-presets-with-tlwu-dflash2) cover the app’s 512k and 256k presets. See [benchmarks](#benchmarks) for the earlier 8k–250k runs and VRAM peaks.
 
 ---
 
@@ -20,7 +20,15 @@ curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install
 
 # Max GPU experts at 128k context (pair CHUNK=8192 with SPLIT=352)
 curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | MODEL=nemochonk CTX=128k SPLIT=352 CHUNK=8192 bash
+
+# 512k shared by 2 slots with tlwu's DFlash2 drafter (another 0.5 GB). Close other apps first
+curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | MODEL=nemochonk CTX=512k SPLIT=400 CHUNK=8192 DRAFT=dflash2-tlwu bash
+
+# 256k that leaves 2 GiB of VRAM for other apps
+curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | MODEL=nemochonk CTX=256k SPLIT=400 CHUNK=4096 DRAFT=dflash2-tlwu EXL3_DESKTOP=1 bash
 ```
+
+The last two match the app’s Full GPU and Desktop presets.
 
 From an existing clone, run `MODEL=nemochonk container/run.sh`. See [container/README.md](../container/README.md#run) for all container flags.
 
@@ -45,7 +53,7 @@ Stop any running TabbyAPI instance with `serve/stop_tabby.sh` first. Query the [
 | `SPLIT` | CPU experts per layer out of 512 (default `380`, matching `CHUNK=12288` at `256k`; pair `CHUNK=8192 SPLIT=368` for `~660 MB` less host RAM, `CTX=128k SPLIT=352 CHUNK=8192` for `128k`, or `SPLIT=384–400 CHUNK=8192` alongside a desktop). |
 | `CHUNK` | Prefill chunk size, `256`–`16384` (default `12288` → `4,182–4,471 tok/s` across `8k–250k` on `2ebd5193`; `CHUNK=8192 SPLIT=368` saves `~660 MB` host RAM). |
 | `BATCH` | Concurrent slots sharing the KV cache (default `2`). |
-| `DRAFT` | `mtp` (default: `dyn3 c=0.55 + sparse_draft_head: 65536`), `mtp-d2` (fixed 2), `mtp-d1` (peak 2-slot concurrency), `dflash2` (local 4.0 bpw EXL3 requant), `dflash2-bf16` (1.84 GB BF16), or `none`. |
+| `DRAFT` | `mtp` (default: `dyn3 c=0.55 + sparse_draft_head: 65536`), `mtp-d2` (fixed 2), `mtp-d1` (peak 2-slot concurrency), `dflash2` (local 4.0 bpw EXL3 requant), `dflash2-bf16` (1.84 GB BF16), or `none`. The container launcher also takes `dflash2-tlwu`. |
 | `VISION` | `1` (default: Pixtral vision enabled with `EXL3_VISION_STREAM=auto` → `0 MiB` idle RAM/VRAM) or `0` (disabled). |
 | `NOSWAP` | `1` (default on Linux hosts with user systemd: probes and runs TabbyAPI inside `systemd-run --user --scope -q -p MemorySwapMax=0`, falling back to launching directly if scope creation is refused; skipped automatically inside containers) or `0` (allow swap). |
 | `EXL3_MOE_EXPERT_CACHE` | `1` (default: GPU expert slots follow active text routing on low-priority background streams; pins 256 MiB arena chunks — falls back safely to loaded placement if memlock is restricted, e.g. inside containers unless Docker/Podman is run directly with `--ulimit memlock=-1`) or `0` (off). |
@@ -148,15 +156,15 @@ Three sequential 768-token streamed coding requests followed by two concurrent 7
 - **Layer-streamed Pixtral Vision (`EXL3_VISION_STREAM=auto`, default):** keeps **0 MiB idle RAM**, **0 MiB pinned RAM**, and **0 MiB idle VRAM**, streaming one vision module at a time onto GPU during `get_image_embeddings()`. Verified end-to-end on `35cba8d0` (live TabbyAPI OCR `"CHONK-7319-LIME"`), and measured bit-exact (`0.0` max diff), **8× faster at startup** (`1.66 s → 0.21 s`), and **3.2× faster at image encoding** (`0.93 s → 0.29 s`) on the earlier `wt-nemo-fast` microbenchmark. Set `VISION=0` only if you want to disable multimodal input completely.
 - **Host RAM & swap protection (`NOSWAP=1`):** on 32 GB machines, keep `~25 GiB` of host RAM available before loading (with `EXL3_EMBED_STREAM=1`, the default, the `v1.7.5` check required `25.2–25.4 GiB` free at `SPLIT=368`; `SPLIT=380` holds 12 more CPU experts/layer). GPU reads of registered host expert pages do not mark pages as recently used by the kernel, so under memory pressure Linux swaps them out first and stalls GPU queues on every evicted page. `serve/run_tabby_nemochonk.sh` defaults to `NOSWAP=1` (probing and using `systemd-run --user --scope -q -p MemorySwapMax=0` on Linux hosts with user systemd, skipped inside containers) and the CPU MoE worker calls `malloc_trim()` after loading. Close memory-heavy browsers/IDEs first, or use `CHUNK=8192 SPLIT=368` (`~660 MB` less host RAM). If the 2 GiB host reserve blocks loading, try preparing large prompts before starting the server and setting `MALLOC_ARENA_MAX=2`. [Both changes together worked on the 32 GB test host](../notes/measurements.md#sampled-decode-on-4794e06d).
 - **GPU-resident Pixtral Vision (`vision_offload: false`):** occupies `~1.1 GiB` VRAM and runs cleanly with **0 retries** at **`128k` Q4 KV** + DFlash2 `4.0 bpw` (`110.5` solo / `146.3` 2-slot) or **`96k` Q4 KV** + `MTP d2` (`110.2` solo / `152.3` 2-slot).
-- **Sharing with a desktop:** in the container, `CTX=192k SPLIT=400 CHUNK=4096 EXL3_DESKTOP=1` leaves 2 GiB of VRAM for other apps. For a lighter desktop or a host install, raise `SPLIT` to `384` or `400` paired with `CHUNK=8192` (each `+16` CPU experts frees `~0.5–0.6 GiB` VRAM) or drop `CTX=128k`.
+- **Sharing with a desktop:** in the container, `CTX=256k SPLIT=400 CHUNK=4096 DRAFT=dflash2-tlwu EXL3_DESKTOP=1` leaves 2 GiB of VRAM for other apps. With MTP, use `CTX=192k SPLIT=400 CHUNK=4096 EXL3_DESKTOP=1`. For a lighter desktop or a host install, raise `SPLIT` to `384` or `400` paired with `CHUNK=8192` (each `+16` CPU experts frees `~0.5–0.6 GiB` VRAM) or drop `CTX=128k`.
 
 ---
 
 ## DFlash2 drafter quantization
 
-The [30 December tlwu tests](../notes/quick-speed.md#experimental-nemochonk-with-tlwu-dflash2--30-december-2026) cover experimental 512k and 256k configurations with two slots. The `DRAFT=dflash2` instructions below use TensorFold.
+The app’s presets use [tlwu’s drafter](https://huggingface.co/parth-thakre/NemoChonk-Nano-95B-A7B-DFlash2-tlwu-EXL3-4.0bpw), with `DRAFT=dflash2-tlwu` in the container. It leaves the most VRAM free at long context, which is [how 512k fits](../notes/quick-speed.md#how-we-got-to-512k). See the [preset results](../notes/quick-speed.md#library-presets-with-tlwu-dflash2). The `DRAFT=dflash2` instructions below use TensorFold.
 
-Default `MTP dyn3` needs no extra download and is the best all-rounder across coding, reasoning, prose, and 2-slot batching. For **structured JSON and tool-calling**, [TensorFold/NemoChonk-Nano-95B-A7B-DFlash2](https://huggingface.co/TensorFold/NemoChonk-Nano-95B-A7B-DFlash2) drafts multi-token syntax in one shot — and quantizing the `1.84 GB` BF16 drafter to **4.0 bpw EXL3** locally makes it both smaller and **19.6% faster** with zero acceptance loss:
+The standalone default, `MTP dyn3`, needs no extra download and is the best all-rounder across coding, reasoning, prose, and 2-slot batching. For **structured JSON and tool-calling**, [TensorFold/NemoChonk-Nano-95B-A7B-DFlash2](https://huggingface.co/TensorFold/NemoChonk-Nano-95B-A7B-DFlash2) drafts multi-token syntax in one shot — and quantizing the `1.84 GB` BF16 drafter to **4.0 bpw EXL3** locally makes it both smaller and **19.6% faster** with zero acceptance loss:
 
 ```bash
 setup/download_models.sh nemochonk-draft    # 1.84 GB BF16 drafter
@@ -190,4 +198,4 @@ Going much past `~130 tok/s` solo on this 95B model requires either `>24 GB` VRA
 
 - **Model:** [mistralai/NemoChonk-Nano-95B-A7B-Preview](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview) (Mistral AI, [Mistral 5 Ecosystem Open-Weight License](../serve/templates/LICENSE.nemochonk-mistral5)).
 - **EXL3 quant:** [turboderp/NemoChonk-Nano-95B-A7B-Preview-exl3](https://huggingface.co/turboderp/NemoChonk-Nano-95B-A7B-Preview-exl3) (`SC2.60bpw`, `e92fe3db`).
-- **DFlash2 drafter:** [TensorFold/NemoChonk-Nano-95B-A7B-DFlash2](https://huggingface.co/TensorFold/NemoChonk-Nano-95B-A7B-DFlash2) (`58774b4a`).
+- **DFlash2 drafter:** [TensorFold/NemoChonk-Nano-95B-A7B-DFlash2](https://huggingface.co/TensorFold/NemoChonk-Nano-95B-A7B-DFlash2) (`58774b4a`) and [tlwu/NemoChonk-Nano-95B-A7B-DFlash2](https://huggingface.co/tlwu/NemoChonk-Nano-95B-A7B-DFlash2) (`9ab9d4a`).

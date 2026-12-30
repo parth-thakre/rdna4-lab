@@ -200,37 +200,38 @@
       "id": "nemochonk-256k",
       "name": "NemoChonk Nano 95B",
       "tagline": "Highest quality; close other apps first",
-      "context": 261888,
+      "context": 524032,
       "slots": 2,
       "vision": true,
       "tools": true,
       "min_ram_gb": 32,
-      "download_gb": 34.1,
-      "speed_tps": 120.6,
-      "vram_peak_mib": 16136,
+      "download_gb": 34.6,
+      "speed_tps": 101.0,
+      "vram_peak_mib": 15221,
       "served_model": "NemoChonk-Nano-95B-A7B-EXL3-SC2.60bpw",
       "container_model": "nemochonk",
       "env": {"MODEL": "nemochonk", "EXL3_DESKTOP": "0"},
-      "container_defaults": {"SPLIT": "380", "CHUNK": "12288"},
+      "container_defaults": {"CTX": "256k", "SPLIT": "380", "CHUNK": "12288", "DRAFT": "mtp"},
       "requires": {"ram_gib": 28, "available_gib": 25.2, "avx2": true},
       "modes": {
-        "desktop": {"direct_tps": 136.2, "prefill_tps": 2781, "max_held_mib": 2048, "fit": "tight", "available_gib": 27, "env": {"CTX": "192k", "SPLIT": "400", "CHUNK": "4096", "EXL3_DESKTOP": "1"}, "context": 196352, "speed_tps": 114.1, "note": "Two slots share 192k. Leaves 2 GiB for desktop apps. Needs more free RAM than most 32 GB computers have, so close RAM-heavy apps first."},
-        "full_gpu": {"direct_tps": 126.4, "prefill_tps": 2955, "max_held_mib": 100, "fit": "tight", "env": {"SPLIT": "368", "CHUNK": "8192"}, "note": "Keeps 368 of 512 experts per layer in RAM with 8,192-token prefill chunks (~660 MB less host RAM) and fills the card, so keep other apps closed"}
+        "desktop": {"direct_tps": 126.4, "prefill_tps": 2635, "max_held_mib": 2048, "fit": "tight", "available_gib": 27, "env": {"CTX": "256k", "SPLIT": "400", "CHUNK": "4096", "DRAFT": "dflash2-tlwu", "EXL3_DESKTOP": "1"}, "other_drafter": {"CTX": "192k"}, "context": 261888, "speed_tps": 106.3, "note": "Two slots share 256k. Leaves 2 GiB for desktop apps. Needs more free RAM than most 32 GB computers have, so close RAM-heavy apps first."},
+        "full_gpu": {"direct_tps": 143.7, "prefill_tps": 3088, "max_held_mib": 100, "fit": "tight", "available_gib": 27, "env": {"CTX": "512k", "SPLIT": "400", "CHUNK": "8192", "DRAFT": "dflash2-tlwu"}, "other_drafter": {"available_gib": 25.2}, "note": "Two slots share 512k. Keeps 400 of 512 experts per layer in RAM. Close other apps first."}
       },
       "overrides": {
         "SPLIT": {"label": "Experts per layer in RAM", "min": 352, "max": 511},
-        "CTX": {"label": "Context", "values": ["64k", "128k", "192k", "256k"]},
+        "CTX": {"label": "Context", "values": ["64k", "128k", "192k", "256k", "512k"]},
         "BATCH": {"label": "Requests at once", "min": 1, "max": 2},
         "CHUNK": {"label": "Prompt chunk size", "values": ["1024", "2048", "4096", "8192", "12288"]},
         "VISION": {"label": "Image input", "values": ["0", "1"]},
-        "DRAFT": {"label": "Speculative decoding", "values": ["mtp", "mtp-d2", "mtp-d1", "none"]}
+        "DRAFT": {"label": "Speculative decoding", "values": ["dflash2-tlwu", "mtp", "mtp-d2", "mtp-d1", "none"]}
       },
       "presets": [
-        {"id": "fast", "name": "128k context, more GPU experts", "overrides": {"CTX": "128k", "SPLIT": "352", "CHUNK": "8192"}},
+        {"id": "fast", "name": "128k context, more GPU experts", "overrides": {"CTX": "128k", "SPLIT": "352", "CHUNK": "8192", "DRAFT": "mtp"}},
         {"id": "less-ram", "name": "Disable image input", "overrides": {"VISION": "0"}}
       ],
       "files": [
-        {"dir": "NemoChonk-Nano-95B-A7B-EXL3-SC2.60bpw", "bytes": 34100000000, "marker": "turboderp/NemoChonk-Nano-95B-A7B-Preview-exl3@e92fe3db7ecb052d952d619c8f533dbe530f6a40", "needs": ["config.json"]}
+        {"dir": "NemoChonk-Nano-95B-A7B-EXL3-SC2.60bpw", "bytes": 34100000000, "marker": "turboderp/NemoChonk-Nano-95B-A7B-Preview-exl3@e92fe3db7ecb052d952d619c8f533dbe530f6a40", "needs": ["config.json"]},
+        {"dir": "draft/NemoChonk-Nano-95B-A7B-DFlash2-tlwu-EXL3-4.0bpw", "bytes": 483318000, "marker": "parth-thakre/NemoChonk-Nano-95B-A7B-DFlash2-tlwu-EXL3-4.0bpw@0eba4b8060d7861aa3da8996d17883bc0f42d80b", "needs": ["config.json"], "only_draft": "dflash2-tlwu"}
       ]
     },
     {
