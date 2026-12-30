@@ -4,7 +4,7 @@ import { $, esc, dialog, feedback, button, icon, commandBlock } from './elements
 import { models, modelTools, modelName, canUseFullGpu } from './views/models.js';
 import { createChat } from './views/chat.js';
 import { apps, defaults, connecting, preview, appName } from './views/apps.js';
-import { settings, folderList, healthTools } from './views/settings.js';
+import { settings, folderList, healthTools, updateNotice } from './views/settings.js';
 import { usage, jobs, finished, shortcuts } from './views/usage.js';
 
 const s = {
@@ -20,7 +20,7 @@ const sections = {
   activity: [['activity','Activity']],
   benchmarks: [['benchmarks','Benchmarks']],
   apps: [['apps','Integrations'], ['setup','Client setup']],
-  settings: [['settings','Diagnostics'], ['troubleshoot','Troubleshooting']]
+  settings: [['settings','Preferences'], ['troubleshoot','Troubleshooting']]
 };
 const panels = {activity:'live', benchmarks:'benchmarks', leaderboard:'leaderboard', picker:'picker', setup:'setup', troubleshoot:'troubleshoot'};
 const aliases = {live:'activity', recipes:'picker', health:'settings', fixes:'troubleshoot'};
@@ -69,7 +69,7 @@ const jobPath = id => 'jobs/' + segment(id);
 const getApp = id => s.apps.find(app => app.id === id);
 // Which tasks each button has to wait for. An app can install, and a model download, while another model starts or stops.
 const appJobs = ['_app'], modelJobs = ['_model'], runJobs = ['start_model', 'stop_model', 'pause_model'];
-const waits = {pause:runJobs, resume:runJobs, 'pause-now':[], ablation:modelJobs, start:runJobs, restart:runJobs, stop:runJobs, download:modelJobs, folder:modelJobs, configure:appJobs, connect:appJobs, saved:appJobs, 'gpu-optimizations':[], protection:[], 'stop-request':[]};
+const waits = {preference:[], updates:[], pause:runJobs, resume:runJobs, 'pause-now':[], ablation:modelJobs, start:runJobs, restart:runJobs, stop:runJobs, download:modelJobs, folder:modelJobs, configure:appJobs, connect:appJobs, saved:appJobs, 'gpu-optimizations':[], protection:[], 'stop-request':[]};
 const hasActiveJob = (kinds = ['']) => [...s.jobs.values()].some(j => !finished(j) && (!j.kind || kinds.some(k => j.kind.endsWith(k))));
 const canWrite = () => s.writable && !s.offline;
 const media = matchMedia('(prefers-color-scheme: dark)');
@@ -202,6 +202,7 @@ function render(focus = false) {
     });
   }
   if (standalone) return;
+  $('#update').innerHTML = updateNotice(s.system.desktop?.update);
   shortcuts(s);
   usage(s);
   jobs(s);
@@ -559,6 +560,8 @@ async function handle(action, id) {
       return dialog('Job logs', '<pre tabindex="0">' + esc(Array.isArray(lines) ? lines.join('\n') : lines || 'No logs yet.') + '</pre>');
     }
     case 'folder': return chooseFolder();
+    case 'preference': return send('system/desktop', {name:id, enabled:!s.system.desktop[id]});
+    case 'updates': return send('system/updates');
     case 'diagnostics': return send('diagnostics/run', {deep:id === 'deep'});
     case 'report': {
       const control = $('[data-action="report"]');
@@ -694,6 +697,12 @@ else {
   // Reading and generating are activity changes within the same ready lifecycle.
   const lifecycle = state => ['idle', 'reading', 'generating'].includes(state) ? 'ready' : state;
   subscribe('stream', {
+    update: update => {
+      if (s.system?.desktop) {
+        s.system.desktop.update = update;
+        render();
+      }
+    },
     bar: bar => {
       if (!s.system) return;
       const changed = s.bar.model?.id !== bar.model?.id || lifecycle(s.bar.state) !== lifecycle(bar.state);

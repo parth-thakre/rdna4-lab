@@ -305,6 +305,10 @@ input[role=switch]:checked::after {transform:translateX(13px)}
 .health .actions button:not(.quiet,.primary) {color:var(--ink);font-size:13px}
 .health small {margin-top:2px}
 .storage code {color:var(--ink)}
+.desktop button[aria-pressed] {min-width:54px}
+.desktop button[aria-pressed=true] {background:var(--primary);color:var(--inverse)}
+#update .line {flex-wrap:wrap}
+#update small {margin-top:3px}
 .protection .field {flex:none;width:76px}
 .protection .end {padding:8px}
 .health.protection .row {flex-wrap:nowrap}

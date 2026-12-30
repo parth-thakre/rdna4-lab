@@ -31,6 +31,7 @@ sys.path[:0] = [str(SERVE), str(REPO / "dashboard/scripts")]
 import controller  # noqa: E402
 import mock_tabby  # noqa: E402
 from companion import ApiError, CONTAINER  # noqa: E402
+from companion.desktop import Desktop, PACKAGES, release  # noqa: E402
 from companion.detect import System, choose_models_dir, list_folder  # noqa: E402
 from companion.jobs import JobFailed, Jobs  # noqa: E402
 from companion.proc import clean_env, redact, run  # noqa: E402
@@ -348,6 +349,7 @@ class ServerCase(TempCase):
     def setUp(self) -> None:
         super().setUp()
         self.bin = self.tmp / "bin"
+        write(self.bin / "notify-send", "#!/bin/sh\nexit 0\n", 0o755)
         write(self.bin / "podman", FAKE_PODMAN, 0o755)
         write(self.bin / "docker", "#!/bin/sh\nexit 1\n", 0o755)
         write(self.tmp / "recipe/container/run.sh", FAKE_RUN_SH, 0o755)
@@ -446,8 +448,47 @@ class ServerCase(TempCase):
         return dict(line.split("=", 1) for line in (self.bin / "env").read_text().splitlines() if "=" in line)
 
 
+class DesktopTest(ServerCase):
+    def test_release_links_and_versions(self):
+        for package, asset in PACKAGES.items():
+            data = {"tag_name": "companion-v1.10.0", "draft": False, "prerelease": False,
+                    "assets": [{"name": asset, "browser_download_url": "https://example.com"}]}
+            result = release(data, package, "1.9.9")
+            self.assertEqual(result["url"], f"https://github.com/parth-thakre/rdna4-lab/releases/download/companion-v1.10.0/{asset}")
+            self.assertEqual(release(data, package, "1.10.0")["status"], "current")
+            self.assertEqual(release(data, package, "1.10.0-rc1")["status"], "available")
+            for changes in ({"prerelease": True}, {"draft": True}, {"tag_name": "companion-v2.0.0-rc1"}, {"tag_name": "v3"}):
+                with self.assertRaises(ValueError):
+                    release({**data, **changes}, package)
+
+    def test_login_entry(self):
+        d = self.state.desktop
+        d.entry = self.tmp / "config/autostart/exl3-companion.desktop"
+        d.command = str(self.tmp / "Lab 100%.AppImage")
+        def set_pref(name, enabled, status=200):
+            return self.post("/api/system/desktop", {"name": name, "enabled": enabled}, status)
+        self.assertFalse(any(d.view()[k] for k in ("login", "restore", "idle")))
+        set_pref("restore", True, 409)
+        self.assertTrue(set_pref("login", True)["login"])
+        self.assertIn('Lab 100%%.AppImage" login', d.entry.read_text())
+        self.assertTrue(set_pref("restore", True)["restore"])
+        self.assertFalse(set_pref("login", False)["restore"])
+        self.assertFalse(d.entry.exists())
+        write(d.entry, "mine")
+        set_pref("login", True, 409)
+        set_pref("login", False, 409)
+        self.assertEqual(d.entry.read_text(), "mine")
+
+    def test_notifications(self):
+        with mock.patch("companion.desktop.GameHook.tell") as tell:
+            for kind, state in [("download_model", "succeeded"), ("start_model", "succeeded"),
+                                ("start_model", "failed"), ("start_model", "cancelled"), ("stop_model", "succeeded")]:
+                Desktop.finished(SimpleNamespace(kind=kind, state=state, message=kind))
+            self.assertEqual([call.args[0] for call in tell.call_args_list], ["download_model", "start_model", "Model start failed"])
+
+
 class SecurityTest(ServerCase):
-    CHANGES = ("/api/models/glimmer-256k/ablation", "/api/system/onboarding", "/api/models/qwen4-256k/start", "/api/models/stop",
+    CHANGES = ("/api/system/desktop", "/api/system/updates", "/api/models/glimmer-256k/ablation", "/api/system/onboarding", "/api/models/qwen4-256k/start", "/api/models/stop",
                "/api/models/pause", "/api/models/resume", "/api/game/start", "/api/apps/open-webui/install", "/api/system/launch-code",
                "/api/protection", "/api/system/gpu-optimizations", "/api/requests/req-0123456789ab/stop")
 
@@ -968,9 +1009,11 @@ class PauseTest(ServerCase):
         self.start_model("qwen4-256k")
         with mock.patch.object(self.state.store, "set", side_effect=OSError(28, "No space left on device")):
             self.assertEqual(self.pause()["state"], "failed")
+        write(self.bin / "notify-send", "#!/bin/sh\nexit 0\n", 0o755)
         write(self.bin / "podman", FAKE_PODMAN.replace("rm) rm -f", "rm) exit 1; rm -f"), 0o755)
         self.assertEqual(self.pause()["state"], "failed")
         self.assertEqual((self.get("/api/models")["active"]["state"], self.state.models.gate.reason), ("ready", None))
+        write(self.bin / "notify-send", "#!/bin/sh\nexit 0\n", 0o755)
         write(self.bin / "podman", FAKE_PODMAN, 0o755)
         self.assertEqual(self.pause()["state"], "succeeded")
         with mock.patch.object(self.state.models, "_run_script", side_effect=JobFailed("no memory")):
@@ -1000,7 +1043,7 @@ class PauseTest(ServerCase):
         self.assertEqual(json.loads(self.request("POST", "/api/game/start", {}, **hook)[2]), {"paused": False})
         self.start_model("qwen4-256k")
         self.assertEqual(json.loads(self.request("POST", "/api/game/start", {}, **hook)[2]), {"paused": True})
-        self.assertEqual(notices(), "")
+        self.assertNotIn("is paused", notices())
         self.request("POST", "/api/game/end", {}, **hook)
         self.wait_for(lambda: "Qwen4 35B is paused Full GPU · 256k context · 4 slots" in notices())
         self.wait_for(lambda: not [t for t in threading.enumerate() if t.name == "game-resume"])

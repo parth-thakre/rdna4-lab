@@ -595,7 +595,7 @@ class Models:
             card, expected = self.model_card(), profile.expected(mode, env)
             able = {k: card[k] if card.get(k) is not None else expected[k] for k in expected}
             self.store.set(
-                engine=engine, paused=None, last_start={"profile_id": profile.id, "mode": launch_mode, "env": {k: v for k, v in env.items() if k != "IMAGE"}, **able, "at": tabby_telemetry.utc_now_iso(),
+                engine=engine, paused=None, restore_allowed=True, last_start={"profile_id": profile.id, "mode": launch_mode, "env": {k: v for k, v in env.items() if k != "IMAGE"}, **able, "at": tabby_telemetry.utc_now_iso(),
                             "job": job.id, "agreed": accepted},
             )
             try:
@@ -634,6 +634,7 @@ class Models:
 
         def work(job: Job) -> None:
             job.update(phase="checking", message="Stopping the model")
+            self.store.set(restore_allowed=False)
             self._remove_server(job, engine, c["id"])
             self.store.set(paused=None)
 
@@ -739,7 +740,7 @@ class Models:
                 job.update(phase="pausing", message="Freeing the graphics card")
                 self.gate.cut(self._paused_message(profile.name))
                 try:
-                    self.store.set(paused=saved)  # first: it mustn't stop without a way back
+                    self.store.set(paused=saved, restore_allowed=False)  # first: it mustn't stop without a way back
                 except OSError as exc:
                     raise JobFailed(f"The settings couldn't be saved, so the model keeps running: {exc.strerror}", "internal") from exc
                 try:
@@ -813,6 +814,21 @@ class Models:
             return image == f"{pins['IMAGE_REPO']}@{pins['IMAGE_DIGEST']}"
         except (OSError, KeyError):
             return True
+
+    def restore(self) -> None:
+        """Login never replaces a server, downloads weights or answers a confirmation."""
+        last = self.store.get("last_start")
+        if not last or not self.store.get("restore_allowed") or self.store.get("paused"):
+            return
+        profile = self.catalog.get(last["profile_id"])
+        if not profile or not profile.downloaded(self.models_dir, last["env"]):
+            return
+        self.state.poll_status_once()
+        if not self._is_up(max_age=0):
+            try:
+                self._launch(profile, last["mode"], {}, [], last)
+            except ApiError as exc:
+                self.state.games.tell(f"Couldn't restore {profile.name}", str(exc))
 
     def resume(self, body: dict[str, Any]) -> Job:
         confirmed = confirm_list(body)

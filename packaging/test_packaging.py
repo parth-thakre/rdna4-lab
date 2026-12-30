@@ -164,6 +164,13 @@ class Open(CommandCase):
         self.assertRegex(result.stdout, r"Service: +not running")
         self.assertIn("isn't running", self.ok("stop"))
 
+    def test_login_runs_in_background(self) -> None:
+        self.ok("login")
+        self.assertTrue(self.get()["companion"])
+        self.assertEqual(self.calls("xdg-open"), [])
+        self.assertIn("login-daemon", self.calls("systemd-run")[0])
+        self.ok("stop")
+
     def test_the_state_folder_is_private(self) -> None:
         self.state.mkdir(parents=True)
         self.state.chmod(0o755)

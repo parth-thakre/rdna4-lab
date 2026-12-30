@@ -39,6 +39,27 @@ function protection({limits: saved, ranges}, draft) {
     </form>`;
 }
 export const healthTools = () => `<div class="actions">${mutate('diagnostics', 'Check setup', 'basic')}${mutate('diagnostics', 'Deep check', 'deep')}</div>`;
+export function updateNotice(update) {
+  if (update?.status !== 'available') return '';
+  const help = update.package === 'AppImage' ? 'Download the new AppImage, quit the app and replace the old file at the same path.'
+    : update.package === 'release' ? 'Choose your Linux package on GitHub.'
+    : 'Open the downloaded .' + update.package + ' in your software installer, then reopen RDNA4 Lab.';
+  return `<div class="notice line"><div>RDNA4 Lab ${esc(update.version)} is available<small>${esc(help)}</small></div>
+    <a class="button primary" target="_blank" rel="noopener noreferrer" href="${esc(update.url)}">Update ${icon('external')}</a></div>`;
+}
+function desktop(d) {
+  if (!d) return '';
+  const toggle = (name, text, help) => `<div class="line row"><div>${text}<small>${help}</small></div>
+    <button type="button" data-write disabled data-action="preference" data-id="${name}"
+      aria-label="${text}" aria-pressed="${!!d[name]}">${d[name] ? 'On' : 'Off'}</button></div>`;
+  const status = {current:'Up to date', checking:'Checking for updates…', offline:'Couldn’t check for updates', manual:'Source checkout'};
+  return `<section class="health desktop"><h2>Desktop</h2>
+    ${toggle('idle', 'Free memory after 15 minutes of inactivity', 'The next request reloads the model. Stop and Pause keep it off.')}
+    ${d.login_supported ? toggle('login', 'Start at login', 'Run RDNA4 Lab in the background without opening a browser.') : ''}
+    ${d.login ? toggle('restore', 'Restore the last model at login', 'Only if you left it running and its files are still here.') : ''}
+    <div class="line row"><div>RDNA4 Lab ${esc(d.installed)}<small>${status[d.update.status] || 'Update available'}</small></div>
+      ${d.update.status === 'available' ? '' : mutate('updates', 'Check for updates')}</div></section>`;
+}
 export function settings(s) {
   const {storage, blockers = [], gpu, cpu} = s.system;
   const rows = s.report?.checks || [];
@@ -66,6 +87,7 @@ export function settings(s) {
           : `<span>Off</span>${mutate('phone','Turn on with Tailscale','on')}`}
       </div>
     </section>`}
+    ${desktop(s.system.desktop)}
     ${protection(s.protection, s.limitDraft)}
     <section class="health">
       <div class="line"><h2>System health ${overall ? badge(overall[0]) : ''}</h2>

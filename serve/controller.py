@@ -63,6 +63,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tabby_telemetry  # noqa: E402
 from companion import MODEL_ALIAS, ApiError  # noqa: E402
 from companion.apps import Apps  # noqa: E402
+from companion.desktop import PACKAGES, Desktop  # noqa: E402
 from companion.detect import System, choose_models_dir, list_folder  # noqa: E402
 from companion.diagnostics import Diagnostics  # noqa: E402
 from companion.jobs import FINISHED, JobFailed, Jobs  # noqa: E402
@@ -104,6 +105,9 @@ class CompanionState(tabby_telemetry.TelemetryState):
         self.models = Models(self, self.store, self.jobs, self.system, Catalog(), args.recipe, args.models_dir)
         self.apps = Apps(self.store, self.models)
         self.phone = PhoneAccess(self, PhoneHandler)
+        self.desktop = Desktop(self.store, args.desktop_command, args.package)
+        self.login = args.login
+        self.jobs.on_finish = self.desktop.finished
         self.games = GameHook(self.models, self.store.root)
         self.diagnostics = Diagnostics(self.models, self.apps, 0)  # the port is known once the server listens
         self._bar_thread: threading.Thread | None = None
@@ -136,6 +140,10 @@ class CompanionState(tabby_telemetry.TelemetryState):
         super().start()
         self._bar_thread = threading.Thread(target=self._bar_loop, name="usage-bar", daemon=True)
         self._bar_thread.start()
+        if self.desktop.package in PACKAGES:
+            threading.Thread(target=self.desktop.watch, args=(self,), name="updates", daemon=True).start()
+        if self.login and self.desktop.login_enabled() and self.store.get("restore"):
+            threading.Thread(target=self.models.restore, name="restore-model", daemon=True).start()
         threading.Thread(target=self.apps.resume, name="resume-apps", daemon=True).start()
 
     def stop(self) -> None:
@@ -455,7 +463,13 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
         return auth
 
     def get_detect(self, query: dict[str, list[str]]) -> Any:
-        return self.state.models.detect(refresh=query.get("refresh") == ["1"])
+        return {**self.state.models.detect(refresh=query.get("refresh") == ["1"]), "desktop": self.state.desktop.view()}
+
+    def post_desktop(self, body, query):
+        return self.state.desktop.preference(body)
+
+    def post_updates(self, body, query):
+        return self.state.desktop.check()
 
     def get_folders(self, query: dict[str, list[str]]) -> Any:
         # It lists folder names from the whole disk, which other local users and containers shouldn't get from us
@@ -738,6 +752,8 @@ ROUTES: list[Route] = [
         ("POST", r"/api/system/launch-code", H.post_launch_code),
         ("POST", r"/api/system/redeem", H.post_redeem),
         ("GET", r"/api/system/detect", H.get_detect),
+        ("POST", r"/api/system/desktop", H.post_desktop),
+        ("POST", r"/api/system/updates", H.post_updates),
         ("GET", r"/api/system/folders", H.get_folders),
         ("POST", r"/api/system/phone", H.post_phone),
         ("POST", r"/api/system/onboarding", H.post_onboarding),
@@ -779,6 +795,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--state-dir", default=tabby_telemetry.DEFAULT_LOG_DIR, help="settings and logs (default: %(default)s)")
     p.add_argument("--models-dir", default=None, help="where models are stored (default: the one chosen in the page)")
     p.add_argument("--no-browser", action="store_true", help="don't open the page")
+    p.add_argument("--desktop-command", help=argparse.SUPPRESS)
+    p.add_argument("--login", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--package", choices=["source", *PACKAGES], default="source", help=argparse.SUPPRESS)
     p.add_argument("--recipe", type=Path, default=RECIPE, help=argparse.SUPPRESS)  # for tests
     args = p.parse_args(argv)
     try:

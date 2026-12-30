@@ -177,6 +177,7 @@ class Jobs:
         self._lock = threading.Lock()
         self._jobs: dict[str, Job] = {}
         self._history = self._load()
+        self.on_finish: Callable[[Job], None] = lambda job: None
 
     def _load(self) -> list[dict[str, Any]]:
         """Finished jobs from earlier runs. One that was still running was cut off with the controller."""
@@ -261,6 +262,7 @@ class Jobs:
             finally:
                 job.finish("failed", "Something went wrong")  # only if none of the above could
                 self._save(job)
+                self.on_finish(job)
 
         try:
             threading.Thread(target=main, name=f"job-{kind}", daemon=True).start()
