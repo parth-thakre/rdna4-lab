@@ -40,7 +40,13 @@ case $rad_weights in
 esac
 if [[ $MODEL == *-wave3 ]]; then
     source "$ROOT/container/wave3/version.sh"
-    IMAGE=$WAVE3_IMAGE
+    wave3_tree() { "$CT" image inspect --format '{{index .Config.Labels "radiance.wave3.tree"}}' "$1" 2>/dev/null || true; }
+    # A local build of this source tree takes precedence. Otherwise use the published image.
+    if [[ $(wave3_tree "$WAVE3_IMAGE") == "$WAVE3_TREE" ]]; then
+        IMAGE=$WAVE3_IMAGE
+    else
+        IMAGE=$WAVE3_REPO@$WAVE3_DIGEST
+    fi
     rad_config=wave3/${rad_weights#radiance-}.yaml
     rad_id=$rad_id-wave3
 fi

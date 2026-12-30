@@ -736,7 +736,7 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
           <pre class="launch__cmd"><span aria-hidden="true">$ </span><code>${esc(cmd)}</code></pre>
           <button type="button" class="btn btn--primary launch__copy" data-copy="${esc(cmd)}" aria-label="Copy launch command"><span>Copy</span></button>
         </div>
-        <p class="launch__note">${servingFamilies()[p.family]?.local_build ? 'On Fedora 45, run <code>container/wave3/build.sh</code> once with the same container engine. ' : ''}${esc((MODE_LABELS[mode] || {}).note || '')}</p>
+        <p class="launch__note">${esc((MODE_LABELS[mode] || {}).note || '')}</p>
         ${managed ? '</details>' : `<p class="launch__next"><button type="button" class="link-btn" data-setup-profile="${esc(p.id)}">Set up a client</button><a class="link-btn" href="#activity">Open Activity</a></p>`}
       </section>`}
       <div class="insp__grid">${isRadiance(p) ? radianceRequirements(p) : vramDiagram(p)}${perfTable(p)}</div>

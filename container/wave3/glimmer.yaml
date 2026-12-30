@@ -1,4 +1,4 @@
-# Local Wave 3 image. Settings adapted from bernardolsp/rx-9070-xt-local-ai.
+# Radiance Wave 3 image. Settings adapted from bernardolsp/rx-9070-xt-local-ai.
 # Two slots share the cache. Three left less than 524288 tokens even with 512-token batches.
 server:
   no-cors: true

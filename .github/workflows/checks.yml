@@ -85,6 +85,29 @@ jobs:
           fi
           gh attestation verify "oci://$IMAGE_REPO@$IMAGE_DIGEST" --repo "$repo" \
               --source-digest "$IMAGE_COMMIT"
+      - name: The pinned Wave 3 image was built from this code
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          source container/wave3/version.sh
+          git fetch -q --depth 1 origin "$WAVE3_COMMIT"
+          git diff --exit-code "$WAVE3_COMMIT" HEAD -- container/wave3/{release.Containerfile,source.sh,NOTICE}
+          [ "$(git show "$WAVE3_COMMIT:container/wave3/version.sh" | grep ^WAVE3_TREE=)" = "WAVE3_TREE=$WAVE3_TREE" ]
+          run_of() {
+            gh attestation verify "oci://$WAVE3_REPO@$1" --repo parth-thakre/rdna4-lab --source-digest "$WAVE3_COMMIT" \
+                --signer-workflow parth-thakre/rdna4-lab/.github/workflows/container.yml --format json |
+                jq -er '.[0].verificationResult.signature.certificate.runInvocationURI'
+          }
+          labels() { skopeo inspect --config "docker://$WAVE3_REPO@$1" | jq '.config.Labels'; }
+          # The sources must come from the run that built the image. A rebuild can hold other package versions.
+          run=$(run_of "$WAVE3_DIGEST")
+          sources_run=$(run_of "$WAVE3_SOURCES")
+          [ "$run" = "$sources_run" ]
+          # Both are attested alike, so check which is which
+          labels "$WAVE3_DIGEST" | jq -e --arg tree "$WAVE3_TREE" --arg commit "$WAVE3_COMMIT" '
+              .["radiance.wave3.tree"] == $tree and .["radiance.gpu-targets"] == "gfx1201"
+              and .["org.opencontainers.image.revision"] == $commit'
+          labels "$WAVE3_SOURCES" | jq -e '.["org.opencontainers.image.title"] | startswith("Library sources")'
   latest:
     if: github.event_name == 'push' && github.repository == 'parth-thakre/rdna4-lab'
     needs: image

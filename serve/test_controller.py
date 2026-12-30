@@ -305,7 +305,6 @@ here=$(dirname "$0"); echo "$*" >> "$here/calls"
 case $1 in
     --version) echo "podman version 6.2.1" ;;
     info) echo crun ;;
-    image) cat "$here/image-tree" ;;
     inspect) [ -f "$here/container.json" ] && cat "$here/container.json" ;;
     ps) echo '[]' ;;
     logs) echo "Using draft model: x" ;;
@@ -520,20 +519,9 @@ class SecurityTest(ServerCase):
 
 
 class ControllerSmokeTest(ServerCase):
-    def test_wave3_needs_matching_local_image(self) -> None:
-        version = (REPO / "container/wave3/version.sh").read_text()
-        write(self.tmp / "recipe/container/wave3/version.sh", version)
-
-        def modes():
-            rows = self.get("/api/models")["models"]
-            return [row["modes"]["full_gpu"] for row in rows if "wave3" in row["id"]]
-
-        write(self.bin / "image-tree", "other build")
-        blocked = modes()
-        self.assertEqual(len(blocked), 2)
-        self.assertTrue(all(m["fit"] == "none" and "container/wave3/build.sh" in m["fit_reason"] for m in blocked))
-        write(self.bin / "image-tree", version.split("WAVE3_TREE=")[1].strip())
-        ready = modes()
+    def test_wave3_needs_no_local_build(self) -> None:
+        rows = self.get("/api/models")["models"]
+        ready = [row["modes"]["full_gpu"] for row in rows if "wave3" in row["id"]]
         self.assertEqual(sorted(m["slots"] for m in ready), [1, 2])
         self.assertEqual(sorted(m["draft"] for m in ready), ["dflash2", "mtp"])
         self.assertTrue(all(m["fit"] == "tight" and m["vision"] and m["context"] == 524288 for m in ready))

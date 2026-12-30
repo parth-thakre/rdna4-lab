@@ -107,22 +107,6 @@ class Models:
     def engine(self, refresh: bool = False) -> dict[str, Any]:
         return self.system.engine(self.store.get("engine"), refresh)
 
-    def _wave3_issue(self) -> str | None:
-        """Both local recipes require the same source tree in the selected runtime."""
-        engine = self.engine()["selected"]
-        if not engine:
-            return "Choose a container engine before building Wave 3"
-        try:
-            lines = (self.recipe / "container/wave3/version.sh").read_text().splitlines()
-            pins = dict(line.split("=", 1) for line in lines if line.startswith("WAVE3_"))
-            image, tree = pins["WAVE3_IMAGE"], pins["WAVE3_TREE"]
-        except (OSError, KeyError, ValueError):
-            return "This checkout is missing the Wave 3 build files"
-        code, out, _ = run([engine, "image", "inspect", "--format", '{{index .Config.Labels "radiance.wave3.tree"}}', image])
-        if code or out.strip() != tree:
-            return f"Build Wave 3 once from the repository on Fedora 45 with CT={engine} container/wave3/build.sh"
-        return None
-
     def container(self, max_age: float = CONTAINER_TTL_S) -> dict[str, Any] | None:
         """The model's container, as the engine reports it."""
         with self._lock:
@@ -401,14 +385,11 @@ class Models:
         recommendation = self.catalog.recommend(m)
         default, best = recommendation["mode"], recommendation["profile_id"]
         folder = self.models_dir
-        wave3_issue = self._wave3_issue()
         rows = []
         for p in self.catalog.profiles:
             modes = {}
             for mode in MODES:
                 recipe, fit = p.recipe(mode), p.fit(m, self.catalog.card_mib, mode)
-                if wave3_issue and fit["fit"] != "none" and p["container_model"].endswith("-wave3"):
-                    fit = {"fit": "none", "reason": wave3_issue}
                 modes[mode] = {
                     "supported": recipe["fit"] != "none", "fit": fit["fit"], "fit_reason": fit["reason"],
                     **{k: recipe[k] for k in ("context", "slots", "speed_tps", "env", "note")},

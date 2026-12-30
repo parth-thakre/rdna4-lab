@@ -54,7 +54,7 @@ The [model table](../README.md#models) shows the shared context and number of co
 - **[Qwen4 35B-A3B EXL3](qwen4.md#sharing-the-gpu)** offloads 160 of 256 experts per layer to the CPU in Desktop headroom and 128 in Full GPU. The separate [1M preset](qwen4.md#native-1m-scaling) offloads 240, disables vision, and uses one slot.
 - **[NemoChonk Nano 95B-A7B](nemochonk.md)** uses adaptive MTP in both modes. Desktop headroom offloads 400 of 512 experts per layer, up from 368 in Full GPU. Check [available RAM](../container/README.md#host-requirements) on 32 GB machines before loading it.
 - **[Radiance 2.13.0](radiance.md#start-a-stock-recipe)** gives Qwen4 IQ4R and IQ3R, Glimmer Coder393 and Breadchonk v3 one 256k text slot each. Qwen4 and Glimmer use DFlash2. Breadchonk uses coupled MTP.
-- **[Radiance Wave 3](radiance.md#wave-3-local-build)** adds vision and 512k context using the same Glimmer and Breadchonk weights. Glimmer shares the cache across two slots. Breadchonk has one slot.
+- **[Radiance Wave 3](radiance.md#wave-3)** adds vision and 512k context using the same Glimmer and Breadchonk weights. Glimmer shares the cache across two slots. Breadchonk has one slot.
 
 In **Benchmarks**, sort the measured results by low-effort decode, direct-answer decode, prefill or KLD. Select a model name to inspect its Library presets. The view menu includes the Radiance comparison, context scaling, and the cost of leaving VRAM for your desktop.
 

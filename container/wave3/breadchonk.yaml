@@ -1,4 +1,4 @@
-# Local Wave 3 image. Settings adapted from bernardolsp/rx-9070-xt-local-ai.
+# Radiance Wave 3 image. Settings adapted from bernardolsp/rx-9070-xt-local-ai.
 # Smaller batches free space for resident experts and keep the host pool down to 19.5 GiB.
 server:
   no-cors: true

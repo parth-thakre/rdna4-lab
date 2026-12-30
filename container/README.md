@@ -10,8 +10,8 @@ Weights download once to the host and mount read-only. [Jump to launch commands]
 | [Qwen4 on Radiance](../docs/radiance.md) | `MODEL=radiance-iq4r` or `MODEL=radiance-iq3r` | 256k, 1 text slot | Bundled incoai DFlash2 |
 | [Glimmer Coder393 on Radiance](../docs/radiance.md) | `MODEL=radiance-glimmer` | 256k, 1 text slot | Bundled DFlash2 |
 | [Breadchonk v3 on Radiance](../docs/radiance.md) | `MODEL=radiance-breadchonk` | 256k, 1 text slot | Coupled MTP |
-| [Glimmer Wave 3](../docs/radiance.md#wave-3-local-build) | `MODEL=radiance-glimmer-wave3` | 512k shared, 2 slots, vision | Bundled DFlash2 |
-| [Breadchonk Wave 3](../docs/radiance.md#wave-3-local-build) | `MODEL=radiance-breadchonk-wave3` | 512k, 1 slot, vision | Adaptive MTP |
+| [Glimmer Wave 3](../docs/radiance.md#wave-3) | `MODEL=radiance-glimmer-wave3` | 512k shared, 2 slots, vision | Bundled DFlash2 |
+| [Breadchonk Wave 3](../docs/radiance.md#wave-3) | `MODEL=radiance-breadchonk-wave3` | 512k, 1 slot, vision | Adaptive MTP |
 | [NemoChonk-Nano-95B-A7B](../docs/nemochonk.md) | `MODEL=nemochonk` | 256k (or `CTX=128k SPLIT=352 CHUNK=8192`) | Built-in MTP (`dyn3 c=0.55`) or TensorFold DFlash2 |
 | [Qwen3.8-27B](../docs/models.md#qwen38-27b) | `MODEL=qwen38` or `MODEL=qwen` | 96k or 128k | inco.ai DFlash2 |
 | [Inkling 2 Mini](../docs/models.md#inkling-2-mini) | `MODEL=inkling` | 128k | inco.ai DFlash2 |
@@ -30,7 +30,7 @@ Weights download once to the host and mount read-only. [Jump to launch commands]
 - Docker or Podman.
 - The `amdgpu` kernel driver, included in current distro kernels (check that `/dev/kfd` exists).
 
-Prebuilt images need no host ROCm, compiler or Python. The optional [Wave 3 build](../docs/radiance.md#wave-3-local-build) uses the host ROCm toolchain once.
+Prebuilt images need no host ROCm, compiler or Python. That includes [Wave 3](../docs/radiance.md#wave-3), which you can also [build yourself](../docs/radiance.md#wave-3-local-build) with the host ROCm toolchain.
 
 ### Tested configurations
 
@@ -179,3 +179,8 @@ The build stage runs this repo's `setup/` scripts on AMD's ROCm 7.2.4 Ubuntu 24.
 1. Push the change and run `gh workflow run container.yml --ref <branch>`. It publishes the image under the commit's hash as its tag, with a GitHub build attestation.
 2. Smoke-test it on a GPU: `IMAGE=ghcr.io/parth-thakre/exl3-rdna4@sha256:<digest> container/run.sh`.
 3. Put the digest and the commit it was built from in `image.sh`. Keep that commit reachable (its PR is enough), since CI compares against it. After the merge, CI points `latest` at that digest.
+
+The [Wave 3 image](../docs/radiance.md#wave-3) has its own pin in [`wave3/version.sh`](wave3/version.sh):
+
+1. Push the change and run `gh workflow run container.yml --ref <branch> -f image=radiance-wave3`. It publishes the library sources first, then the image.
+2. Put both digests from the run's summary and the commit in `WAVE3_DIGEST`, `WAVE3_SOURCES` and `WAVE3_COMMIT`, then launch both Wave 3 recipes on a GPU. Remove any local build first, since it takes precedence.

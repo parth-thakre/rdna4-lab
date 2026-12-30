@@ -211,7 +211,7 @@ def main() -> None:
         check_num(p["metrics"], "code_max_batch_tps", f"{ppath}.metrics", nullable=p["max_batch_size"] == 1)
         commands = ("install", "container", "host")
         if rad:
-            commands = ("container",) if family.get("local_build") else ("install", "container")
+            commands = ("install", "container")
         for cmd_key in commands:
             if not isinstance(p["commands"].get(cmd_key), str) or not p["commands"][cmd_key].strip():
                 fail(f"{ppath} missing commands.{cmd_key}")
@@ -236,8 +236,7 @@ def main() -> None:
                 fail(f"{ppath} invalid cold prompt measurement")
             model = f"MODEL={recipe['env']['MODEL']}"
             if (set(p["commands"]) != set(commands) or p["commands"]["container"] != f"{model} container/run.sh"
-                    or bool(family.get("local_build")) != model.endswith("-wave3")
-                    or ("install" in commands and not p["commands"]["install"].endswith(f"| {model} bash"))):
+                    or not p["commands"]["install"].endswith(f"| {model} bash")):
                 fail(f"{ppath} invalid Radiance commands")
         if not isinstance(p["source"], str) or not p["source"].strip():
             fail(f"{ppath} missing source citation")

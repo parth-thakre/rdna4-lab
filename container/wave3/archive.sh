@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Save a local build once, then install it offline on another gfx1201 host.
+# Save the Wave 3 image to a file, then install it offline on another gfx1201 host.
+# Saves your local build if there is one, otherwise the published image.
 set -euo pipefail
 source "$(dirname "$0")/version.sh"
 die() { echo "$*" >&2; exit 1; }
@@ -26,10 +27,15 @@ if (image["architecture"], image["os"], labels.get("radiance.gpu-targets"),
 case ${1:-} in
     save)
         [[ $# == 2 && ! -e $2 && ! -L $2 ]] || die 'Expected a new archive filename'
-        check "$local_image"
+        source_image=$local_image
+        if ! check "$source_image" 2>/dev/null; then
+            source_image=docker://$WAVE3_REPO@$WAVE3_DIGEST
+            check "$source_image"
+        fi
+        echo "saving $source_image"
         tmp=$(mktemp -d "$(dirname "$2")/.wave3.XXXXXXXX")
         trap 'rm -rf -- "$tmp"' EXIT
-        skopeo copy "$local_image" "oci-archive:$tmp/image.tar"
+        skopeo copy "$source_image" "oci-archive:$tmp/image.tar"
         check "oci-archive:$tmp/image.tar"
         # Removable FAT/exFAT media lack hard links. Never overwrite a racing export.
         mv -Tn -- "$tmp/image.tar" "$2"

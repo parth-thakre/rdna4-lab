@@ -1,7 +1,7 @@
 # Radiance on the RX 9070 XT
 
 The stock Radiance 2.13.0 image serves one text slot with 262,144 tokens on Linux.
-[Wave 3](#wave-3-local-build) adds 512k and on-demand vision for Glimmer and Breadchonk.
+[Wave 3](#wave-3) adds 512k and on-demand vision for Glimmer and Breadchonk.
 Each file contains its own drafter. Choose **Full GPU** in RDNA4 Lab or use the matching
 `MODEL` selector in the launcher.
 
@@ -58,9 +58,64 @@ MODEL=radiance-iq4r RADIANCE_CONTROL_VECTOR=1 container/run.sh
 
 In RDNA4 Lab, choose **Start with vector**. Connected clients can select `exl3-local` for stock or `qwen4-35b-a3b:edited` for projection. Choose **Restart without vector** to unload the profile. Keep using `qwen4-35b-a3b` for stock requests. Select `qwen4-35b-a3b:edited` or send `"control_vector": true` on an individual chat request to project the residuals. No reload is needed between requests. Omit the launch flag to start without loading a vector. Only these two Radiance recipes expose the option. Glimmer's EXL3 edit targets different layers and cannot be loaded here.
 
-## Wave 3 local build
+## Wave 3
 
-Build once from a checkout with a free card. Use the same container engine and user for
+Wave 3 is Radiance 2.13.0 with [bernardolsp's RX 9070 XT patches](https://github.com/bernardolsp/rx-9070-xt-local-ai).
+It needs the same system as the stock recipes. No compiler or host ROCm is needed. The first
+launch downloads our prebuilt gfx1201 image (about 180 MB) and reuses the matching stock weights.
+
+```bash
+MODEL=radiance-glimmer-wave3 container/run.sh
+MODEL=radiance-breadchonk-wave3 container/run.sh
+```
+
+The launcher pins the image by digest and checks its source tree before replacing a server.
+Both recipes use rotated i6r KV, a 524,288-token limit and a vision encoder loaded from disk
+on demand. The launcher checks actual cache capacity at startup. Free the GPU if it falls short.
+To switch back, drop `-wave3` from the selector. The original image remains available.
+
+- [Glimmer](../container/wave3/glimmer.yaml) has two slots sharing one cache. Use one request
+  for the full context. The two-slot setting and 512-token batches leave space for that window.
+- [Breadchonk](../container/wave3/breadchonk.yaml) has one slot, adaptive MTP and a 19.5 GiB
+  expert pool. Close memory-heavy apps before launching on 32 GB RAM. Each image encode
+  reads the 3.11 GiB Pixtral encoder from disk, then releases its RAM. Expect some swapping.
+
+### What the image includes
+
+GitHub Actions builds the image from [`release.Containerfile`](../container/wave3/release.Containerfile)
+and signs it. To check where the pinned image came from, run
+
+```bash
+source container/wave3/version.sh
+gh attestation verify "oci://$WAVE3_REPO@$WAVE3_DIGEST" --repo parth-thakre/rdna4-lab \
+    --signer-workflow parth-thakre/rdna4-lab/.github/workflows/container.yml --source-digest "$WAVE3_COMMIT"
+```
+
+It holds the engine, the two model architectures these recipes use, and their runtime libraries.
+Model files and vectors stay separate. The [source script](../container/wave3/source.sh) checks the
+public Radiance v2.13.0 commit, the SHA-256 of bernardolsp's turbo, rotated KV and
+[combined Wave 3 patch](https://github.com/bernardolsp/rx-9070-xt-local-ai/tree/03840be3f9251ea748aa7364571e002e75490744/patches/radiance-wave3),
+and the final Git tree. That project's base also used Radiance PRs #1552, #1561 and #1685.
+They are absent from the public tag used here. The script adjusts two patch contexts
+and skips the CPU-tail trellis test because its API is missing. Breadchonk runs with
+`RADIANCE_CPU_TAIL=0` and omits the unavailable `checkpoint-inside` option.
+
+**Licenses.** Radiance and the bundled pull requests are Apache-2.0. bernardolsp
+[licensed the patches](https://github.com/bernardolsp/rx-9070-xt-local-ai/issues/3#issuecomment-8190886917)
+under MIT-0 or Apache-2.0, including the commit we pin, and agreed to prebuilt binaries. FFmpeg is
+built without its GPL parts, under LGPL 2.1 or later. `/usr/share/doc/THIRD-PARTY` in the image lists
+every component with its license and credits. The FFmpeg and Ubuntu library sources are published beside
+the image, at the digest `WAVE3_SOURCES` in [`version.sh`](../container/wave3/version.sh). Radiance's server also contains prompt text from
+Liquid AI's d1. Its [license](https://git.radiance.stilldeadco.de/radiance/radiance-ro/src/tag/v2.13.0/core/server/adapters/LICENSE.lfm)
+does not cover commercial use by legal entities with USD 10 million or more in annual revenue. These recipes don't use that text.
+
+### Wave 3 local build
+
+Building it yourself is optional. A local build of the expected source takes precedence over the
+published image. Remove it with `podman rmi localhost/radiance-wave3:2.13.0-gfx1201` (or `docker rmi`)
+to go back.
+
+Build from a checkout with a free card. Use the same container engine and user for
 the build and launch. On this Fedora 45 machine the build uses the system ROCm 7.2.2
 development tools, Clang, GCC, CMake, Ninja, Git, curl, pkg-config and FFmpeg development
 files. If only RPM Fusion's `ffmpeg-libs` is installed, the script downloads the matching
@@ -71,27 +126,16 @@ selected via `HIP_VISIBLE_DEVICES`.
 
 ```bash
 CT=podman container/wave3/build.sh
-
-# Choose one after the build
-CT=podman MODEL=radiance-glimmer-wave3 container/run.sh
-CT=podman MODEL=radiance-breadchonk-wave3 container/run.sh
 ```
 
-The launcher verifies the local image's source tree before replacing a server. It reuses
-the corresponding stock weight, lock and download marker. Both recipes use rotated i6r KV,
-a 524,288-token limit and a vision encoder loaded from disk on demand. The launcher checks
-actual cache capacity at startup. Free the GPU if it falls short. To switch back, drop
-`-wave3` from the selector. The original image remains available.
+The [image builder](../container/wave3/image.sh) copies runtime libraries from your system, which can
+include a GPL FFmpeg build. Keep that image for your own machines. Share the published one instead.
 
-- [Glimmer](../container/wave3/glimmer.yaml) has two slots sharing one cache. Use one request
-  for the full context. The two-slot setting and 512-token batches leave space for that window.
-- [Breadchonk](../container/wave3/breadchonk.yaml) has one slot, adaptive MTP and a 19.5 GiB
-  expert pool. Close memory-heavy apps before launching on 32 GB RAM. Each image encode
-  reads the 3.11 GiB Pixtral encoder from disk, then releases its RAM. Expect some swapping.
+### Move the image offline
 
-### Move a prebuilt image offline
-
-One Linux x86-64 gfx1201 image serves both Wave 3 recipes. With Skopeo and Python 3 installed, export it on the build host and transfer the archive to the target host. Obtain the printed checksum over a trusted channel.
+One Linux x86-64 gfx1201 image serves both Wave 3 recipes. With Skopeo and Python 3 installed,
+export it on a connected host and transfer the archive. `save` uses your local build if there is
+one, otherwise the published image. Send the printed checksum over a trusted channel.
 
 ```bash
 container/wave3/archive.sh save wave3.oci.tar
@@ -99,23 +143,9 @@ container/wave3/archive.sh save wave3.oci.tar
 container/wave3/archive.sh load wave3.oci.tar "$SHA256"
 ```
 
-The script selects a usable Docker daemon first, then Podman. Set `CT=podman` or `CT=docker` to choose explicitly. The importer checks the archive digest, platform, GPU target and patched source tree, and refuses to replace an existing image tag. The archive contains the runtime only. Model files and vectors stay separate. No public image is published by this script.
+The script selects a usable Docker daemon first, then Podman. Set `CT=podman` or `CT=docker` to choose explicitly. The importer checks the archive digest, platform, GPU target and patched source tree, and refuses to replace an existing image tag. The launcher then treats the imported image like a local build. The archive contains the runtime only. Model files and vectors stay separate.
 
 We tested export and import with Podman in a separate empty local store on the RX 9070 XT. Both Wave 3 recipes passed the startup cache check and answered a short GPU request with the imported image. The Docker transfer path has not been tested.
-
-### What the build includes
-
-The [source script](../container/wave3/source.sh) checks the public Radiance v2.13.0
-commit, the SHA-256 of bernardolsp’s turbo, rotated KV and
-[combined Wave 3 patch](https://github.com/bernardolsp/rx-9070-xt-local-ai/tree/03840be3f9251ea748aa7364571e002e75490744/patches/radiance-wave3),
-and the final Git tree. That project's base also used Radiance PRs #1552, #1561 and #1685.
-They are absent from the public tag used here. The script adjusts two patch contexts
-and skips the CPU-tail trellis test because its API is missing. Breadchonk runs with
-`RADIANCE_CPU_TAIL=0` and omits the unavailable `checkpoint-inside` option.
-
-The [image builder](../container/wave3/image.sh) packages the installed binaries, Radiance
-license and notices, and runtime libraries from the build host into a local gfx1201 image.
-Review the licenses of those libraries, including the local FFmpeg build, before redistributing.
 
 ## Use the API
 
