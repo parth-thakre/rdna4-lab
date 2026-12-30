@@ -697,25 +697,27 @@ class Models:
         with self.transition:
             if self._holding:
                 raise ApiError("busy", "The model is already being stopped or paused.")
-            self._holding = True
             pending = self._automatic
-            if pending and pending.finished:
-                pending = None
+            if not pending or pending.finished:
+                return self._begin_hold(body, stop, interrupted=False)
+            self._holding = True
         try:
-            if pending:
-                if pending.kind == "start_model":
-                    pending.cancel()
-                while not pending.done.wait(0.3):
-                    if heartbeat:
-                        heartbeat()  # keep the game hook alive through container cleanup
+            if pending.kind == "start_model":
+                pending.cancel()
+            while not pending.done.wait(0.3):
+                if heartbeat:
+                    heartbeat()  # keep the game hook alive through container cleanup
             with self.transition:
-                saved = self.paused()
-                if saved and (stop or pending or saved.get("idle")) and not self._is_up(max_age=0):
-                    return self._manual_hold(saved, stop)
-                return self._stop(body) if stop else self._pause(body)
+                return self._begin_hold(body, stop, interrupted=True)
         finally:
             with self.transition:
                 self._holding = False
+
+    def _begin_hold(self, body: dict, stop: bool, interrupted: bool) -> Job:
+        saved = self.paused()
+        if saved and (stop or interrupted or saved.get("idle")) and not self._is_up(max_age=0):
+            return self._manual_hold(saved, stop)
+        return self._stop(body) if stop else self._pause(body)
 
     def _stop(self, body: dict[str, Any]) -> Job:
         confirmed = confirm_list(body)
@@ -1013,6 +1015,8 @@ class Models:
                 self._automatic = self._launch(profile, last["mode"], {}, [], last)
                 return self._automatic
             except ApiError as exc:
+                if not saved:  # preflight refused the launch, so there is nothing to resume
+                    self.store.set(paused=None)
                 self.state.games.tell(f"Couldn't restore {profile.name}", str(exc))
 
     def resume(self, body: dict[str, Any]) -> Job:

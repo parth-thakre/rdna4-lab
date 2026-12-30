@@ -1050,6 +1050,11 @@ class PauseTest(ServerCase):
         self.wait_job(self.post("/api/models/stop")["job_id"])
         self.state.models.restore()
         self.assertFalse(self.tabby.loaded)
+        self.state.store.set(restore_allowed=True)
+        with mock.patch.object(self.state.models, "_require_engine", side_effect=ApiError("unavailable", "offline")):
+            self.state.models.restore()
+        self.assertIsNone(self.state.models.paused())
+        self.assertFalse(self.state.store.get("restore_allowed"))
 
     def test_resume_brings_back_the_same_settings(self) -> None:
         self.start_model("qwen4-256k", mode="desktop", overrides={"SPLIT": "170", "CTX": "128k", "BATCH": "2", "VISION": "0"})

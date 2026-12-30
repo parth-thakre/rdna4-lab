@@ -31,6 +31,12 @@ class File:
     allocated: int
     digest: str = ""
 
+    def unchanged(self, path: Path) -> bool:
+        try:
+            return self.read(path, self.digest) == self
+        except (OSError, ValueError, RuntimeError):
+            return False
+
     @classmethod
     def read(cls, path: Path, digest: str = "") -> File:
         st = path.lstat()
@@ -135,7 +141,7 @@ def transfer(job: Job, root: Path, plan: dict[Path, File], destination: Path | N
         stage = Path(tmp) if tmp else None
         for path, file in plan.items():
             job.check_cancelled()
-            if File.read(path, file.digest) != file:
+            if not file.unchanged(path):
                 raise JobFailed("A model file changed. Refresh storage and try again.")
             # Git uses a blob header for small files. Large files have a plain SHA-256 ETag.
             digest = hashlib.sha1(f"blob {file.size}\0".encode()) if len(file.digest) == 40 else hashlib.sha256()
@@ -178,13 +184,13 @@ def transfer(job: Job, root: Path, plan: dict[Path, File], destination: Path | N
                 for child in list(stage.iterdir()):
                     child.rename(destination / child.name)
                     placed.add(child.name)
-                if any(File.read(path) != expected for path, expected in copies.items()):
+                if any(not expected.unchanged(path) for path, expected in copies.items()):
                     raise JobFailed("A copied file changed. The originals are still in place.")
                 publish(destination)
             except Exception:
                 # Roll back only unchanged copies we placed, never a folder now open to other writers.
                 remove(destination, {path: file for path, file in copies.items()
-                                     if path.relative_to(destination).parts[0] in placed})
+                                     if path.relative_to(destination).parts[0] in placed and file.unchanged(path)})
                 raise
         try:
             remove(root, plan)
@@ -200,12 +206,12 @@ def remove(root: Path, plan: dict[Path, File]) -> None:
     moved = {}
     try:
         for path, file in plan.items():
-            if File.read(path, file.digest) != file:
+            if not file.unchanged(path):
                 raise JobFailed("A file changed during the operation.")
             staged = holding / str(len(moved))
             path.rename(staged)
             moved[path] = staged
-            if File.read(staged, file.digest) != file:
+            if not file.unchanged(staged):
                 raise JobFailed("A file changed during the operation.")
     except Exception:
         for path, staged in moved.items():
