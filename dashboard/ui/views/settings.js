@@ -57,6 +57,15 @@ export function settings(s) {
       <p class="diagnostic-help" id="gpu-help">Turn off if a model freezes or gives strange answers. It still uses the GPU and may run slower.
         Applies on the next start or restart. Resume keeps the previous settings. Radiance is unaffected.</p>
     </section>` : ''}
+    ${s.demo || !s.writable ? '' : `<section class="health">
+      <h2>Phone access</h2>
+      <p class="diagnostic-help">Devices signed in to your Tailscale account can see activity and control models until you turn this off or quit RDNA4 Lab.</p>
+      <div class="line row storage">
+        ${s.phoneURL ? `<code>${esc(s.phoneURL)}</code>
+          <div class="actions">${button('copy-command','Copy link',s.phoneURL)}${mutate('phone','Turn off','off')}</div>`
+          : `<span>Off</span>${mutate('phone','Turn on with Tailscale','on')}`}
+      </div>
+    </section>`}
     ${protection(s.protection, s.limitDraft)}
     <section class="health">
       <div class="line"><h2>System health ${overall ? badge(overall[0]) : ''}</h2>

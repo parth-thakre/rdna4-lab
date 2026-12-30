@@ -1,6 +1,6 @@
 /* RDNA4 Lab's reference tools and activity monitor. One persistent view per tool keeps
  * filters, configuration drafts and keyboard focus intact across controller refreshes. */
-export function createTools(host, {demo, standalone, baseURL, openModel}) {
+export function createTools(host, {demo, standalone, phone, baseURL, openModel}) {
   const root = host.attachShadow({mode:'open'});
   const managed = !standalone;
   const DATA_URL = './data/recipes.json';
@@ -1477,7 +1477,7 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
    * sessionStorage (ui/api.js). Sent to the companion's own /api/ and nowhere else.
    */
   function companionHeaders(base, path) {
-    if (standalone || demo || base !== location.origin || !path.startsWith('/api/')) return {};
+    if (standalone || demo || phone || base !== location.origin || !path.startsWith('/api/')) return {};
     try { const t = sessionStorage.getItem('exl3:session'); return t ? { 'X-EXL3-Token': t } : {}; } catch { return {}; }
   }
   async function apiFetch(path, opts = {}) {
@@ -2250,8 +2250,8 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
       <dl class="srvbar__facts">${bits.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>`;
     $('#lm-window').hidden = false;
     $$('[data-win]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.win === live.window)));
-    $('#lm-export-csv').hidden = demo || live.mode !== 'collector';
-    $('#lm-export-jsonl').hidden = demo || live.mode !== 'collector';
+    $('#lm-export-csv').hidden = demo || phone || live.mode !== 'collector';
+    $('#lm-export-jsonl').hidden = demo || phone || live.mode !== 'collector';
     $('#lf-run').hidden = live.mode !== 'collector';
     $('#lm-export-json').hidden = !demo && live.mode === 'collector';
     $('#lm-clear').hidden = live.mode === 'collector';
@@ -2378,7 +2378,7 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
       ? `${fmt0(rows.length)} from this page${filtered() ? ', filtered' : ''}`
       : `${fmt0(rows.length)} request${rows.length === 1 ? '' : 's'} in the last ${win().label}${filtered() ? ', filtered' : ''}${rows.length > 200 ? ', newest 200 shown' : ''}`;
     if (!rows.length) {
-      tb.innerHTML = `<tr><td colspan="9" class="tbl__empty">${filtered() ? 'No matching requests. <button type="button" class="link-btn" data-clear-filters>Clear filters</button>' : demo ? 'Start a model in Models to see simulated requests.' : live.mode === 'collector' ? 'No requests in this window. Connect a client or run a probe.' : 'No requests yet. Run a probe, or start the collector to log every harness.'}</td></tr>`;
+      tb.innerHTML = `<tr><td colspan="9" class="tbl__empty">${filtered() ? 'No matching requests. <button type="button" class="link-btn" data-clear-filters>Clear filters</button>' : demo ? 'Start a model in Models to see simulated requests.' : phone ? 'No requests in this window.' : live.mode === 'collector' ? 'No requests in this window. Connect a client or run a probe.' : 'No requests yet. Run a probe, or start the collector to log every harness.'}</td></tr>`;
       return;
     }
     tb.innerHTML = shown.map((r) => {
@@ -2785,7 +2785,7 @@ export function createTools(host, {demo, standalone, baseURL, openModel}) {
     $('#lm-clear').addEventListener('click', () => { live.probes = []; storageSet(LS_PROBES, []); renderLiveData(); toast('Probe log cleared'); });
     if (managed) {
       for (const id of ['lm-srv','lm-model-btn','conn-edit','conn-off']) $('#' + id).hidden = true;
-      $('.srvbar').hidden = demo;
+      $('.srvbar').hidden = demo || phone;
       $('#lm-gpu-note').textContent = 'GPU readings are unavailable. Check the driver and GPU access in Health.';
       $('#lm-connect').hidden = true;
     }

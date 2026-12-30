@@ -43,6 +43,14 @@ Open **Apps → Client setup** for configuration files that follow the running m
 
 </details>
 
+## Open the dashboard on your phone
+
+1. Sign in to [Tailscale](https://tailscale.com/download) with the same personal account on your Linux PC and phone. Leave RDNA4 Lab running on the PC.
+2. On the PC, open **Health → Phone access → Turn on with Tailscale**. If prompted, enable HTTPS and Serve for your tailnet.
+3. Copy the private link and open it in your phone’s browser with Tailscale connected. Use **Models** to start, switch, pause, resume or stop a model. Tap the top-right panel for GPU readings or open **Activity** from the menu for request history.
+
+Phone access is off by default. Any device signed in to that Tailscale account can use the link. The PC still runs the models. App setup, diagnostics and the inference API stay local. Select **Turn off** on the PC or quit RDNA4 Lab to disconnect phones. This leaves the model and other Tailscale shares running.
+
 ## Compare models
 
 Open **Models → Leaderboard** to compare overall scores out of 10, low-effort and direct-answer decode speeds, and prefill. The score comes from one private evaluation at low effort per quant. Speeds come from separate Full GPU tests on the RX 9070 XT. Select a model to see its presets and the speeds for each mode.

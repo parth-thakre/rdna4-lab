@@ -518,6 +518,73 @@ class SecurityTest(ServerCase):
         self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
 
 
+class PhoneTest(ServerCase):
+    def setUp(self):
+        super().setUp()
+        # Exercise the real foreground process lifetime without changing the host's Serve configuration.
+        write(self.bin / "tailscale", """#!/bin/sh
+here=$(dirname "$0")
+echo "$*" >> "$here/serve-calls"
+case "$*" in
+    'status --json') echo '{"BackendState":"Running","Self":{"DNSName":"pc.example.","UserID":1},"User":{"1":{"LoginName":"owner"}}}' ;;
+    'serve status --json') echo '{"TCP":{"8098":{}},"Foreground":{"other":{"TCP":{"8099":{}}}},"AllowFunnel":{"pc.example:8100":true}}' ;;
+    'serve --https=8101 http://127.0.0.1:'*)
+        echo "$3" > "$here/target"
+        echo "https://pc.example:8101/"
+        exec sleep 60 ;;
+    *) exit 1 ;;
+esac
+""", 0o755)
+
+    def test_owner_and_route_boundaries(self):
+        toggle = "/api/system/phone"
+        self.assertEqual(self.request("POST", toggle, {"enabled": True}, token=False)[0], 401)
+        self.assertFalse((self.bin / "serve-calls").exists())
+        with mock.patch("companion.phone.port_free", return_value=True):
+            url = self.post(toggle, {"enabled": True}, 200)["url"]
+        self.assertEqual(url, "https://pc.example:8101/")
+        self.assertEqual(self.get("/api/system/auth")["phone_url"], url)
+        port = int((self.bin / "target").read_text().split(":")[-1])
+        self.assertNotEqual(port, self.port)
+        headers = {"Host": "pc.example:8101", "Tailscale-User-Login": "owner", "X-Forwarded-Proto": "https"}
+        origin = {"Origin": url.rstrip("/")}
+
+        def phone(path, body=None, **extra):
+            with mock.patch.object(self, "port", port):
+                return self.request("GET" if body is None else "POST", path, body, {**headers, **extra}, token=False)
+
+        if os.getuid() != 0:
+            self.assertEqual(phone("/")[0], 403)  # a local client forged all the headers
+        with mock.patch("controller.root_peer", return_value=True):
+            for bad in ({"Host": "localhost"}, {"Tailscale-User-Login": None}, {"Tailscale-User-Login": "guest"},
+                        {"Tailscale-Funnel-Request": "?1"}, {"Origin": "https://other.example"}, {"X-Forwarded-Proto": "http"}):
+                self.assertEqual(phone("/api/models", **bad)[0], 403)
+            self.assertIn(b'data-runtime="phone"', phone("/")[2])
+            self.assertEqual(json.loads(phone("/api/system/auth")[2]), {"writable": True})
+            for path in ("/api/apps", "/api/system/folders", "/v1/models", "/metrics", "/admin", "/api/export.csv"):
+                self.assertEqual(phone(path)[0], 404, path)
+            for path in (toggle, "/api/system/redeem", "/api/system/launch-code", "/api/probe", "/api/protection",
+                         "/api/apps/open-webui/start", "/v1/chat/completions", "/api/diagnostics/run"):
+                self.assertEqual(phone(path, {}, **origin)[0], 404, path)
+            unrelated = self.state.jobs.start("diagnostics", None, lambda job: None, (), "Done")
+            self.assertEqual(json.loads(phone("/api/jobs")[2]), {"jobs": []})
+            self.assertEqual(phone(f"/api/jobs/{unrelated.id}/logs")[0], 404)
+            self.assertEqual(phone(f"/api/jobs/{unrelated.id}/cancel", {}, **origin)[0], 404)
+            start = "/api/models/qwen4-256k/start"
+            self.installed("qwen4-256k")
+            self.assertEqual(phone(start, {})[0], 403)
+            self.assertEqual(phone(start, {}, Origin="https://pc.example:8098")[0], 403)
+            code, _, raw = phone(start, {}, **origin)
+            self.assertEqual(code, 202, raw)
+            self.assertEqual(self.wait_job(json.loads(raw)["job_id"])["state"], "succeeded")
+            self.assertEqual(json.loads(phone("/api/usage/bar")[2])["model"]["id"], "qwen4-256k")
+            self.post(toggle, {"enabled": False}, 200)
+            with self.assertRaises(ConnectionRefusedError):
+                phone("/")
+        self.assertEqual(self.get("/api/models")["active"]["state"], "ready")
+        self.assertEqual(len((self.bin / "serve-calls").read_text().splitlines()), 3)
+
+
 class ControllerSmokeTest(ServerCase):
     def test_wave3_needs_no_local_build(self) -> None:
         rows = self.get("/api/models")["models"]
