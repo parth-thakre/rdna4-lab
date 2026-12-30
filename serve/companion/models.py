@@ -1049,7 +1049,7 @@ class Models:
                     return
                 # An update can need a new runtime, and the network can be late too
                 with self.transition:
-                    if not self._boot_wait or self.jobs.active(RUN_JOBS):
+                    if not self._boot_wait or self._holding or self.jobs.active(RUN_JOBS):
                         return
                     self.store.set(paused=saved, restore_allowed=True)
                 missing, pause = "Its runtime couldn't be downloaded", 10 * BOOT_POLL_S
@@ -1294,7 +1294,7 @@ class Models:
             return JobFailed("There isn't enough free graphics memory. Close apps that use the GPU, or choose a smaller model.", "insufficient_vram")
         if "EXL3_HOST_MEM_RESERVE_MB" in log:  # ExLlamaV3 stops before the computer runs out
             return JobFailed("There isn't enough free RAM. Close other apps or browser tabs, or choose a smaller model.", "insufficient_ram")
-        if "No space left on device" in log:
+        if "no space left on device" in log.lower():
             return JobFailed("The disk is full", "disk_full", "Free some space or choose another folder")
         damaged = re.search(r".*(Required tensor .* not found|No such file.*safetensors|extends past end of file|Truncated safetensors|too small to be a safetensors|"
             r"Invalid safetensors header|Size mismatch for).*", log)
