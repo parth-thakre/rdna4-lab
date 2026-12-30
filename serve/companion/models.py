@@ -28,7 +28,8 @@ from .storage import Library, space, transfer
 if TYPE_CHECKING:
     from controller import CompanionState
 
-MODEL_JOBS = ("storage_model", "start_model", "download_model", "stop_model", "pause_model")
+MODEL_JOBS = ("start_model", "download_model", "stop_model", "pause_model")
+STORAGE_JOBS = (*MODEL_JOBS, "storage_model")  # transfers stay local and exclude all model jobs
 RUN_JOBS = ("start_model", "stop_model", "pause_model")  # what a model that is already downloaded has to wait for
 BEFORE_REPLACING = ("checking", "pulling_image", "downloading_model", "checking_weights")  # before run.sh replaces a model
 STOPPED_ON_PURPOSE = (0, 130, 143)
@@ -107,14 +108,14 @@ class Models:
         return Path(chosen).expanduser().absolute() if chosen else Path(cache) / "exl3-rdna4/models"
 
     def set_models_dir(self, path: Path) -> None:
-        if self.jobs.active(MODEL_JOBS):
+        if self.jobs.active(STORAGE_JOBS):
             raise ApiError("busy", "Wait for the current download or start to finish first")
         self.store.set(models_dir=str(path))
         self._dir_flag = None
 
     def manage(self, body: dict, target: str | None = None) -> Job:
         """Move the library or delete a single quant, after confirming this exact set of files."""
-        if self.jobs.active(MODEL_JOBS):
+        if self.jobs.active(STORAGE_JOBS):
             raise ApiError("busy", "Wait for model tasks to finish first.")
         library = Library(self.models_dir, self.catalog)
         plan = library.plan(target)
@@ -168,7 +169,7 @@ class Models:
             except (ApiError, OSError, ValueError) as exc:
                 raise JobFailed(str(exc) or "A file changed. Refresh and try again.") from exc
 
-        return self.jobs.start("storage_model", target, work, MODEL_JOBS, done)
+        return self.jobs.start("storage_model", target, work, STORAGE_JOBS, done)
 
     def engine(self, refresh: bool = False) -> dict[str, Any]:
         return self.system.engine(self.store.get("engine"), refresh)
@@ -441,7 +442,7 @@ class Models:
             block("disk_space", "Can't write to the models folder", str(self.models_dir), "Choose another folder")
         return {
             "gpu": {**gpu, "held_mib": m["held_mib"], "held_source": m["held_source"]},
-            "ram": ram, "cpu": cpu, "storage": {**storage, **Library(self.models_dir, self.catalog).view()}, "engine": engine,
+            "ram": ram, "cpu": cpu, "storage": storage, "engine": engine,
             "recommendation": self.catalog.recommend(m),
             "blockers": blockers,
             "onboarding_complete": bool(self.store.get("onboarding_complete")),
@@ -582,7 +583,7 @@ class Models:
         if not saved and profile.backend == "tabby" and not self.store.get("gpu_optimizations"):
             env["EXL3_TUNING"] = "0"
         to_download = self._require_space(profile, env)
-        exclusive = (*RUN_JOBS, "storage_model") if profile.downloaded(self.models_dir, env) else MODEL_JOBS
+        exclusive = (*RUN_JOBS, "storage_model") if profile.downloaded(self.models_dir, env) else STORAGE_JOBS
         other = self.jobs.active(exclusive)
         if other:
             raise ApiError("busy", "Another model task is still running. Wait for it or cancel it first.", job_id=other.id)
@@ -686,7 +687,7 @@ class Models:
             self._run_script(job, "download", env, profile, engine)
             return {"profile_id": profile.id}
 
-        return self.jobs.start("download_model", profile.id, work, MODEL_JOBS, f"{profile.name} is downloaded")
+        return self.jobs.start("download_model", profile.id, work, STORAGE_JOBS, f"{profile.name} is downloaded")
 
     def stop(self, body: dict[str, Any]) -> Job:
         return self._hold(body, stop=True)
@@ -797,7 +798,7 @@ class Models:
         counters = self.state.usage.sample_fields()
         changed, self._counters = counters != self._counters, counters
         if (not self.store.get("idle") or not self.state.usage.ready or changed or self.requests_left()
-                or self.jobs.active(MODEL_JOBS)):
+                or self.jobs.active(STORAGE_JOBS)):
             self.last_activity = now
             return
         if now - self.last_activity < IDLE_S:

@@ -20,7 +20,7 @@ const sections = {
   activity: [['activity','Activity']],
   benchmarks: [['benchmarks','Benchmarks']],
   apps: [['apps','Integrations'], ['setup','Client setup']],
-  settings: [['settings','Preferences'], ['troubleshoot','Troubleshooting']]
+  settings: [['settings','Settings'], ['troubleshoot','Troubleshooting']]
 };
 const panels = {activity:'live', benchmarks:'benchmarks', leaderboard:'leaderboard', picker:'picker', setup:'setup', troubleshoot:'troubleshoot'};
 const aliases = {live:'activity', recipes:'picker', health:'settings', fixes:'troubleshoot'};

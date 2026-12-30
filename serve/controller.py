@@ -72,6 +72,7 @@ from companion.pause import GameHook  # noqa: E402
 from companion.phone import PhoneAccess, root_peer  # noqa: E402
 from companion.profiles import Catalog  # noqa: E402
 from companion.state import Sessions, Store  # noqa: E402
+from companion.storage import Library  # noqa: E402
 from companion.usage import usage_bar  # noqa: E402
 
 RECIPE = Path(__file__).resolve().parents[1]
@@ -475,7 +476,12 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
         return auth
 
     def get_detect(self, query: dict[str, list[str]]) -> Any:
-        return {**self.state.models.detect(refresh=query.get("refresh") == ["1"]), "desktop": self.state.desktop.view()}
+        models = self.state.models
+        system = models.detect(refresh=query.get("refresh") == ["1"])
+        if self.runtime == b"local":
+            system["desktop"] = self.state.desktop.view()
+            system["storage"].update(Library(models.models_dir, models.catalog).view())
+        return system
 
     def post_desktop(self, body, query):
         with self.state.models.transition:

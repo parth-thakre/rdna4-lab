@@ -120,7 +120,7 @@ class Desktop:
             update = self.check()
             state.broadcast("update", update)
             if update["status"] == "available" and update["version"] != self.store.get("notified"):
-                GameHook.tell(f"RDNA4 Lab {update['version']} is available", "Open Settings to update.")
+                GameHook.tell(f"RDNA4 Lab {update['version']} is available", "Open Health to update.")
                 self.store.set(notified=update["version"])
             state.stop_event.wait(24 * 3600 if update["status"] != "offline" else 3600)
 
