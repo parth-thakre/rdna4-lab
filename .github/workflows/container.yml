@@ -76,6 +76,8 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Let Radiance's mem_test reserve 31 GiB it never fills
+        run: sudo sysctl -w vm.overcommit_memory=1
       - name: Source tree
         run: . container/wave3/version.sh && echo "TREE=$WAVE3_TREE" >> "$GITHUB_ENV"
       # The sources go first, so the image is never up without them
