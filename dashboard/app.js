@@ -1543,13 +1543,15 @@ export function createTools(host, {demo, standalone, phone, baseURL, openModel})
    * POST /v1/chat/completions with stream:true and include_usage. Calls onEvent after every chunk.
    * Returns { text, reasoning, toolCalls, usage, finish, t0, tFirst, tLast, chunks, error }.
    */
-  async function streamChat(body, signal, onEvent, base = live.base, key = live.key) {
+  async function streamChat(body, signal, onEvent, {base, key, local} = live) {
     const out = { done: false, text: '', reasoning: '', toolCalls: [], usage: null, timings: null, finish: null, t0: performance.now(), tFirst: null, tLast: null, chunks: 0, error: null };
     let res;
     try {
       res = await fetch(`${apiBase(base)}/chat/completions`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...authHeaders(key) },
+        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream',
+          ...(local ? {'X-Client': 'RDNA4 Lab'} : authHeaders(key)) },
+        ...(local && {redirect:'error', credentials:'omit', mode:'same-origin'}),
         body: JSON.stringify({ ...body, stream: true, stream_options: { include_usage: true } }),
         signal,
         cache: 'no-store',
@@ -3345,7 +3347,7 @@ export function createTools(host, {demo, standalone, phone, baseURL, openModel})
 
       const lowEffort = c.efforts.includes('off') ? { reasoning_effort: 'off' } : {};
       push('stream', 'Streaming + usage', 'run', 'POST /v1/chat/completions, stream');
-      const s = await streamChat({ model: c.model, max_tokens: 16, temperature: 0, ...lowEffort, messages: [{ role: 'user', content: 'Reply with the single word: ready' }] }, signal, () => {}, base, key);
+      const s = await streamChat({ model: c.model, max_tokens: 16, temperature: 0, ...lowEffort, messages: [{ role: 'user', content: 'Reply with the single word: ready' }] }, signal, () => {}, {base, key});
       if (s.error) push('stream', 'Streaming + usage', 'fail', s.error);
       else if (!s.usage) push('stream', 'Streaming + usage', 'warn', 'streamed, but no usage block came back; token counters in harnesses will be empty');
       else push('stream', 'Streaming + usage', 'pass', `${fmt(s.usage.completion_tokens)} tokens, usage reported, TTFT ${fmt0(s.tFirst - s.t0)} ms`);
@@ -3353,7 +3355,7 @@ export function createTools(host, {demo, standalone, phone, baseURL, openModel})
       if (!c.tools) push('tools', 'Tool call', 'skip', 'profile has tools off');
       else {
         push('tools', 'Tool call', 'run', 'get_weather');
-        const t = await streamChat({ model: c.model, max_tokens: 400, temperature: 0, ...lowEffort, tools: [WEATHER_TOOL], tool_choice: 'auto', messages: [{ role: 'user', content: 'What is the weather in Tokyo right now? Use the tool.' }] }, signal, () => {}, base, key);
+        const t = await streamChat({ model: c.model, max_tokens: 400, temperature: 0, ...lowEffort, tools: [WEATHER_TOOL], tool_choice: 'auto', messages: [{ role: 'user', content: 'What is the weather in Tokyo right now? Use the tool.' }] }, signal, () => {}, {base, key});
         const v = t.error ? { ok: false, why: t.error } : checkToolCall(t);
         push('tools', 'Tool call', v.ok ? 'pass' : 'fail', v.ok ? `${v.call} · finish_reason ${t.finish}` : v.why);
       }
@@ -3361,7 +3363,7 @@ export function createTools(host, {demo, standalone, phone, baseURL, openModel})
       if (!c.effort) push('effort', 'reasoning_effort', 'skip', c.efforts.length ? 'server default selected' : 'no effort names measured for this model');
       else {
         push('effort', 'reasoning_effort', 'run', c.effort);
-        const e = await streamChat({ model: c.model, max_tokens: 8, temperature: 0, reasoning_effort: c.effort, messages: [{ role: 'user', content: 'Say ok.' }] }, signal, () => {}, base, key);
+        const e = await streamChat({ model: c.model, max_tokens: 8, temperature: 0, reasoning_effort: c.effort, messages: [{ role: 'user', content: 'Say ok.' }] }, signal, () => {}, {base, key});
         push('effort', 'reasoning_effort', e.error ? 'fail' : 'pass', e.error ? `${c.effort}: ${e.error}` : `"${c.effort}" accepted`);
       }
     } finally {
@@ -3764,6 +3766,12 @@ export function createTools(host, {demo, standalone, phone, baseURL, openModel})
   });
   observer.observe(host);
   return {
+    // Use the probe's SSE reader, never its configurable connection or credentials.
+    localChat(messages, signal, onEvent, maxTokens = 8192) {
+      if (demo || standalone || phone) throw new Error('Launch RDNA4 Lab to chat with a local model.');
+      return streamChat({model:'exl3-local', messages, max_tokens:maxTokens},
+        signal, onEvent, {base:location.origin, local:true});
+    },
     show(view, app) {
       requested = view;
       session = app;

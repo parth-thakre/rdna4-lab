@@ -31,6 +31,8 @@ overrides:
       - curl
       - python3 >= 3.11
       - xdg-utils
+      - poppler-utils
+      - util-linux
     recommends:
       - podman
   deb:
@@ -39,5 +41,7 @@ overrides:
       - curl
       - python3 (>= 3.11)
       - xdg-utils
+      - poppler-utils
+      - util-linux
     recommends:
       - podman | docker.io | docker-ce

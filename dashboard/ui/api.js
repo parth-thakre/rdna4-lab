@@ -11,7 +11,7 @@ export async function consumeLaunchKey() {
   const fragment = location.hash.slice(1).split(/[&#?]/);
   const params = new URLSearchParams(fragment.join('&'));
   if (!params.has('c') && !params.has('k')) return false;
-  const route = fragment.find(part => ['models','activity','benchmarks','apps','settings','setup','picker','leaderboard','troubleshoot','live'].includes(part));
+  const route = fragment.find(part => ['models','chat','activity','benchmarks','apps','settings','setup','picker','leaderboard','troubleshoot','live'].includes(part));
   history.replaceState(history.state, '', location.pathname + location.search + (route ? '#' + route : ''));
 
   const current = ++launch;
@@ -30,14 +30,16 @@ export const standalone = !demo && document.documentElement.dataset.runtime === 
 export const baseURL = (demo ? 'http://127.0.0.1:8097' : location.origin) + '/v1';
 const mock = demo ? await import('./demo.js') : null;
 
-async function request(path, body) {
+async function request(path, body, signal) {
   if (mock) return mock.request(path, body);
   const headers = {};
   if (!phone && token) headers['X-EXL3-Token'] = token;
-  if (body) headers['Content-Type'] = 'application/json';
+  const pdf = body instanceof Blob;
+  if (body) headers['Content-Type'] = pdf ? 'application/pdf' : 'application/json';
+  const timeout = AbortSignal.timeout(path.startsWith('diagnostics/') ? 120000 : 60000);
   const response = await fetch('/api/' + path, {
-    method: body ? 'POST' : 'GET', headers, body: JSON.stringify(body),
-    cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(path.startsWith('diagnostics/') ? 120000 : 60000)
+    method: body ? 'POST' : 'GET', headers, body: pdf ? body : JSON.stringify(body),
+    cache: 'no-store', redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout
   });
   const raw = await response.text();
   let data;
@@ -50,8 +52,30 @@ async function request(path, body) {
   return data;
 }
 
-export const get = path => request(path);
-export const post = (path, body = {}) => request(path, body);
+export const get = (path, signal) => request(path, undefined, signal);
+export const post = (path, body = {}, signal) => request(path, body, signal);
+// Only ask the local tokenizer for long text. Image data URLs are not prompt text.
+export async function chatBudget(messages, context, signal) {
+  const text = messages.map(m => Array.isArray(m.content)
+    ? {role:m.role, content:m.content.find(p => p.type === 'text').text} : m);
+  const length = text.reduce((n,m) => n + m.content.length, 0);
+  if (demo || !context || length < context / 4) return;
+  // TabbyAPI encodes synchronously and returns every token ID. Don't stall other chats
+  // with a multi-megabyte document far beyond the expected size of this context.
+  if (length > context * 16) throw new Error('Too much text to check at once. Try a smaller file or a new chat.');
+  const response = await fetch('/v1/messages/count_tokens', {
+    method:'POST', headers:{'Content-Type':'application/json'}, signal,
+    mode:'same-origin', credentials:'omit', redirect:'error', cache:'no-store',
+    body:JSON.stringify({model:'exl3-local', messages:text})
+  });
+  const data = response.ok && await response.json().catch(() => null);
+  const count = data?.input_tokens;
+  if (!Number.isInteger(count)) throw new Error('Could not check the chat length. Try a smaller file or a new chat.');
+  const available = context - count - 64; // leave room for template differences
+  if (available < 1) throw new Error('This chat exceeds the model’s context. Try a smaller file or a new chat.');
+  return Math.min(8192, available);
+}
+
 export const folders = path => get('system/folders?path=' + encodeURIComponent(path));
 export function subscribe(path, handlers) {
   if (mock) return mock.subscribe(path, handlers);

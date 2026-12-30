@@ -27,14 +27,7 @@ function action(s, m, selected, first = false) {
   const running = s.active?.state === 'ready';
   const current = running && s.active.id === m.id;
   const switching = current && s.active.mode && s.active.mode !== s.mode && m.modes?.[s.mode] && m.fit !== 'none';
-  if (current && !switching) {
-    if (s.phone) return '';
-    const chat = s.apps.find(app => app.id === 'open-webui');
-    if (chat?.actions?.includes('open') && chat.url) return button('open', 'Open Chat', chat.id, 'primary');
-    const step = chat?.actions?.find(a => ['start', 'install'].includes(a));
-    return step ? mutate('chat', step === 'start' ? 'Start chat' : 'Install chat', chat.id, 'primary')
-      : '<a class="button primary" href="#apps">Set up chat</a>';
-  }
+  if (current && !switching) return s.phone ? '' : '<a class="button primary" href="#chat">Open Chat</a>';
   if (s.system.blockers?.length) return s.phone ? 'Check Health on the PC' : '<a class="button" href="#settings">Health</a>';
   if (m.fit === 'none') return button('requirements', 'Requirements', m.id);
   if (switching) return `<button type="button" class="primary" data-action="start" data-id="${esc(m.id)}" data-write disabled
@@ -110,7 +103,7 @@ function recipeDetails(m, selected, running, active) {
   </div>`;
 }
 
-function modelLogo(id) {
+export function modelLogo(id) {
   const file = id.startsWith('glimmer') ? 'meta.png'
     : id.startsWith('qwen') ? 'qwen.svg'
     : id.startsWith('inkling') ? 'thinking-machines.png'

@@ -263,6 +263,7 @@ class Models:
             return {
                 **out, "id": profile.id if profile else card.get("served_model"), "state": "draining" if draining else "ready", "mode": mode,
                 "since": tabby_telemetry.epoch_ms_to_iso(snap["since_ms"]), "context": context, "slots": slots,
+                "vision": card.get("vision"),
             }
         c = self.container()
         if c and c["running"]:

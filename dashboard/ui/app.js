@@ -2,6 +2,7 @@ import { createTools } from '../app.js';
 import { consumeLaunchKey, demo, standalone, phone, baseURL, get, post, folders, subscribe, preference, openApp, copy } from './api.js';
 import { $, esc, dialog, feedback, button, icon, commandBlock } from './elements.js';
 import { models, modelTools, modelName, canUseFullGpu } from './views/models.js';
+import { createChat } from './views/chat.js';
 import { apps, defaults, connecting, preview, appName } from './views/apps.js';
 import { settings, folderList, healthTools } from './views/settings.js';
 import { usage, jobs, finished, shortcuts } from './views/usage.js';
@@ -15,6 +16,7 @@ const views = {models, apps, settings};
 const toolbars = {models:modelTools, apps:() => button('refresh','Refresh'), settings:healthTools};
 const sections = {
   models: [...(standalone ? [] : [['models','Library']]), ['leaderboard','Leaderboard'], ['picker','Recipes']],
+  ...(!phone && !standalone && {chat:[['chat','Chat']]}),
   activity: [['activity','Activity']],
   benchmarks: [['benchmarks','Benchmarks']],
   apps: [['apps','Integrations'], ['setup','Client setup']],
@@ -28,6 +30,7 @@ function route() {
   if (phone) return page === 'activity' ? 'activity' : 'models';
   if (Object.hasOwn(panels,page)) return page;
   if (standalone) return page === 'apps' ? 'setup' : page === 'settings' ? 'troubleshoot' : 'picker';
+  if (page === 'chat') return page;
   return Object.hasOwn(views,page) ? page : location.pathname.startsWith('/advanced') ? 'picker' : 'models';
 }
 const tools = createTools($('#tools'), {
@@ -39,6 +42,8 @@ const tools = createTools($('#tools'), {
     location.hash = 'models';
   }
 });
+const chat = phone || standalone ? null : createChat(s, tools, refresh);
+$('nav [href="#chat"]').hidden = !chat;
 if (phone || standalone) $('#api').hidden = true;
 if (phone) {
   for (const link of document.querySelectorAll('nav a')) link.hidden = !['#models','#activity'].includes(link.hash);
@@ -64,7 +69,7 @@ const jobPath = id => 'jobs/' + segment(id);
 const getApp = id => s.apps.find(app => app.id === id);
 // Which tasks each button has to wait for. An app can install, and a model download, while another model starts or stops.
 const appJobs = ['_app'], modelJobs = ['_model'], runJobs = ['start_model', 'stop_model', 'pause_model'];
-const waits = {pause:runJobs, resume:runJobs, 'pause-now':[], ablation:modelJobs, start:runJobs, restart:runJobs, stop:runJobs, download:modelJobs, folder:modelJobs, configure:appJobs, connect:appJobs, chat:appJobs, saved:appJobs, 'gpu-optimizations':[], protection:[], 'stop-request':[]};
+const waits = {pause:runJobs, resume:runJobs, 'pause-now':[], ablation:modelJobs, start:runJobs, restart:runJobs, stop:runJobs, download:modelJobs, folder:modelJobs, configure:appJobs, connect:appJobs, saved:appJobs, 'gpu-optimizations':[], protection:[], 'stop-request':[]};
 const hasActiveJob = (kinds = ['']) => [...s.jobs.values()].some(j => !finished(j) && (!j.kind || kinds.some(k => j.kind.endsWith(k))));
 const canWrite = () => s.writable && !s.offline;
 const media = matchMedia('(prefers-color-scheme: dark)');
@@ -137,6 +142,7 @@ matchMedia('(min-width: 760px)').addEventListener('change', ({matches}) => {
 });
 
 function controls() {
+  chat?.update();
   $('#readonly').hidden = !s.system || s.writable;
   document.querySelectorAll('[data-write]').forEach(el => {
     const action = el.dataset.action || '';
@@ -164,8 +170,9 @@ function render(focus = false) {
     `<a href="#${hash}" ${hash === view ? 'aria-current="page"' : ''}>${label}</a>`).join('');
   const panel = panels[view];
   $('#tools').hidden = !panel;
-  $('#view').hidden = !!panel;
-  $('#view').innerHTML = panel ? '' : views[view](s);
+  $('#conversation').hidden = view !== 'chat';
+  $('#view').hidden = !!panel || view === 'chat';
+  $('#view').innerHTML = views[view]?.(s) || '';
   tools.show(panel, s);
   main.querySelectorAll('details').forEach(d => { d.open = expanded.has(d.id || d.className); });
   if (focus) {
@@ -199,6 +206,7 @@ function render(focus = false) {
   usage(s);
   jobs(s);
   controls();
+  if (view === 'chat' && focus) $('#prompt').focus();
 }
 function errorMessage(e) {
   if (!dock.matches) showMonitor(false);
@@ -574,9 +582,6 @@ async function handle(action, id) {
     case 'open':
       if (demo) return dialog(appName(app), '<p>Opening local apps is disabled in demo mode.</p>');
       return openApp(app.url);
-    case 'chat':
-      location.hash = 'apps';
-      return send(appPath(id) + (app.actions.includes('start') ? '/start' : '/install'));
     case 'agent-search':
       if (!app.agent_search && !await dialog('Allow web search for local API clients?',
         '<p>Until you turn this off or quit RDNA4 Lab, clients that declare web search can send model-generated queries to ' +
