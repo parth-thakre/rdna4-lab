@@ -100,14 +100,16 @@ export function createChat(s, tools, refresh) {
     input.focus();
     log.scrollTop = log.scrollHeight;
 
+    function display(message, text = '') {
+      const follow = log.scrollHeight - log.scrollTop - log.clientHeight < 48;
+      if (text.length > content.length) content.appendData(text.slice(content.length));
+      if (status.textContent !== message) status.textContent = message;
+      if (follow) log.scrollTop = log.scrollHeight;
+    }
     function progress({text, reasoning}) {
       if (signal.aborted) return;
-      const follow = log.scrollHeight - log.scrollTop - log.clientHeight < 48;
-      if (text) {
-        content.appendData(text.slice(content.length));
-        status.textContent = '';
-      } else if (reasoning && status.textContent !== 'Thinking…') status.textContent = 'Thinking…';
-      if (follow) log.scrollTop = log.scrollHeight;
+      if (text) display('', text);
+      else if (reasoning) display('Thinking…');
     }
     try {
       // The public alias follows the server. Check it again if another tab switched between samples.
@@ -117,17 +119,23 @@ export function createChat(s, tools, refresh) {
         : await tools.localChat([...history, user], signal, progress);
       if (signal.aborted) return;
       if (result.error) throw new Error(result.error);
-      if (!result.text.trim()) throw new Error('No answer came back. Try a shorter question.');
+      if (!result.text.trim()) throw new Error(result.finish === 'length'
+        ? 'The model reached the token limit before answering.' : 'No answer came back. Try again.');
       history.push(user, {role:'assistant', content:result.text});
-      status.textContent = result.finish === 'length' ? 'Reply reached the token limit.' : '';
+      if (result.finish === 'length') display('Reply reached the token limit.');
     } catch (error) {
       if (signal.aborted) return;
-      status.textContent = 'Reply interrupted. ' + error.message;
       if (!input.value) input.value = user.content;
+      display('Reply interrupted. ' + error.message);
       refresh();
     } finally {
       if (request === controller) {
-        if (signal.aborted) status.textContent = 'Reply stopped.';
+        if (signal.aborted) {
+          // Keep the part the user saw so they can ask to continue.
+          if (content.data.trim()) history.push(user, {role:'assistant', content:content.data});
+          else if (!input.value) input.value = user.content;
+          display('Reply stopped.');
+        }
         log.removeAttribute('aria-busy');
         request = null;
         update();
