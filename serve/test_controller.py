@@ -1192,8 +1192,7 @@ class PauseTest(ServerCase):
         def no_network_yet(job, *args):
             tries.append(job)
             if len(tries) == 1:
-                job.update(phase="pulling_image")
-                raise JobFailed("couldn't pull the image")
+                raise JobFailed("Couldn't pull the image")
             run_script(job, *args)
 
         with mock.patch.object(models, "_run_script", side_effect=no_network_yet):
@@ -1207,7 +1206,10 @@ class PauseTest(ServerCase):
         boot = threading.Thread(target=models.restore_at_boot)
         boot.start()
         wait_for("/dev/kfd is missing")
-        self.assertEqual(self.request("POST", "/v1/chat/completions", self.CHAT, token=False)[0], 503)
+        self.models_dir.rename(offline)
+        code, _, raw = self.request("POST", "/v1/chat/completions", self.CHAT, token=False)
+        self.assertEqual((code, b"once the computer is ready" in raw), (503, True))
+        offline.rename(self.models_dir)
         write(kfd, "")
         boot.join(10)
         self.assertTrue(self.tabby.loaded, "a request while it waited changed nothing")

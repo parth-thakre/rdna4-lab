@@ -846,10 +846,10 @@ class Models:
                     saved = self.paused()
                     if not inference or not self.sleeping(saved) or self.jobs.active(RUN_JOBS):
                         return self._ticket()
-                    if not self.catalog.require(saved["profile_id"]).downloaded(self.models_dir, saved["env"]):
-                        return None, "The model files are missing. Check the models folder in RDNA4 Lab."
                     if self._boot_wait:
                         return None, f"{saved['name']} starts once the computer is ready. Try again in a few minutes."
+                    if not self.catalog.require(saved["profile_id"]).downloaded(self.models_dir, saved["env"]):
+                        return None, "The model files are missing. Check the models folder in RDNA4 Lab."
                     try:
                         # Consume the wake once. Failure or cancellation leaves a manual pause.
                         self.store.set(paused={**saved, "idle": False}, restore_allowed=False)
@@ -1027,16 +1027,17 @@ class Models:
         told = None
         while True:
             with self.transition:
+                if not self._boot_wait or self.jobs.active(RUN_JOBS):
+                    return
                 left = self._left_running()
                 if not left:
                     print("No model was left running, so none starts", flush=True)
-                if not self._boot_wait or not left or self.jobs.active(RUN_JOBS):
                     return
             profile, last = left
             missing, pause = self._not_ready(profile, last), BOOT_POLL_S
             if not missing:
                 with self.transition:
-                    if not self._boot_wait:
+                    if not self._boot_wait or self.jobs.active(RUN_JOBS):
                         return
                     saved, job = self.store.get("paused"), self._restore()
                 if not job:
@@ -1044,11 +1045,11 @@ class Models:
                 print(f"Starting {profile.name}, which was running before", flush=True)
                 job.done.wait()
                 print(job.message, flush=True)
-                if job.state != "failed" or job.phase != "pulling_image":
+                if job.state != "failed" or not job.message.startswith("Couldn't pull "):
                     return
                 # An update can need a new runtime, and the network can be late too
                 with self.transition:
-                    if not self._boot_wait:
+                    if not self._boot_wait or self.jobs.active(RUN_JOBS):
                         return
                     self.store.set(paused=saved, restore_allowed=True)
                 missing, pause = "Its runtime couldn't be downloaded", 10 * BOOT_POLL_S
@@ -1075,7 +1076,8 @@ class Models:
             return engine["issue"]
         if self._replaced(last):
             return None  # _restore says so
-        if not self.system.gpu()["supported"]:
+        gpu = self.system.gpu()
+        if not gpu["supported"] or not gpu["vram_total_mib"]:
             return "The graphics card isn't ready"
         try:
             here = within(5.0, lambda: profile.downloaded(self.models_dir, last["env"]), "")

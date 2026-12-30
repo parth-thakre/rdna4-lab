@@ -615,7 +615,7 @@ def boot_state() -> str:
         return f"set up by you in {BOOT_UNIT}"
     if BOOT_UNIT.read_text(encoding="utf-8").partition("\nExecStart=")[2] != boot_unit().partition("\nExecStart=")[2]:
         return "starts another copy of RDNA4 Lab. Run exl3-companion boot to change it to this one"
-    if answer("systemctl", "--user", "is-enabled", BOOT_UNIT.name) != "enabled":
+    if answer("systemctl", "--user", "is-enabled", BOOT_UNIT.name) == "disabled":
         return "off. The unit is still there, but disabled"
     return "on" if lingering() else "waits until you log in. Run exl3-companion boot to finish setting it up"
 
