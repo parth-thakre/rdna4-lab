@@ -100,15 +100,17 @@ export function createChat(s, tools, refresh) {
     input.focus();
     log.scrollTop = log.scrollHeight;
 
-    function display(message, text = '') {
+    function display(message, {text = '', restore = false} = {}) {
+      // Restoring a multiline prompt can shrink the log. Measure before resizing.
       const follow = log.scrollHeight - log.scrollTop - log.clientHeight < 48;
+      if (restore && !input.value) input.value = user.content;
       if (text.length > content.length) content.appendData(text.slice(content.length));
       if (status.textContent !== message) status.textContent = message;
       if (follow) log.scrollTop = log.scrollHeight;
     }
     function progress({text, reasoning}) {
       if (signal.aborted) return;
-      if (text) display('', text);
+      if (text) display('', {text});
       else if (reasoning) display('Thinking…');
     }
     try {
@@ -125,16 +127,15 @@ export function createChat(s, tools, refresh) {
       if (result.finish === 'length') display('Reply reached the token limit.');
     } catch (error) {
       if (signal.aborted) return;
-      if (!input.value) input.value = user.content;
-      display('Reply interrupted. ' + error.message);
+      display('Reply interrupted. ' + error.message, {restore:true});
       refresh();
     } finally {
       if (request === controller) {
         if (signal.aborted) {
           // Keep the part the user saw so they can ask to continue.
-          if (content.data.trim()) history.push(user, {role:'assistant', content:content.data});
-          else if (!input.value) input.value = user.content;
-          display('Reply stopped.');
+          const partial = content.data.trim();
+          if (partial) history.push(user, {role:'assistant', content:content.data});
+          display('Reply stopped.', {restore:!partial});
         }
         log.removeAttribute('aria-busy');
         request = null;
