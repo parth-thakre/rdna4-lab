@@ -1,5 +1,5 @@
 import { createTools } from '../app.js';
-import { consumeLaunchKey, demo, standalone, baseURL, get, post, folders, subscribe, preference, openApp, copy } from './api.js';
+import { consumeLaunchKey, demo, standalone, phone, baseURL, get, post, folders, subscribe, preference, openApp, copy } from './api.js';
 import { $, esc, dialog, feedback, button, icon, commandBlock } from './elements.js';
 import { models, modelTools, modelName, canUseFullGpu } from './views/models.js';
 import { apps, defaults, connecting, preview, appName } from './views/apps.js';
@@ -7,7 +7,7 @@ import { settings, folderList, healthTools } from './views/settings.js';
 import { usage, jobs, finished, shortcuts } from './views/usage.js';
 
 const s = {
-  theme: preference('theme') || 'system', last: demo ? null : preference('last'),
+  phone, demo, theme: preference('theme') || 'system', last: demo ? null : preference('last'),
   mode: null, jobs: new Map(), drafts: new Map(), connecting: new Map(), apps: [], models: [], bar: {},
   writable: false, offline: false, sending: false
 };
@@ -25,12 +25,13 @@ const aliases = {live:'activity', recipes:'picker', health:'settings', fixes:'tr
 function route() {
   const hash = location.hash.slice(1);
   const page = Object.hasOwn(aliases,hash) ? aliases[hash] : hash;
+  if (phone) return page === 'activity' ? 'activity' : 'models';
   if (Object.hasOwn(panels,page)) return page;
   if (standalone) return page === 'apps' ? 'setup' : page === 'settings' ? 'troubleshoot' : 'picker';
   return Object.hasOwn(views,page) ? page : location.pathname.startsWith('/advanced') ? 'picker' : 'models';
 }
 const tools = createTools($('#tools'), {
-  demo, standalone, baseURL,
+  demo, standalone, phone, baseURL,
   openModel(id) {
     if (!s.models.some(model => model.id === id)) return;
     s.browse = true;
@@ -38,8 +39,14 @@ const tools = createTools($('#tools'), {
     location.hash = 'models';
   }
 });
+if (phone || standalone) $('#api').hidden = true;
+if (phone) {
+  for (const link of document.querySelectorAll('nav a')) link.hidden = !['#models','#activity'].includes(link.hash);
+  sections.models = [['models','Library']];
+  $('.hardware').href = '#activity';
+  $('.hardware').title = 'Open Activity';
+}
 if (standalone) {
-  $('#api').hidden = true;
   $('#monitor').hidden = true;
   $('#readonly').hidden = true;
   for (const [key,items] of Object.entries(sections)) {
@@ -234,17 +241,17 @@ async function refresh(detect = false) {
   try {
     const [auth, system, catalog, list, tasks, bar, protection] = await Promise.all([
       get('system/auth'), get('system/detect' + (detect ? '?refresh=1' : '')), get('models'),
-      get('apps').catch(e => {
+      phone ? {apps:[]} : get('apps').catch(e => {
         if (![401, 404, 503].includes(e.status)) throw e;
         return {apps:[], notice:e.message};
       }),
-      get('jobs'), get('usage/bar'), get('protection')
+      get('jobs'), get('usage/bar'), phone ? null : get('protection')
     ]);
     if (current !== revision) return;
     const chat = list.apps.find(app => app.id === 'open-webui');
     s.credentials = chat?.credentials_once;
     if (chat) delete chat.credentials_once;
-    Object.assign(s, { writable: auth.writable === true, system, apps: list.apps, appNotice: list.notice,
+    Object.assign(s, { writable: auth.writable === true, phoneURL: auth.phone_url, system, apps: list.apps, appNotice: list.notice,
       modelsResponse: catalog, active: lifecycleOf(catalog.active), bar, protection });
     selectMode(s.mode ?? catalog.default_mode ?? 'desktop');
     if (s.active?.state === 'ready' && s.active.id) {
@@ -325,7 +332,7 @@ async function complete(job) {
   } else if (job.error?.action) errorMessage(job.error);
   await refresh(true);
   if (job.state === 'succeeded' && job.target === s.active?.id && s.active?.state === 'ready' &&
-      !s.system.onboarding_complete && canWrite()) {
+      !phone && !s.system.onboarding_complete && canWrite()) {
     await post('system/onboarding', {complete:true});
     s.system.onboarding_complete = true;
   }
@@ -526,6 +533,7 @@ async function handle(action, id) {
       try { await post('requests/' + segment(id) + '/stop'); }
       catch (e) { if (e.status !== 404) throw e; }
       return feedback('Request stopped');
+    case 'phone': return send('system/phone', {enabled:id === 'on'});
     case 'protection': {
       const draft = s.limitDraft;
       if (!draft) return;

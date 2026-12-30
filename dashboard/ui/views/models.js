@@ -9,7 +9,7 @@ const names = {
 export const modelName = m => names[m?.id] || m?.name || m?.id;
 const modes = {desktop:'Desktop headroom', full_gpu:'Full GPU'};
 const pick = s => s.models.find(m => m.id === s.system.recommendation?.profile_id) || s.models.find(m => m.recommended);
-const welcome = s => !s.system.onboarding_complete && !s.browse && !['ready', 'paused'].includes(s.active?.state);
+const welcome = s => !s.phone && !s.system.onboarding_complete && !s.browse && !['ready', 'paused'].includes(s.active?.state);
 
 function context(m) {
   return m.context >= 1048000 ? '1M'
@@ -28,13 +28,14 @@ function action(s, m, selected, first = false) {
   const current = running && s.active.id === m.id;
   const switching = current && s.active.mode && s.active.mode !== s.mode && m.modes?.[s.mode] && m.fit !== 'none';
   if (current && !switching) {
+    if (s.phone) return '';
     const chat = s.apps.find(app => app.id === 'open-webui');
     if (chat?.actions?.includes('open') && chat.url) return button('open', 'Open Chat', chat.id, 'primary');
     const step = chat?.actions?.find(a => ['start', 'install'].includes(a));
     return step ? mutate('chat', step === 'start' ? 'Start chat' : 'Install chat', chat.id, 'primary')
       : '<a class="button primary" href="#apps">Set up chat</a>';
   }
-  if (s.system.blockers?.length) return '<a class="button" href="#settings">Health</a>';
+  if (s.system.blockers?.length) return s.phone ? 'Check Health on the PC' : '<a class="button" href="#settings">Health</a>';
   if (m.fit === 'none') return button('requirements', 'Requirements', m.id);
   if (switching) return `<button type="button" class="primary" data-action="start" data-id="${esc(m.id)}" data-write disabled
     aria-label="Switch to ${modes[s.mode]}">Switch<span class="switch-target"> to ${s.mode === 'desktop' ? 'Desktop' : 'Full GPU'}</span></button>`;
@@ -186,6 +187,8 @@ export function models(s) {
     <h2>${label}${count ? ` <span>${items.length}</span>` : ''}</h2>
     ${items.map(m => row(s, m, featured)).join('')}
   </section>` : '';
+  if (!main.length) return s.phone ? '<p>Check Health on the PC to set up models.</p>'
+    : '<p>No profiles available. <a href="#settings">Check health</a></p>';
   const changed = running.length && s.active.mode && s.active.mode !== s.mode;
   const held = s.active?.state === 'paused' && s.models.find(m => m.id === s.active.id);
   return `${held ? `<section class="paused" aria-label="Paused model">
@@ -196,6 +199,5 @@ export function models(s) {
     ${changed ? `<p class="mode-change">Previewing ${esc(modes[s.mode])}. ${esc(modelName(running[0]))} is still running in ${esc(modes[s.active.mode])}.</p>` : ''}
     ${section('Running', running, false)}
     ${section('Downloaded', other.filter(m => m.downloaded))}
-    ${section('Available to download', other.filter(m => !m.downloaded))}
-    ${!main.length ? '<p>No profiles available. <a href="#settings">Check health</a></p>' : ''}`;
+    ${section('Available to download', other.filter(m => !m.downloaded))}`;
 }

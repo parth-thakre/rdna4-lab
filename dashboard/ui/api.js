@@ -1,4 +1,5 @@
 // Browser boundary. A native shell can replace the transport and system actions here.
+export const phone = document.documentElement.dataset.runtime === 'phone';
 const sessionKey = 'exl3:session';
 let token;
 let launch = 0;
@@ -6,6 +7,7 @@ try { localStorage.removeItem('exl3:token'); } catch { /* Remove the old persist
 try { token = sessionStorage.getItem(sessionKey); } catch { /* Read only until launched. */ }
 
 export async function consumeLaunchKey() {
+  if (phone) return false;
   const fragment = location.hash.slice(1).split(/[&#?]/);
   const params = new URLSearchParams(fragment.join('&'));
   if (!params.has('c') && !params.has('k')) return false;
@@ -23,7 +25,7 @@ export async function consumeLaunchKey() {
   return true;
 }
 
-export const demo = new URLSearchParams(location.search).get('demo') === '1';
+export const demo = !phone && new URLSearchParams(location.search).get('demo') === '1';
 export const standalone = !demo && document.documentElement.dataset.runtime === 'standalone';
 export const baseURL = (demo ? 'http://127.0.0.1:8097' : location.origin) + '/v1';
 const mock = demo ? await import('./demo.js') : null;
@@ -31,7 +33,7 @@ const mock = demo ? await import('./demo.js') : null;
 async function request(path, body) {
   if (mock) return mock.request(path, body);
   const headers = {};
-  if (token) headers['X-EXL3-Token'] = token;
+  if (!phone && token) headers['X-EXL3-Token'] = token;
   if (body) headers['Content-Type'] = 'application/json';
   const response = await fetch('/api/' + path, {
     method: body ? 'POST' : 'GET', headers, body: JSON.stringify(body),

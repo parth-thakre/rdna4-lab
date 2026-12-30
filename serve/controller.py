@@ -22,7 +22,8 @@ and the routes behind it:
   everything else    tabby_telemetry.py: its /api/* and /metrics, and the proxy to TabbyAPI
 
 Security. These routes can start containers and write files, so:
-  - It only listens on 127.0.0.1.
+  - It only listens on 127.0.0.1. Optional phone access uses a separate, restricted listener behind Tailscale Serve.
+    The checks below describe the local controller. PhoneHandler authenticates the owner through Serve instead.
   - Host must be 127.0.0.1 or localhost with our port, which stops DNS rebinding, and Origin must match when a browser
     sends one. That goes for what is proxied to TabbyAPI too. No local route sends CORS headers, so other websites can't
     read anything.
@@ -63,8 +64,9 @@ from companion.apps import Apps  # noqa: E402
 from companion.detect import System, choose_models_dir, list_folder  # noqa: E402
 from companion.diagnostics import Diagnostics  # noqa: E402
 from companion.jobs import FINISHED, JobFailed, Jobs  # noqa: E402
-from companion.models import Models  # noqa: E402
+from companion.models import MODEL_JOBS, Models  # noqa: E402
 from companion.pause import GameHook  # noqa: E402
+from companion.phone import PhoneAccess, root_peer  # noqa: E402
 from companion.profiles import Catalog  # noqa: E402
 from companion.state import Sessions, Store  # noqa: E402
 from companion.usage import usage_bar  # noqa: E402
@@ -98,6 +100,7 @@ class CompanionState(tabby_telemetry.TelemetryState):
         )
         self.models = Models(self, self.store, self.jobs, self.system, Catalog(), args.recipe, args.models_dir)
         self.apps = Apps(self.store, self.models)
+        self.phone = PhoneAccess(self, PhoneHandler)
         self.games = GameHook(self.models, self.store.root)
         self.diagnostics = Diagnostics(self.models, self.apps, 0)  # the port is known once the server listens
         self._bar_thread: threading.Thread | None = None
@@ -132,6 +135,11 @@ class CompanionState(tabby_telemetry.TelemetryState):
         self._bar_thread.start()
         threading.Thread(target=self.apps.resume, name="resume-apps", daemon=True).start()
 
+    def stop(self) -> None:
+        self.stop_event.set()
+        self.phone.change(False)
+        super().stop()
+
     def _bar_loop(self) -> None:
         while not self.stop_event.wait(1.0):
             if self.has_subscribers():
@@ -150,6 +158,7 @@ class CutOff(Exception):
 
 class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
     state: CompanionState
+    runtime = b"local"
     server_version = "EXL3Companion"
     sys_version = ""
     _answered = False
@@ -309,7 +318,7 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
             raise ApiError("not_found", f"{path} doesn't exist")
         if file == DASHBOARD_DIR / "index.html":
             # A static checkout offers the same navigation, with manual server connection.
-            data = data.replace(b'data-runtime="standalone"', b'data-runtime="local"', 1)
+            data = data.replace(b'data-runtime="standalone"', b'data-runtime="' + self.runtime + b'"', 1)
         self.send_response(200)
         self.send_header("Content-Type", CONTENT_TYPES[file.suffix])
         self.send_header("Content-Length", str(len(data)))
@@ -431,7 +440,10 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
     # ---- GET routes ----
 
     def get_auth(self, query: dict[str, list[str]]) -> Any:
-        return {"writable": self._has_token()}
+        auth: dict[str, Any] = {"writable": self._has_token()}
+        if auth["writable"] and self.state.phone.url and self.runtime == b"local":
+            auth["phone_url"] = self.state.phone.url
+        return auth
 
     def get_detect(self, query: dict[str, list[str]]) -> Any:
         return self.state.models.detect(refresh=query.get("refresh") == ["1"])
@@ -523,6 +535,12 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
             raise ApiError("token_required", "This link was used already or is too old. Open RDNA4 Lab from your app menu again.")
         return {"token": token}
 
+    def post_phone(self, body, query):
+        if not isinstance(body.get("enabled"), bool):
+            raise ApiError("bad_request", "enabled must be true or false")
+        self.state.phone.change(body["enabled"])
+        return {"url": self.state.phone.url}
+
     def post_onboarding(self, body: dict[str, Any], query: dict[str, list[str]]) -> Any:
         if not isinstance(body.get("complete"), bool):
             raise ApiError("bad_request", "complete must be true or false")
@@ -603,6 +621,70 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
         return result
 
 
+class PhoneHandler(CompanionHandler):
+    """Only the dashboard's model and activity routes. Never fall through to the upstream proxy."""
+
+    runtime = b"phone"
+    reads = {
+        "/api/system/auth", "/api/system/detect", "/api/models", "/api/usage/bar", "/api/stream",
+        "/api/metrics/summary", "/api/metrics/series", "/api/logs", "/api/health", "/api/status",
+    }
+    writes = re.compile(r"/api/models/(stop|pause|resume|[\w.-]+/(start|download|ablation))")
+    assets = {"/", "/app.js", "/styles.css", "/data/recipes.json"}
+
+    def setup(self):
+        super().setup()
+        self.trusted = self.client_address[0] == "127.0.0.1" and root_peer(self.client_address[1], self.server.server_port)
+
+    def _has_token(self):
+        return bool(self.trusted and self.server.login
+                    and self.headers.get_all("Tailscale-User-Login") == [self.server.login]
+                    and self.headers.get_all("X-Forwarded-Proto") == ["https"]
+                    and "Tailscale-Funnel-Request" not in self.headers)
+
+    def _check_origin(self, page):
+        origins = self.headers.get_all("Origin") or []
+        if (not self._has_token() or self.headers.get_all("Host") != [self.server.host]
+                or (origins or self.command == "POST") and origins != ["https://" + self.server.host]
+                or not page and self.headers.get("Sec-Fetch-Site", "none") not in ("same-origin", "none")):
+            raise ApiError("forbidden_origin", "Open the private link with the same Tailscale account as your PC.")
+
+    def _json_body(self):
+        body = super()._json_body()
+        self._require_token()  # access may have been turned off while reading the body
+        return body
+
+    def handle_local(self, method, path, query):
+        self._answered = False
+        try:
+            read = method == "GET"
+            asset = read and (path in self.assets or path.startswith("/ui/"))
+            self._check_origin(page=asset)
+            if asset:
+                file = self._static_file(path)
+                if file:
+                    self._send_static(path, file)
+                    return True
+            job = re.fullmatch(r"/api/jobs/([0-9a-f]{32})/(events|logs|cancel)", path)
+            if job and self.state.jobs.require_view(job[1])["kind"] not in MODEL_JOBS:
+                raise ApiError("not_found", "No such model task")
+            if read and path == "/api/jobs":
+                jobs = [j for j in self.state.jobs.list() if j["kind"] in MODEL_JOBS]
+                self._send_json(200, {"jobs": jobs}, {"Cache-Control": "no-store"})
+                return True
+            if read and (path in self.reads or job and job[2] != "cancel"):
+                return self._api(method, path, query)
+            if method == "POST" and (self.writes.fullmatch(path) or tabby_telemetry.STOP_PATH_RE.fullmatch(path)
+                                     or job and job[2] == "cancel"):
+                return self._api(method, path, query)
+            raise ApiError("not_found", "This feature is only available on the PC")
+        except ApiError as exc:
+            self._refuse(exc)
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+        return True
+
+
 H = CompanionHandler
 ROUTES: list[Route] = [
     (verb, re.compile(pattern), action)
@@ -612,6 +694,7 @@ ROUTES: list[Route] = [
         ("POST", r"/api/system/redeem", H.post_redeem),
         ("GET", r"/api/system/detect", H.get_detect),
         ("GET", r"/api/system/folders", H.get_folders),
+        ("POST", r"/api/system/phone", H.post_phone),
         ("POST", r"/api/system/onboarding", H.post_onboarding),
         ("POST", r"/api/system/gpu-optimizations", H.post_gpu_optimizations),
         ("POST", r"/api/system/storage", H.post_storage),
@@ -658,7 +741,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     except ValueError:
         p.error(f"--listen should look like 127.0.0.1:8097, not {args.listen}")
     if host not in ("127.0.0.1", "localhost"):
-        p.error("--listen must be on 127.0.0.1: this page can start containers and write files, so it is never shared")
+        p.error("--listen must be on 127.0.0.1: use Health to enable private phone access")
     args.listen = f"127.0.0.1:{port}"
     return args
 
