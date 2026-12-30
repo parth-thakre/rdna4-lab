@@ -36,6 +36,8 @@ STOPPED_ON_PURPOSE = (0, 130, 143)
 KILLED = 137  # our own stop deletes the container, so something else killed it: mostly Linux, when RAM runs out
 OUT_OF_RAM = "The model was stopped, most likely because the computer ran out of RAM. Close other apps or browser tabs, then start it again."
 IDLE_S = 15 * 60
+BOOT_WAIT_S = 300.0  # for a drive or a container engine that comes up late
+BOOT_POLL_S = 3.0
 CONTAINER_TTL_S = 5.0
 SILENT_S = 20.0  # how long a model server may fail to say whether it is busy before a pause gives up
 LONG_PROMPT_S = 900.0  # the same if it was last seen at work: a 1M-token prompt takes over 9 minutes to read
@@ -95,6 +97,7 @@ class Models:
         self.transition = threading.RLock()
         self._automatic: Job | None = None
         self._holding = False
+        self._boot_wait = False
         self.last_activity = time.monotonic()
         self._counters = {}
         self.on_ready: Callable[[Job], None] = lambda job: None  # set by Apps: tells agents the new context size
@@ -697,6 +700,7 @@ class Models:
     def _hold(self, body: dict, stop: bool, heartbeat=None) -> Job:
         """Manual intent wins even if a request is waiting for the model to reload."""
         with self.transition:
+            self._boot_wait = False
             if self._holding:
                 raise ApiError("busy", "The model is already being stopped or paused.")
             pending = self._automatic
@@ -999,17 +1003,79 @@ class Models:
         if job:
             job.done.wait()
 
-    def _restore(self) -> Job | None:
-        """Login never replaces a server, downloads weights or answers a confirmation."""
+    def restore_at_boot(self) -> None:
+        """The card, the container engine and the drive with the weights can all be ready later than we are."""
+        self._boot_wait = True
+        deadline = time.monotonic() + BOOT_WAIT_S
+        told = None
+        while True:
+            with self.transition:
+                left = self._left_running()
+                if not left:
+                    print("No model was left running, so none starts", flush=True)
+                if not self._boot_wait or not left or self.jobs.active(RUN_JOBS):
+                    return
+            profile, last = left
+            missing = self._not_ready(profile, last)
+            if not missing:
+                break
+            if time.monotonic() > deadline:
+                message = f"{profile.name} didn't start with the computer. {missing}."
+                self._error = {"code": "restore_failed", "message": message, "action": None, "profile_id": profile.id}
+                print(message, flush=True)
+                return
+            if missing != told:
+                told = missing
+                print(f"Waiting to start {profile.name}. {missing}.", flush=True)
+            if self.state.stop_event.wait(BOOT_POLL_S):
+                return
+        with self.transition:
+            job = self._restore() if self._boot_wait else None
+            self._boot_wait = False
+        if job:
+            print(f"Starting {profile.name}, which was running before", flush=True)
+            job.done.wait()
+            print(job.message, flush=True)
+
+    def _not_ready(self, profile: Profile, last: dict[str, Any]) -> str | None:
+        """What a start still needs, for someone who reads it in the journal."""
+        if not self.system.gpu()["supported"]:
+            for reader in (self.system.gpu_reader, self.state.gpu_reader):
+                reader._discover()
+        engine, usual = self.engine(refresh=True), self.store.get("engine")
+        if engine["selected"] and usual and engine["selected"] != usual:
+            return f"{usual.capitalize()} isn't running"
+        if not engine["ready"]:
+            return engine["issue"]
+        if not self.system.gpu()["supported"]:
+            return "The graphics card isn't ready"
+        if not profile.downloaded(self.models_dir, last["env"]):
+            return f"Its files aren't in {self.models_dir}"
+        return None
+
+    def _left_running(self) -> tuple[Profile, dict[str, Any]] | None:
+        """The model to bring back and its settings. None if it was stopped or paused."""
         saved = self.store.get("paused")
         last = saved or self.store.get("last_start")
         if self._holding or not last or not self.store.get("restore_allowed") or (saved and not self.sleeping(saved)):
-            return
+            return None
         profile = self.catalog.get(last["profile_id"])
-        if not profile or not profile.downloaded(self.models_dir, last["env"]):
+        return (profile, last) if profile else None
+
+    def _restore(self) -> Job | None:
+        """This never replaces a server, downloads weights or answers a confirmation."""
+        left = self._left_running()
+        if not left or not left[0].downloaded(self.models_dir, left[1]["env"]):
             return
+        profile, last = left
+        saved = self.store.get("paused")
         self.state.poll_status_once()
         if not self._is_up(max_age=0):
+            c = self.container()
+            if not saved and (not c or c["launch"] != last.get("job")):
+                # Shutting down leaves the container, container/run.sh stop doesn't
+                print(f"{profile.name} was stopped or replaced outside RDNA4 Lab, so it stays off", flush=True)
+                return
             try:
                 # A cancelled login restore must also leave Stop and Pause a way back.
                 hold = {"name": profile.name, "summary": "Last launch settings", "slots": None, **last, "idle": False}
@@ -1019,6 +1085,7 @@ class Models:
             except ApiError as exc:
                 if not saved:  # preflight refused the launch, so there is nothing to resume
                     self.store.set(paused=None)
+                print(f"Couldn't restore {profile.name}. {exc}", flush=True)
                 self.state.games.tell(f"Couldn't restore {profile.name}", str(exc))
 
     def resume(self, body: dict[str, Any]) -> Job:

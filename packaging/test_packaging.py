@@ -19,6 +19,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import Any
@@ -176,6 +177,73 @@ class Open(CommandCase):
         self.state.chmod(0o755)
         self.ok("open")
         self.assertEqual(self.state.stat().st_mode & 0o777, 0o700)
+
+
+class Boot(CommandCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.unit = self.home / ".config/systemd/user/exl3-companion-boot.service"
+        self.script(self.bin / "systemctl", RECORDER)
+        self.script(self.bin / "loginctl", RECORDER + """\
+case $* in *enable-linger) touch "$HOME/linger" ;; *) [ -e "$HOME/linger" ] && echo yes || echo no ;; esac
+""")
+
+    def test_turn_on_and_off(self) -> None:
+        self.assertRegex(self.run_command("status").stdout, r"At boot: +off")
+        out = self.ok("boot", DOCKER_HOST='unix:///a "b" 100%', TABBY_API_KEY="key")
+        self.assertIn("Turned on lingering", out)
+        text = self.unit.read_text()
+        self.assertEqual(self.unit.stat().st_mode & 0o777, 0o600)
+        self.assertIn(f'ExecStart=:"{COMMAND}" boot-daemon\n', text)
+        self.assertIn('Environment="DOCKER_HOST=unix:///a \\"b\\" 100%%"\n', text)
+        self.assertNotIn("key", text)
+        self.assertEqual(self.calls("systemctl"), ["--user daemon-reload", "--user enable exl3-companion-boot.service"])
+        self.assertIsNone(self.listener(), "it starts with the next boot")
+        self.assertRegex(self.run_command("status").stdout, r"At boot: +on")
+        if shutil.which("systemd-analyze"):
+            check = subprocess.run(["systemd-analyze", "--user", "verify", str(self.unit)], capture_output=True, text=True)
+            self.assertNotIn(self.unit.name, check.stderr)
+        self.assertNotIn("Turned on", self.ok("boot"), "again, as after moving the AppImage")
+
+        self.assertIn("loginctl disable-linger", self.ok("boot", "--remove"))
+        self.assertFalse(self.unit.exists())
+        self.assertIn("--user disable exl3-companion-boot.service", self.calls("systemctl"))
+        self.ok("boot", "--remove")
+
+    def test_a_changed_unit_is_left_alone(self) -> None:
+        self.ok("boot")
+        changed = self.unit.read_text().replace("RestartSec=10", "RestartSec=60")
+        for text in (changed, "[Service]\nExecStart=/usr/bin/true\n"):
+            self.unit.write_text(text)
+            for args in (["boot"], ["boot", "--remove"]):
+                self.assertEqual(self.run_command(*args).returncode, 1)
+            self.assertEqual(self.unit.read_text(), text)
+
+    def test_without_the_right_to_linger_or_without_systemd(self) -> None:
+        self.script(self.bin / "loginctl", "#!/bin/bash\necho no\n")
+        result = self.run_command("boot")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("sudo loginctl enable-linger", result.stderr)
+        self.assertRegex(self.run_command("status").stdout, r"At boot: +waits until you log in")
+        self.ok("boot", "--remove")
+        self.script(self.bin / "systemctl", "#!/bin/bash\necho 'Failed to connect to bus' >&2\nexit 1\n")
+        self.assertIn("Failed to connect to bus", self.run_command("boot").stderr)
+        self.assertFalse(self.unit.exists())
+
+    def test_the_service_runs_like_any_other(self) -> None:
+        self.script(self.bin / "start", f'#!/bin/bash\nsetsid "{COMMAND}" boot-daemon > "$HOME/service.log" 2>&1 < /dev/null &\n')
+        subprocess.run([str(self.bin / "start")], env=self.env, check=True)
+        for _ in range(100):
+            if self.get():
+                break
+            time.sleep(0.1)
+        pid = self.listener()
+        self.assertIsNotNone(pid, (self.home / "service.log").read_text())
+        self.ok("login")
+        self.ok("open")
+        self.assertEqual((self.listener(), self.calls("systemd-run")), (pid, []), "never two")
+        self.ok("stop")
+        self.assertIsNone(self.listener())
 
 
 class GameHook(CommandCase):

@@ -107,7 +107,7 @@ class CompanionState(tabby_telemetry.TelemetryState):
         self.apps = Apps(self.store, self.models)
         self.phone = PhoneAccess(self, PhoneHandler)
         self.desktop = Desktop(self.store, args.desktop_command, args.package)
-        self.login = args.login
+        self.login, self.boot = args.login, args.boot
         self.jobs.on_finish = self.desktop.finished
         self.games = GameHook(self.models, self.store.root)
         self.diagnostics = Diagnostics(self.models, self.apps, 0)  # the port is known once the server listens
@@ -144,7 +144,9 @@ class CompanionState(tabby_telemetry.TelemetryState):
         threading.Thread(target=self._idle_loop, name="idle-model", daemon=True).start()
         if self.desktop.package in PACKAGES:
             threading.Thread(target=self.desktop.watch, args=(self,), name="updates", daemon=True).start()
-        if self.login and self.desktop.login_enabled() and self.store.get("restore"):
+        if self.boot:
+            threading.Thread(target=self.models.restore_at_boot, name="restore-model", daemon=True).start()
+        elif self.login and self.desktop.login_enabled() and self.store.get("restore"):
             threading.Thread(target=self.models.restore, name="restore-model", daemon=True).start()
         threading.Thread(target=self.apps.resume, name="resume-apps", daemon=True).start()
 
@@ -830,6 +832,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--no-browser", action="store_true", help="don't open the page")
     p.add_argument("--desktop-command", help=argparse.SUPPRESS)
     p.add_argument("--login", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--boot", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--package", choices=["source", *PACKAGES], default="source", help=argparse.SUPPRESS)
     p.add_argument("--recipe", type=Path, default=RECIPE, help=argparse.SUPPRESS)  # for tests
     args = p.parse_args(argv)

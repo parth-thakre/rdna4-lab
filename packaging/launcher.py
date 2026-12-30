@@ -6,6 +6,7 @@ The commands behind exl3-companion (the script next to this file starts it with 
   tray     run the tray icon in the foreground
   stop     stop the service and the tray icon; the model keeps running. --all stops the model and chat first
   status   say what is running
+  boot     start the service and the model that was running when the computer starts, with a systemd user unit
   game-hook  make the script that Steam can run a game with, to pause the model while you play
 
 Standard library only, Python 3.11+.
@@ -16,9 +17,12 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
+import grp
+import hashlib
 import http.client
 import json
 import os
+import pwd
 import re
 import secrets
 import shlex
@@ -47,6 +51,9 @@ HOOKS = {
 }
 PROC = Path("/proc")
 UNIT = "exl3-companion"
+BOOT_UNIT = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / f"systemd/user/{UNIT}-boot.service"
+# What a shell or a desktop login may set and systemd doesn't know: where the engine, weights and settings are
+BOOT_ENV = re.compile(r"PATH|XDG_(CACHE|CONFIG|DATA)_HOME|DOCKER_HOST|DOCKER_CONTEXT|DOCKER_CONFIG|CONTAINER_HOST|(HTTP|HTTPS|NO)_PROXY|(http|https|no)_proxy")
 START_S = 30.0
 STOP_S = 25.0  # the service gives its tasks 15 s to stop
 JOB_S = 180.0
@@ -475,8 +482,8 @@ def cmd_daemon(args: argparse.Namespace) -> NoReturn:
     package = "AppImage" if os.environ.pop("APPIMAGE", None) else marker.read_text().strip() if marker.is_file() else "source"
     argv = [sys.executable, "-I", "-B", str(CONTROLLER), "--listen", f"127.0.0.1:{PORT}", "--no-browser"]
     argv.extend(["--desktop-command", command, "--package", package])
-    if args.command == "login-daemon":
-        argv.append("--login")
+    if args.command in ("login-daemon", "boot-daemon"):
+        argv.append("--" + args.command.removesuffix("-daemon"))
     os.execv(sys.executable, argv)
 
 
@@ -519,6 +526,7 @@ def cmd_status(args: argparse.Namespace) -> int:
             "other": f"not running; port {PORT} is used by {on_port.describe()}",
         }[on_port.kind])
         row("Tray", "running" if tray_pid() else "not running")
+        row("At boot", boot_state())
         return 3
     row("Service", f"running, version {on_port.version}")
     row("Page", URL)
@@ -530,6 +538,131 @@ def cmd_status(args: argparse.Namespace) -> int:
     where = f" at {chat['url']}" if chat.get("url") and chat["state"] != "stopped" else ""
     row("Chat", chat.get("state", "unknown").replace("_", " ") + where)
     row("Tray", "running" if tray_pid() else "not running")
+    row("At boot", boot_state())
+    return 0
+
+
+def systemctl(*args: str) -> None:
+    try:
+        result = subprocess.run(["systemctl", "--user", *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise Failed(f"Starting with the computer needs systemd: {exc}") from None
+    if result.returncode:
+        raise Failed(f"systemd didn't accept the change: {result.stderr.strip()}")
+
+
+def boot_unit() -> str:
+    """The first line has a hash of the rest, so that a unit somebody wrote or changed is never replaced."""
+    def escape(text: str) -> str:
+        if re.search(r"[\x00-\x1f\x7f]", text):
+            raise Failed("A path or variable has a control character, which a systemd unit can't hold")
+        return text.replace("%", "%%")
+
+    def quote(text: str) -> str:
+        return '"' + escape(text).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+    command = own_command()
+    env = "".join(f"Environment={quote(f'{k}={v}')}\n" for k, v in sorted(os.environ.items()) if BOOT_ENV.fullmatch(k))
+    # KillMode as in start_service. The colon: a $ in the path is no variable.
+    return sign(f"""\
+[Unit]
+Description=RDNA4 Lab, started with the computer
+ConditionFileIsExecutable={escape(command)}
+StartLimitIntervalSec=600
+StartLimitBurst=3
+
+[Service]
+Type=exec
+KillMode=process
+Restart=on-failure
+RestartSec=10
+{env}ExecStart=:{quote(command)} boot-daemon
+
+[Install]
+WantedBy=default.target
+""")
+
+
+def sign(body: str) -> str:
+    return f"# Written by exl3-companion boot, {hashlib.sha256(body.encode()).hexdigest()[:16]}. Undo: exl3-companion boot --remove\n{body}"
+
+
+def boot_unit_is_ours() -> bool:
+    try:
+        text = BOOT_UNIT.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return False
+    return not BOOT_UNIT.is_symlink() and text == sign(text.partition("\n")[2])
+
+
+def lingering() -> bool:
+    """Whether systemd starts this user's units at boot, not only once they log in."""
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+        argv = ["loginctl", "show-user", str(os.getuid()), "--property=Linger", "--value"]
+        return subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10).stdout.strip() == "yes"
+    return False
+
+
+def boot_state() -> str:
+    if not os.path.lexists(BOOT_UNIT):
+        return "off"
+    if not boot_unit_is_ours():
+        return f"set up by you in {BOOT_UNIT}"
+    if BOOT_UNIT.read_text(encoding="utf-8").partition("\nExecStart=")[2] != boot_unit().partition("\nExecStart=")[2]:
+        return "starts another copy of RDNA4 Lab. Run exl3-companion boot to change it to this one"
+    return "on" if lingering() else "waits until you log in. Run exl3-companion boot to finish setting it up"
+
+
+def card_groups() -> list[str]:
+    """Groups this user needs to use the card before anyone logs in at the desktop, which gives access by itself."""
+    me = pwd.getpwuid(os.getuid())
+    mine = os.getgrouplist(me.pw_name, me.pw_gid)
+    needed = set()
+    for device in (Path("/dev/kfd"), *Path("/dev/dri").glob("renderD*")):
+        with contextlib.suppress(OSError, KeyError):
+            info = device.stat()
+            if info.st_mode & 0o006 != 0o006 and info.st_gid not in mine:
+                needed.add(grp.getgrgid(info.st_gid).gr_name)
+    return sorted(needed)
+
+
+def cmd_boot(args: argparse.Namespace) -> int:
+    ours = boot_unit_is_ours()
+    if os.path.lexists(BOOT_UNIT) and not ours:
+        raise Failed(f"{BOOT_UNIT} was written or changed by someone else, so it was left alone. Move it away, then try again.")
+    if args.remove:
+        if ours:
+            systemctl("disable", BOOT_UNIT.name)
+            BOOT_UNIT.unlink()
+            systemctl("daemon-reload")
+        print("RDNA4 Lab doesn't start with the computer. What is running now stays up.")
+        if lingering():
+            print("Lingering stays on for your account, because other services may need it. To turn it off: loginctl disable-linger")
+        return 0
+    text = boot_unit()
+    BOOT_UNIT.parent.mkdir(parents=True, exist_ok=True)
+    write_private(BOOT_UNIT, text, 0o600)  # a proxy address can hold a password
+    try:
+        systemctl("daemon-reload")
+        systemctl("enable", BOOT_UNIT.name)
+    except Failed:
+        if not ours:
+            BOOT_UNIT.unlink()
+        raise
+    print("RDNA4 Lab starts with the computer from the next boot, and brings back the model you left running.")
+    print(f"Unit: {BOOT_UNIT}\nLog:  journalctl --user -u {BOOT_UNIT.stem}\nUndo: exl3-companion boot --remove")
+    groups = card_groups()
+    if groups:
+        print(
+            "\nYour account can use the graphics card only while you are logged in at the desktop. Unless you use Docker with its "
+            f"system service, run this once, then restart the computer:\n  sudo usermod -aG {','.join(groups)} $USER"
+        )
+    if not lingering():
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            subprocess.run(["loginctl", "--no-ask-password", "enable-linger"], stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+        if not lingering():
+            raise Failed("One step needs root. Until you run it, RDNA4 Lab waits for you to log in:\n  sudo loginctl enable-linger $USER")
+        print("\nTurned on lingering for your account: your systemd user services now start at boot and keep running after you log out.")
     return 0
 
 
@@ -580,12 +713,16 @@ def main(argv: list[str] | None = None) -> int:
     c.set_defaults(run=cmd_open)
     sub.add_parser("login", help="start in the background at login").set_defaults(run=cmd_open, replace=False)
     sub.add_parser("login-daemon").set_defaults(run=cmd_daemon)
+    sub.add_parser("boot-daemon").set_defaults(run=cmd_daemon)
     sub.add_parser("daemon", help="run the service in the foreground").set_defaults(run=cmd_daemon)
     sub.add_parser("tray", help="run the tray icon in the foreground").set_defaults(run=cmd_tray)
     c = sub.add_parser("stop", help="stop the service and the tray icon")
     c.add_argument("--all", action="store_true", help="stop the model and chat too")
     c.set_defaults(run=cmd_stop)
     sub.add_parser("status", help="say what is running").set_defaults(run=cmd_status)
+    c = sub.add_parser("boot", help="start with the computer, before anyone logs in, and bring back the last model")
+    c.add_argument("--remove", action="store_true", help="don't start with the computer any more")
+    c.set_defaults(run=cmd_boot)
     c = sub.add_parser("game-hook", help="make a script for Steam's launch options that pauses the model while you play")
     c.add_argument("--remove", action="store_true", help="delete it again")
     c.set_defaults(run=cmd_game_hook)
