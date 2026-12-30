@@ -92,6 +92,8 @@ class Models:
         self._starting_mode: str | None = None  # of the start_model job, if there is one
         self.gate = Gate()
         self.transition = threading.RLock()
+        self._automatic: Job | None = None
+        self._holding = False
         self.last_activity = time.monotonic()
         self._counters = {}
         self.on_ready: Callable[[Job], None] = lambda job: None  # set by Apps: tells agents the new context size
@@ -144,7 +146,10 @@ class Models:
             engines = self.engine(refresh=True)
             for engine in ("podman", "docker"):
                 if engines[engine]:
-                    code, out, _ = run([engine, "ps", "--format", "{{.Names}}"])
+                    code, out, err = run([engine, "ps", "--format", "{{.Names}}"])
+                    if (engine == "docker" and code and "unix://" in err and "permission denied" not in err.lower()
+                            and re.search("cannot connect to the docker daemon|connection refused|no such file", err, re.I)):
+                        continue  # CLI installed, local daemon stopped
                     if code or {CONTAINER, CONTAINER + "-download"}.intersection(out.splitlines()):
                         raise ApiError("conflict", "Check that the model and downloader are stopped.")
             if self.models_dir.resolve() != library.root or Library(library.root, self.catalog).plan(target) != plan:
@@ -684,11 +689,32 @@ class Models:
         return self.jobs.start("download_model", profile.id, work, MODEL_JOBS, f"{profile.name} is downloaded")
 
     def stop(self, body: dict[str, Any]) -> Job:
+        return self._hold(body, stop=True)
+
+    def _hold(self, body: dict, stop: bool, heartbeat=None) -> Job:
+        """Manual intent wins even if a request is waiting for the model to reload."""
         with self.transition:
-            saved = self.paused()
-            if saved and not self._is_up(max_age=0):
-                return self._manual_hold(saved, stop=True)
-            return self._stop(body)
+            if self._holding:
+                raise ApiError("busy", "The model is already being stopped or paused.")
+            self._holding = True
+            pending = self._automatic
+            if pending and pending.finished:
+                pending = None
+        try:
+            if pending:
+                if pending.kind == "start_model":
+                    pending.cancel()
+                while not pending.done.wait(0.3):
+                    if heartbeat:
+                        heartbeat()  # keep the game hook alive through container cleanup
+            with self.transition:
+                saved = self.paused()
+                if saved and (stop or pending or saved.get("idle")) and not self._is_up(max_age=0):
+                    return self._manual_hold(saved, stop)
+                return self._stop(body) if stop else self._pause(body)
+        finally:
+            with self.transition:
+                self._holding = False
 
     def _stop(self, body: dict[str, Any]) -> Job:
         confirmed = confirm_list(body)
@@ -778,7 +804,7 @@ class Models:
             return
         # A request that arrives during the unload waits here, then initiates a single shared restart.
         with self.transition:
-            if time.monotonic() - self.last_activity < IDLE_S or self.requests_left():
+            if self._holding or time.monotonic() - self.last_activity < IDLE_S or self.requests_left():
                 return
             self.last_activity = time.monotonic()
             c = self.container(max_age=0)
@@ -787,23 +813,37 @@ class Models:
                 return
             if self.state.poll_status_once() != "ok" or self.requests_left() or counters != self.state.usage.sample_fields():
                 return
-            self._pause({}, idle=True).done.wait()
+            self._automatic = job = self._pause({}, idle=True)
+        job.done.wait()
 
     def admit(self, inference: bool = True) -> tuple[int | None, str]:
-        with self.transition:
-            self.last_activity = time.monotonic()
-            saved = self.paused()
-            if inference and self.sleeping(saved):
-                if not self.catalog.require(saved["profile_id"]).downloaded(self.models_dir, saved["env"]):
-                    return None, "The model files are missing. Check the models folder in RDNA4 Lab."
-                try:
-                    job = self.resume({})
-                except ApiError as exc:
-                    return None, f"Couldn't reload the model. {exc} Open RDNA4 Lab to resume."
-                job.done.wait()
-                if job.state != "succeeded":
-                    return None, f"Couldn't reload the model. {job.message}"
-            return self._ticket()
+        while True:
+            with self.transition:
+                self.last_activity = time.monotonic()
+                job = self._automatic
+                if self._holding:
+                    return None, "The model is being stopped or paused."
+                if not job or job.finished:
+                    saved = self.paused()
+                    if not inference or not self.sleeping(saved) or self.jobs.active(RUN_JOBS):
+                        return self._ticket()
+                    if not self.catalog.require(saved["profile_id"]).downloaded(self.models_dir, saved["env"]):
+                        return None, "The model files are missing. Check the models folder in RDNA4 Lab."
+                    try:
+                        # Consume the wake once. Failure or cancellation leaves a manual pause.
+                        self.store.set(paused={**saved, "idle": False}, restore_allowed=False)
+                        self._automatic = job = self.resume({})
+                    except (ApiError, OSError) as exc:
+                        return None, f"Couldn't reload the model. {exc} Open RDNA4 Lab to resume."
+            # Requests arriving during unload or reload join the same job without blocking controls.
+            job.done.wait()
+            if job.kind == "start_model":
+                with self.transition:
+                    if job.state != "succeeded":
+                        return None, f"Couldn't reload the model. {job.message}"
+                    if self._holding or self.jobs.active(RUN_JOBS) or self._automatic is not job or not self.state.usage.ready:
+                        return None, "The model was stopped or replaced while loading."
+                    return self._ticket()
 
     def _ticket(self) -> tuple[int | None, str]:
         """A ticket that lets a request through to the model, to be given back with gate.leave(), or None and why not."""
@@ -814,12 +854,8 @@ class Models:
             ticket = None
         return ticket, reason or "The model was just paused or resumed. Try again."
 
-    def pause(self, body: dict[str, Any]) -> Job:
-        with self.transition:
-            saved = self.paused()
-            if saved and saved.get("idle") and not self._is_up(max_age=0):
-                return self._manual_hold(saved, stop=False)
-            return self._pause(body)
+    def pause(self, body: dict[str, Any], heartbeat=None) -> Job:
+        return self._hold(body, stop=False, heartbeat=heartbeat)
 
     def _pause(self, body: dict[str, Any], idle: bool = False) -> Job:
         """
@@ -954,13 +990,15 @@ class Models:
 
     def restore(self) -> None:
         with self.transition:
-            self._restore()
+            job = self._restore()
+        if job:
+            job.done.wait()
 
-    def _restore(self) -> None:
+    def _restore(self) -> Job | None:
         """Login never replaces a server, downloads weights or answers a confirmation."""
         saved = self.store.get("paused")
         last = saved or self.store.get("last_start")
-        if not last or not self.store.get("restore_allowed") or (saved and not self.sleeping(saved)):
+        if self._holding or not last or not self.store.get("restore_allowed") or (saved and not self.sleeping(saved)):
             return
         profile = self.catalog.get(last["profile_id"])
         if not profile or not profile.downloaded(self.models_dir, last["env"]):
@@ -968,11 +1006,19 @@ class Models:
         self.state.poll_status_once()
         if not self._is_up(max_age=0):
             try:
-                self._launch(profile, last["mode"], {}, [], last).done.wait()
+                # A cancelled login restore must also leave Stop and Pause a way back.
+                hold = {"name": profile.name, "summary": "Last launch settings", "slots": None, **last, "idle": False}
+                self.store.set(paused=hold, restore_allowed=False)
+                self._automatic = self._launch(profile, last["mode"], {}, [], last)
+                return self._automatic
             except ApiError as exc:
                 self.state.games.tell(f"Couldn't restore {profile.name}", str(exc))
 
     def resume(self, body: dict[str, Any]) -> Job:
+        with self.transition:
+            return self._resume(body)
+
+    def _resume(self, body: dict[str, Any]) -> Job:
         confirmed = confirm_list(body)
         saved = self.paused()
         c = self.container(max_age=0)

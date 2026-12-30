@@ -120,6 +120,7 @@ function uses(s, m) {
   if (m.id === 'nemochonk-256k') return 'Quality';
   if (m.slots >= 4) return 'Multitasking';
   if (m.speed_tps === Math.max(...s.models.filter(fits).map(r => r.speed_tps))) return 'Speed';
+  // Both Glimmer quants returned visible text on all three low-effort coding prompts (recipes.json comparison).
   if (m.id === 'glimmer-256k' || m.id === 'glimmer-128k') return 'Coding';
   return '';
 }

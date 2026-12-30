@@ -103,7 +103,7 @@ class GameHook:
         self._close_notice()
         earlier = self.models.jobs.active(("pause_model",))
         try:
-            job = self.models.pause({"when": "finish"})
+            job = self.models.pause({"when": "finish"}, heartbeat=still_there)
         except ApiError as exc:
             if exc.code != "conflict" or self.models.state.usage.ready:  # else there is nothing to pause
                 self.tell("The model wasn't paused", str(exc))

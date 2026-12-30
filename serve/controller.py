@@ -657,8 +657,7 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
         return 202, {"job_id": self.state.models.pause(body).id}
 
     def post_resume(self, body: dict[str, Any], query: dict[str, list[str]]) -> Any:
-        with self.state.models.transition:
-            return 202, {"job_id": self.state.models.resume(body).id}
+        return 202, {"job_id": self.state.models.resume(body).id}
 
     def post_game(self, body: dict[str, Any], query: dict[str, list[str]], event: str) -> Any:
         if event == "end":

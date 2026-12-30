@@ -32,7 +32,7 @@ sys.path[:0] = [str(SERVE), str(REPO / "dashboard/scripts")]
 import controller  # noqa: E402
 import mock_tabby  # noqa: E402
 from companion import ApiError, CONTAINER  # noqa: E402
-from companion.desktop import Desktop, PACKAGES, release  # noqa: E402
+from companion.desktop import PACKAGES, release  # noqa: E402
 from companion.detect import System, choose_models_dir, list_folder  # noqa: E402
 from companion.jobs import JobFailed, Jobs  # noqa: E402
 from companion.proc import clean_env, redact, run  # noqa: E402
@@ -508,6 +508,10 @@ class StorageTest(ServerCase):
         foreign = write(target / "other", "mine")
         self.assertEqual(self.post(path, {"models_dir": str(target)}, 409)["error"]["code"], "conflict")
         foreign.unlink()
+        with mock.patch.object(self.state.store, "set", side_effect=OSError("disk full")):
+            self.assertEqual(self.manage(path, models_dir=str(target))["state"], "failed")
+        self.assertTrue(weight.exists())
+        self.assertFalse(list(target.iterdir()))
         job = self.manage(path, models_dir=str(target))
         self.assertEqual(job["state"], "succeeded", job)
         self.assertEqual(mine.read_text(), "mine")
@@ -548,11 +552,12 @@ class DesktopTest(ServerCase):
         self.assertEqual(d.entry.read_text(), "mine")
 
     def test_notifications(self):
-        with mock.patch("companion.desktop.GameHook.tell") as tell:
-            for kind, state in [("download_model", "succeeded"), ("start_model", "succeeded"),
-                                ("start_model", "failed"), ("start_model", "cancelled"), ("stop_model", "succeeded")]:
-                Desktop.finished(SimpleNamespace(kind=kind, state=state, message=kind))
-            self.assertEqual([call.args[0] for call in tell.call_args_list], ["download_model", "start_model", "Model start failed"])
+        notified = threading.Event()
+        self.installed("qwen4-256k")
+        with mock.patch("companion.desktop.GameHook.tell", side_effect=lambda *_: notified.set()) as tell:
+            self.start_model("qwen4-256k")
+            self.assertTrue(notified.wait(5))
+            tell.assert_called_once_with("Qwen4 35B is ready", "RDNA4 Lab")
 
 
 class SecurityTest(ServerCase):
@@ -989,6 +994,38 @@ class PauseTest(ServerCase):
             self.assertEqual(resume.call_count, 1)
         self.assertEqual(self.settings()["SPLIT"], "170")
 
+    def test_interrupt_a_shared_wake(self):
+        models = self.state.models
+        self.state.store.set(idle=True)
+        for action in ("pause", "stop", "cancel", "failure"):
+            self.start_model("qwen4-256k")
+            self.idle()
+            loading = threading.Event()
+            def delayed(job, *_):
+                loading.set()
+                if action == "failure" or not job.cancel_event.wait(5):
+                    raise JobFailed("load failed")
+                job.check_cancelled()
+
+            with mock.patch.object(models, "_run_script", side_effect=delayed) as launch:
+                results = []
+                waiters = [threading.Thread(target=lambda: results.append(models.admit()[0])) for _ in range(2)]
+                for waiter in waiters:
+                    waiter.start()
+                self.assertTrue(loading.wait(2))
+                if action == "cancel":
+                    self.post(f"/api/jobs/{models._automatic.id}/cancel")
+                elif action != "failure":
+                    job = self.wait_job(self.post("/api/models/" + action)["job_id"])
+                    self.assertEqual(job["state"], "succeeded", job)
+                for waiter in waiters:
+                    waiter.join(5)
+                self.assertEqual(results, [None, None])
+                self.assertEqual(launch.call_count, 1)
+                self.assertFalse(self.tabby.loaded)
+                self.assertFalse(models.sleeping(models.paused()))
+                self.assertFalse(self.state.store.get("restore_allowed"))
+
     def test_manual_actions_override_idle_and_login(self):
         self.state.store.set(idle=True)
         for action in ("pause", "stop"):
@@ -1003,6 +1040,10 @@ class PauseTest(ServerCase):
     def test_login_restore_needs_a_download_and_respects_stop(self):
         self.start_model("qwen4-256k", mode="desktop", overrides={"SPLIT": "170"})
         self.tabby.container.unlink()
+        self.models_dir.rename(self.tmp / "offline")
+        self.state.models.restore()
+        self.assertFalse(self.tabby.loaded)
+        (self.tmp / "offline").rename(self.models_dir)
         self.state.models.restore()
         self.assertTrue(self.tabby.loaded)
         self.assertEqual(self.settings()["SPLIT"], "170")

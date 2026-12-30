@@ -107,6 +107,8 @@ class Library:
         for group in self.groups.values():
             selected = target is None or any(p.id == target for p in group)
             for item in group[0]["files"]:
+                if item.get("unless_draft") and not os.path.lexists(self.root / item["dir"]):
+                    continue  # a complete main-only download with MTP or no drafter
                 (take if selected else keep).add(item["dir"])
         if not take or any(not self.parts[name] for name in take - keep):
             return {}
@@ -126,18 +128,19 @@ def transfer(job: Job, root: Path, plan: dict[Path, File], destination: Path | N
     """Check every original and any new copy before committing. A failed copy never removes a source."""
     total = sum(f.size for f in plan.values())
     done = 0
-    job.update(phase="moving" if destination else "verifying", total_bytes=total, done_bytes=0, message="Checking files")
+    job.update(phase="moving" if destination else "checking_weights", total_bytes=total, done_bytes=0, message="Checking files")
     copies = {}
-    with tempfile.TemporaryDirectory(prefix=".rdna4-", dir=destination or root) as tmp:
-        stage = Path(tmp)
+    staging = tempfile.TemporaryDirectory(prefix=".rdna4-", dir=destination) if destination else nullcontext()
+    with staging as tmp:
+        stage = Path(tmp) if tmp else None
         for path, file in plan.items():
             job.check_cancelled()
             if File.read(path, file.digest) != file:
                 raise JobFailed("A model file changed. Refresh storage and try again.")
             # Git uses a blob header for small files. Large files have a plain SHA-256 ETag.
             digest = hashlib.sha1(f"blob {file.size}\0".encode()) if len(file.digest) == 40 else hashlib.sha256()
-            copy = stage / path.relative_to(root)
             if destination:
+                copy = stage / path.relative_to(root)
                 copy.parent.mkdir(parents=True, exist_ok=True)
             with path.open("rb") as src, (copy.open("xb") if destination else nullcontext()) as dst:
                 while chunk := src.read(8 * 1024**2):
@@ -170,12 +173,25 @@ def transfer(job: Job, root: Path, plan: dict[Path, File], destination: Path | N
             # Publish only into an empty directory. A mount point can't be replaced, so use its children.
             if any(p != stage for p in destination.iterdir()):
                 raise JobFailed("Choose an empty folder.")
-            for child in stage.iterdir():
-                child.rename(destination / child.name)
-            if any(File.read(path) != expected for path, expected in copies.items()):
-                raise JobFailed("A copied file changed. The originals are still in place.")
-            publish(destination)
-        remove(root, plan)
+            placed = set()
+            try:
+                for child in list(stage.iterdir()):
+                    child.rename(destination / child.name)
+                    placed.add(child.name)
+                if any(File.read(path) != expected for path, expected in copies.items()):
+                    raise JobFailed("A copied file changed. The originals are still in place.")
+                publish(destination)
+            except Exception:
+                # Roll back only unchanged copies we placed, never a folder now open to other writers.
+                remove(destination, {path: file for path, file in copies.items()
+                                     if path.relative_to(destination).parts[0] in placed})
+                raise
+        try:
+            remove(root, plan)
+        except Exception as exc:
+            if destination:
+                raise JobFailed(f"Now using {destination}. Some original files could not be removed from {root}.") from exc
+            raise
 
 
 def remove(root: Path, plan: dict[Path, File]) -> None:

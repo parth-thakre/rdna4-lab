@@ -6,6 +6,7 @@ import http.client
 import json
 import os
 import re
+import tempfile
 import threading
 import urllib.request
 from pathlib import Path
@@ -93,9 +94,17 @@ class Desktop:
             escaped = re.sub(r'(["`$\\])', r'\\\1', self.command).replace('\\', '\\\\').replace('%', '%%')
             text = f'[Desktop Entry]\nType=Application\nName=RDNA4 Lab\nExec="{escaped}" login\nTerminal=false\n'
             self.entry.parent.mkdir(parents=True, exist_ok=True)
-            self.store.set(login_entry=text, restore=False)
-            with self.entry.open("x", encoding="utf-8") as file:
+            with tempfile.NamedTemporaryFile(dir=self.entry.parent, mode="w", encoding="utf-8") as file:
                 file.write(text)
+                file.flush()
+                os.fsync(file.fileno())
+                os.link(file.name, self.entry)  # publish atomically without replacing another entry
+                try:
+                    self.store.set(login_entry=text, restore=False)
+                except OSError:
+                    if self.entry.samefile(file.name):
+                        self.entry.unlink()
+                    raise
 
     def check(self) -> dict:
         try:
