@@ -111,8 +111,9 @@ class Diagnostics:
         profile = models.catalog.get(d["recommendation"]["profile_id"])
         free = storage["free_gb"]
         left = 0.0
-        if profile and not profile.downloaded(models.models_dir):
-            left = max(0, profile.total_bytes() - profile.disk_bytes(models.models_dir)) / 1e9
+        env = profile.settings(d["recommendation"]["mode"]) if profile else {}
+        if profile and not profile.downloaded(models.models_dir, env):
+            left = max(0, profile.total_bytes(env) - profile.disk_bytes(models.models_dir, env)) / 1e9
         if free is None or not storage["writable"]:
             add("disk_space", "fail", "Can't use the models folder", storage["models_dir"], "Choose another folder")
         elif free < left + 1:

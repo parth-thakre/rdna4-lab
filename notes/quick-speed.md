@@ -100,7 +100,7 @@ The MTP presets these replace scored:
 | Full GPU, `SPLIT=368 CHUNK=8192`, 27 December | 256k / 2 | 120.6 | 126.4 | 115.4–123.3 | 0/3 | 2,955 | 106.9 | 172.7 |
 | Desktop, `CTX=192k SPLIT=400 CHUNK=4096` | 192k / 2 | 114.1 | 136.2 | 105.7–118.8 | 0/3 | 2,781 | 101.2 | 156.1 |
 
-The new presets hold more context. Full GPU is slower at low-effort coding and with two requests at once, and Desktop is slower at low-effort coding. To go back, set `DRAFT=mtp` with those values.
+The new presets hold more context. Full GPU is slower at low-effort coding and with two requests at once, and Desktop is slower at low-effort coding. To go back, start `container/run.sh` with `MODEL=nemochonk DRAFT=mtp` and those values, plus `EXL3_DESKTOP=1` for Desktop.
 
 ### How we got to 512k
 

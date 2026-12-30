@@ -214,7 +214,7 @@
       "container_defaults": {"CTX": "256k", "SPLIT": "380", "CHUNK": "12288", "DRAFT": "mtp"},
       "requires": {"ram_gib": 28, "available_gib": 25.2, "avx2": true},
       "modes": {
-        "desktop": {"direct_tps": 126.4, "prefill_tps": 2635, "max_held_mib": 2048, "fit": "tight", "available_gib": 27, "env": {"CTX": "256k", "SPLIT": "400", "CHUNK": "4096", "DRAFT": "dflash2-tlwu", "EXL3_DESKTOP": "1"}, "context": 261888, "speed_tps": 106.3, "note": "Two slots share 256k. Leaves 2 GiB for desktop apps. Needs more free RAM than most 32 GB computers have, so close RAM-heavy apps first."},
+        "desktop": {"direct_tps": 126.4, "prefill_tps": 2635, "max_held_mib": 2048, "fit": "tight", "available_gib": 27, "env": {"CTX": "256k", "SPLIT": "400", "CHUNK": "4096", "DRAFT": "dflash2-tlwu", "EXL3_DESKTOP": "1"}, "other_drafter": {"CTX": "192k"}, "context": 261888, "speed_tps": 106.3, "note": "Two slots share 256k. Leaves 2 GiB for desktop apps. Needs more free RAM than most 32 GB computers have, so close RAM-heavy apps first."},
         "full_gpu": {"direct_tps": 143.7, "prefill_tps": 3088, "max_held_mib": 100, "fit": "tight", "available_gib": 27, "env": {"CTX": "512k", "SPLIT": "400", "CHUNK": "8192", "DRAFT": "dflash2-tlwu"}, "note": "Two slots share 512k. Keeps 400 of 512 experts per layer in RAM. Close other apps first."}
       },
       "overrides": {
