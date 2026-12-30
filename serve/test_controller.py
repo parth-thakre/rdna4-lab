@@ -1171,14 +1171,48 @@ class PauseTest(ServerCase):
         self.assertEqual((active["state"], (active["error"] or {}).get("code")), ("failed", "restore_failed"))
         self.assertTrue(self.state.store.get("restore_allowed"), "the next boot tries again")
 
+        for action, state in (("pause", "paused"), ("stop", "stopped")):  # while it still waits, such as for a game
+            said.reset_mock()
+            boot = threading.Thread(target=models.restore_at_boot)
+            boot.start()
+            wait_for("files aren't in")
+            self.assertEqual(self.get("/api/models")["active"]["state"], "starting")
+            self.assertEqual(self.wait_job(self.post("/api/models/" + action)["job_id"])["state"], "succeeded")
+            offline.rename(self.models_dir)
+            boot.join(10)
+            self.assertFalse(boot.is_alive() or self.tabby.loaded or self.state.store.get("restore_allowed"))
+            self.assertEqual(self.get("/api/models")["active"]["state"], state)
+            self.start_model("qwen4-256k")
+            self.shut_down()
+            self.models_dir.rename(offline)
+        offline.rename(self.models_dir)
+
+        run_script, tries = models._run_script, []
+
+        def no_network_yet(job, *args):
+            tries.append(job)
+            if len(tries) == 1:
+                job.update(phase="pulling_image")
+                raise JobFailed("couldn't pull the image")
+            run_script(job, *args)
+
+        with mock.patch.object(models, "_run_script", side_effect=no_network_yet):
+            models.restore_at_boot()
+        self.assertEqual((len(tries), self.tabby.loaded), (2, True))
+        self.shut_down()
+
+        self.state.store.set(idle=True, paused={**self.state.store.get("last_start"), "name": "Qwen4", "idle": True})
         said.reset_mock()
+        kfd.unlink()
         boot = threading.Thread(target=models.restore_at_boot)
         boot.start()
-        wait_for("files aren't in")
-        self.post("/api/models/pause", {}, 409)  # a game started while there was nothing to pause yet
-        offline.rename(self.models_dir)
+        wait_for("/dev/kfd is missing")
+        self.assertEqual(self.request("POST", "/v1/chat/completions", self.CHAT, token=False)[0], 503)
+        write(kfd, "")
         boot.join(10)
-        self.assertFalse(boot.is_alive() or self.tabby.loaded)
+        self.assertTrue(self.tabby.loaded, "a request while it waited changed nothing")
+        self.state.store.set(idle=False)
+        self.shut_down()
 
         self.tabby.container.unlink()  # container/run.sh stop
         models.restore_at_boot()
@@ -1202,7 +1236,9 @@ class PauseTest(ServerCase):
         with mock.patch.object(self.state.models, "_require_engine", side_effect=ApiError("unavailable", "offline")):
             self.state.models.restore()
         self.assertIsNone(self.state.models.paused())
-        self.assertFalse(self.state.store.get("restore_allowed"))
+        self.assertEqual(self.get("/api/models")["active"]["error"]["message"], "Couldn't restore Qwen4 35B. offline")
+        self.state.models.restore()
+        self.assertTrue(self.tabby.loaded, "a refusal isn't the last word")
 
     def test_resume_brings_back_the_same_settings(self) -> None:
         self.start_model("qwen4-256k", mode="desktop", overrides={"SPLIT": "170", "CTX": "128k", "BATCH": "2", "VISION": "0"})

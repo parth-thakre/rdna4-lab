@@ -183,7 +183,7 @@ class Boot(CommandCase):
     def setUp(self) -> None:
         super().setUp()
         self.unit = self.home / ".config/systemd/user/exl3-companion-boot.service"
-        self.script(self.bin / "systemctl", RECORDER)
+        self.script(self.bin / "systemctl", RECORDER + '[ "$2" != is-enabled ] || echo enabled\n')
         self.script(self.bin / "loginctl", RECORDER + """\
 case $* in *enable-linger) touch "$HOME/linger" ;; *) [ -e "$HOME/linger" ] && echo yes || echo no ;; esac
 """)

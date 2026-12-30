@@ -51,12 +51,12 @@ exl3-companion boot
 From the next boot, RDNA4 Lab starts without a login and loads the model you left running, with the same settings. To pick the first model over SSH, connect with `ssh -L 8097:127.0.0.1:8097 <machine>`, run `exl3-companion open` there and open the address it prints in your own browser.
 
 - **What it changes:** it writes and enables `~/.config/systemd/user/exl3-companion-boot.service`, and turns on lingering, which lets all your systemd user services run without a login. If your system doesn't allow that, it prints the one `sudo` command to run. It never replaces a unit you wrote or edited.
-- **What stays off:** a model you stopped or paused, including for a game, and one started directly with `container/run.sh`. If a start fails, the model stays paused until you choose **Resume**, also after another reboot.
-- **Slow starters:** it waits up to 5 minutes for the graphics card, Docker or Podman, and the drive with the weights. Then it gives up until the next boot. It never downloads weights at boot.
+- **What stays off:** a model you stopped or paused, including for a game, and one started directly with `container/run.sh`. If the model fails while loading, or the computer goes down before it has loaded, it stays paused until you choose **Resume**, also after another reboot.
+- **Slow starters:** it waits up to 5 minutes for the graphics card, Docker or Podman, and the drive with the weights. Then it gives up until the next boot, and the page and the log say why. It never downloads weights at boot. After an update, the first start can download a new runtime of about 7 GB, so restart the model once yourself before you rely on the next boot.
 - **Graphics card access:** on Ubuntu and Debian, Podman and rootless Docker need your account in the `render` group to use the card before a desktop login. The command tells you if that's missing.
 - **Logs:** `journalctl --user -u exl3-companion-boot`. `exl3-companion status` shows whether it's on.
-- **Moved the AppImage?** Run `boot` again from its new path. RPM and DEB upgrades need nothing.
-- **Chat and other apps:** Docker restarts them itself. With Podman, start them from **Apps** after a reboot.
+- **Moved the AppImage?** Run `boot` again from its new path, and keep it on a drive that is there from the start. RPM and DEB upgrades keep the setting.
+- **Chat and search:** Docker restarts them itself. With Podman, start them from **Apps** after a reboot.
 
 Start at login can stay on. It finds the service already running and only adds the tray icon. To undo all this, run `exl3-companion boot --remove`. Lingering stays on in case other services need it. `loginctl disable-linger` turns it off.
 

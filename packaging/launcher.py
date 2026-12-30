@@ -462,8 +462,10 @@ def cmd_open(args: argparse.Namespace) -> int:
     if login:
         return 0
     address = page()  # last: the code doesn't work for long
+    # Over SSH, xdg-open would start a text browser there
+    headless = sys.stderr.isatty() and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
     try:
-        opened = subprocess.run(["xdg-open", address], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+        opened = not headless and subprocess.run(["xdg-open", address], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
     except OSError:
         opened = False
     if not opened:
@@ -595,12 +597,15 @@ def boot_unit_is_ours() -> bool:
     return not BOOT_UNIT.is_symlink() and text == sign(text.partition("\n")[2])
 
 
+def answer(*argv: str) -> str:
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+        return subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10).stdout.strip()
+    return ""
+
+
 def lingering() -> bool:
     """Whether systemd starts this user's units at boot, not only once they log in."""
-    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
-        argv = ["loginctl", "show-user", str(os.getuid()), "--property=Linger", "--value"]
-        return subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10).stdout.strip() == "yes"
-    return False
+    return answer("loginctl", "show-user", str(os.getuid()), "--property=Linger", "--value") == "yes"
 
 
 def boot_state() -> str:
@@ -610,6 +615,8 @@ def boot_state() -> str:
         return f"set up by you in {BOOT_UNIT}"
     if BOOT_UNIT.read_text(encoding="utf-8").partition("\nExecStart=")[2] != boot_unit().partition("\nExecStart=")[2]:
         return "starts another copy of RDNA4 Lab. Run exl3-companion boot to change it to this one"
+    if answer("systemctl", "--user", "is-enabled", BOOT_UNIT.name) != "enabled":
+        return "off. The unit is still there, but disabled"
     return "on" if lingering() else "waits until you log in. Run exl3-companion boot to finish setting it up"
 
 
@@ -621,7 +628,7 @@ def card_groups() -> list[str]:
     for device in (Path("/dev/kfd"), *Path("/dev/dri").glob("renderD*")):
         with contextlib.suppress(OSError, KeyError):
             info = device.stat()
-            if info.st_mode & 0o006 != 0o006 and info.st_gid not in mine:
+            if info.st_mode & 0o066 == 0o060 and info.st_gid and info.st_gid not in mine:
                 needed.add(grp.getgrgid(info.st_gid).gr_name)
     return sorted(needed)
 
@@ -649,7 +656,6 @@ def cmd_boot(args: argparse.Namespace) -> int:
         if not ours:
             BOOT_UNIT.unlink()
         raise
-    print("RDNA4 Lab starts with the computer from the next boot, and brings back the model you left running.")
     print(f"Unit: {BOOT_UNIT}\nLog:  journalctl --user -u {BOOT_UNIT.stem}\nUndo: exl3-companion boot --remove")
     groups = card_groups()
     if groups:
@@ -658,11 +664,11 @@ def cmd_boot(args: argparse.Namespace) -> int:
             f"system service, run this once, then restart the computer:\n  sudo usermod -aG {','.join(groups)} $USER"
         )
     if not lingering():
-        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
-            subprocess.run(["loginctl", "--no-ask-password", "enable-linger"], stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+        answer("loginctl", "--no-ask-password", "enable-linger")
         if not lingering():
             raise Failed("One step needs root. Until you run it, RDNA4 Lab waits for you to log in:\n  sudo loginctl enable-linger $USER")
         print("\nTurned on lingering for your account: your systemd user services now start at boot and keep running after you log out.")
+    print("\nRDNA4 Lab starts with the computer from the next boot, and brings back the model you left running.")
     return 0
 
 

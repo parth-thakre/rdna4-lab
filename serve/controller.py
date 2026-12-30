@@ -103,6 +103,7 @@ class CompanionState(tabby_telemetry.TelemetryState):
             listen=args.listen, upstream=args.upstream, log_dir=str(self.store.root), upstream_key=args.upstream_key,
             upstream_timeout=UPSTREAM_TIMEOUT_S, drm_root=self.system.gpu_reader.drm_root,
         )
+        self.gpu_reader = self.system.gpu_reader  # one for both: it may find the card later
         self.models = Models(self, self.store, self.jobs, self.system, Catalog(), args.recipe, args.models_dir)
         self.apps = Apps(self.store, self.models)
         self.phone = PhoneAccess(self, PhoneHandler)

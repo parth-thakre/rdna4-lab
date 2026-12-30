@@ -744,6 +744,7 @@ class GpuReader:
             files = sorted(os.listdir(self.hwmon_dir))
         except OSError:
             return
+        found: Dict[str, Tuple[str, Optional[str]]] = {}  # replaced as a whole: other threads read it
         for fname in files:
             m = re.fullmatch(r"(temp\d+)_label", fname)
             if not m:
@@ -753,7 +754,8 @@ class GpuReader:
             inp = os.path.join(self.hwmon_dir, f"{prefix}_input")
             crit = os.path.join(self.hwmon_dir, f"{prefix}_crit")
             if label in ("edge", "junction", "mem"):
-                self.temp_map[label] = (inp, crit if os.path.exists(crit) else None)
+                found[label] = (inp, crit if os.path.exists(crit) else None)
+        self.temp_map = found
 
     def info(self) -> Dict[str, Any]:
         if not self.available:
