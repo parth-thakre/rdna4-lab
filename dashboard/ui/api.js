@@ -58,14 +58,19 @@ export const post = (path, body = {}, signal) => request(path, body, signal);
 export async function chatBudget(messages, context, signal) {
   const text = messages.map(m => Array.isArray(m.content)
     ? {role:m.role, content:m.content.find(p => p.type === 'text').text} : m);
-  if (demo || !context || text.reduce((n,m) => n + m.content.length, 0) < context / 4) return;
+  const length = text.reduce((n,m) => n + m.content.length, 0);
+  if (demo || !context || length < context / 4) return;
+  // TabbyAPI encodes synchronously and returns every token ID. Don't stall other chats
+  // with a multi-megabyte document far beyond the expected size of this context.
+  if (length > context * 16) throw new Error('Too much text to check at once. Try a smaller file or a new chat.');
   const response = await fetch('/v1/messages/count_tokens', {
     method:'POST', headers:{'Content-Type':'application/json'}, signal,
     mode:'same-origin', credentials:'omit', redirect:'error', cache:'no-store',
     body:JSON.stringify({model:'exl3-local', messages:text})
   });
-  const {input_tokens:count} = await response.json();
-  if (!response.ok || !Number.isInteger(count)) throw new Error('Could not check the chat length. Try a smaller file or a new chat.');
+  const data = response.ok && await response.json().catch(() => null);
+  const count = data?.input_tokens;
+  if (!Number.isInteger(count)) throw new Error('Could not check the chat length. Try a smaller file or a new chat.');
   const available = context - count - 64; // leave room for template differences
   if (available < 1) throw new Error('This chat exceeds the model’s context. Try a smaller file or a new chat.');
   return Math.min(8192, available);

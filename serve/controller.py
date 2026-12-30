@@ -542,13 +542,13 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
                 or not 0 < int(lengths[0]) < CHAT_FILE_LIMIT):
             raise ApiError("bad_request", "Choose a PDF under 20 MB.")
         data = self.rfile.read(int(lengths[0]))
-        if len(data) != int(lengths[0]) or not data.startswith(b"%PDF-"):
+        if len(data) != int(lengths[0]) or b"%PDF-" not in data[:1024]:
             raise ApiError("bad_request", "This file is not a valid PDF.")
         # Limit Poppler's memory, runtime and expanded output, including for compressed PDFs.
         with os.fdopen(os.memfd_create("chat-pdf"), "w+b") as output:
             try:
                 result = subprocess.run(
-                    ["prlimit", "--as=536870912", "--cpu=10", "--core=0", f"--fsize={CHAT_FILE_LIMIT}",
+                    ["prlimit", "--as=536870912", "--cpu=10:11", "--core=0", f"--fsize={CHAT_FILE_LIMIT}",
                      "--", "pdftotext", "-enc", "UTF-8", "-nopgbrk", "-", "-"],
                     env={"PATH": os.defpath}, input=data, stdout=output, stderr=subprocess.DEVNULL, timeout=15,
                 )
@@ -556,6 +556,8 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
                 raise ApiError("unavailable", "Install util-linux and poppler-utils to read PDFs.") from None
             except subprocess.TimeoutExpired:
                 raise ApiError("bad_request", "Reading this PDF timed out. Try a smaller document.") from None
+            if result.returncode == -signal.SIGXCPU:
+                raise ApiError("bad_request", "Reading this PDF timed out. Try a smaller document.")
             if result.returncode == 127:
                 raise ApiError("unavailable", "Install poppler-utils to read PDFs.")
             if output.tell() >= CHAT_FILE_LIMIT:

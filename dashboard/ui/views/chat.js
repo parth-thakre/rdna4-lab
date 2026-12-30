@@ -184,7 +184,7 @@ export function createChat(s, tools, refresh) {
       if (result.finish === 'length') display('Reply reached the token limit.');
     } catch (error) {
       if (signal.aborted) return;
-      display('Reply interrupted. ' + error.message, {restore:true});
+      display((content.length ? 'Reply interrupted. ' : '') + error.message, {restore:true});
       refresh();
     } finally {
       if (request === controller) {
@@ -222,7 +222,7 @@ async function fileContent(file, prompt, vision, signal) {
   const head = String.fromCharCode(...new Uint8Array(await file.slice(0, 12).arrayBuffer()));
   signal.throwIfAborted();
   const type = head.startsWith('\x89PNG\r\n\x1a\n') ? 'png' : head.startsWith('\xff\xd8\xff') ? 'jpeg'
-    : head.startsWith('GIF8') ? 'gif' : head.startsWith('RIFF') && head.endsWith('WEBP') ? 'webp' : null;
+    : /^GIF8[79]a/.test(head) ? 'gif' : head.startsWith('RIFF') && head.slice(8) === 'WEBP' ? 'webp' : null;
   if (type) {
     if (!vision) throw new Error('This model cannot read images. Start a model with Vision in Models.');
     const url = await new Promise((resolve, reject) => {
@@ -239,7 +239,7 @@ async function fileContent(file, prompt, vision, signal) {
   } else {
     try {
       text = new TextDecoder('utf-8', {fatal:true}).decode(await file.arrayBuffer());
-      if (file.type.startsWith('image/') || text.includes('\0')) throw new Error();
+      if ((file.type.startsWith('image/') && file.type !== 'image/svg+xml') || text.includes('\0')) throw new Error();
     } catch {
       throw new Error('Choose UTF-8 text or code, a PDF, or a PNG, JPEG, GIF or WebP image.');
     }
