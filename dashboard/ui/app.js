@@ -68,8 +68,8 @@ const appPath = id => 'apps/' + segment(id);
 const jobPath = id => 'jobs/' + segment(id);
 const getApp = id => s.apps.find(app => app.id === id);
 // Which tasks each button has to wait for. An app can install, and a model download, while another model starts or stops.
-const appJobs = ['_app'], modelJobs = ['_model'], runJobs = ['start_model', 'stop_model', 'pause_model'];
-const waits = {preference:[], updates:[], pause:runJobs, resume:runJobs, 'pause-now':[], ablation:modelJobs, start:runJobs, restart:runJobs, stop:runJobs, download:modelJobs, folder:modelJobs, configure:appJobs, connect:appJobs, saved:appJobs, 'gpu-optimizations':[], protection:[], 'stop-request':[]};
+const appJobs = ['_app'], modelJobs = ['_model'], runJobs = ['storage_model', 'start_model', 'stop_model', 'pause_model'];
+const waits = {preference:[], updates:[], pause:runJobs, resume:runJobs, 'pause-now':[], ablation:modelJobs, start:runJobs, restart:runJobs, stop:runJobs, download:modelJobs, folder:modelJobs, move:modelJobs, delete:modelJobs, configure:appJobs, connect:appJobs, saved:appJobs, 'gpu-optimizations':[], protection:[], 'stop-request':[]};
 const hasActiveJob = (kinds = ['']) => [...s.jobs.values()].some(j => !finished(j) && (!j.kind || kinds.some(k => j.kind.endsWith(k))));
 const canWrite = () => s.writable && !s.offline;
 const media = matchMedia('(prefers-color-scheme: dark)');
@@ -378,7 +378,7 @@ async function send(path, body = {}) {
     const accept = code === 'remote_installer' ? 'Run installer' : e.action?.label || 'Continue';
     const target = code === 'replace_running' && s.models.find(m => modelPath(m.id) + '/start' === path);
     const title = target && target.id !== s.active?.id ? 'Switch to ' + modelName(target) + '?' : confirmations[code];
-    if (!await dialog(title || 'Confirm action', message, accept)) return;
+    if (!await dialog(title || (code.startsWith('storage_') ? accept + '?' : 'Confirm action'), message, accept)) return;
     return send(path, {...body, confirm:[...(body.confirm || []), code]});
   }
   if (data?.job_id) {
@@ -429,12 +429,12 @@ async function configure(app) {
   }
 }
 
-async function chooseFolder() {
+async function chooseFolder(move = false) {
   const modal = $('#modal');
-  const result = dialog('Choose model storage', `<form id="path-form" class="line">
+  const result = dialog(move ? 'Move downloads to an empty folder' : 'Choose model storage', `<form id="path-form" class="line">
     <input id="path" aria-label="Absolute folder path" required value="${esc(s.system.storage.models_dir)}">
     <button>Go</button></form><div id="directories" role="status"></div>
-    <small>Existing files stay in their current folder.</small>`, 'Use folder');
+    <small>${move ? 'Copies are verified before the originals are removed.' : 'Existing files stay in their current folder.'}</small>`, move ? 'Review move' : 'Use folder');
   const save = modal.querySelector('[value=yes]');
   const input = $('#path');
   const list = $('#directories');
@@ -473,7 +473,7 @@ async function chooseFolder() {
   browse(input.value, true);
   if (await result && validPath(input.value)) {
     s.report = null;
-    await send('system/storage', {models_dir:input.value});
+    await send(move ? 'system/storage/move' : 'system/storage', {models_dir:input.value});
   }
 }
 
@@ -560,6 +560,8 @@ async function handle(action, id) {
       return dialog('Job logs', '<pre tabindex="0">' + esc(Array.isArray(lines) ? lines.join('\n') : lines || 'No logs yet.') + '</pre>');
     }
     case 'folder': return chooseFolder();
+    case 'move': return chooseFolder(true);
+    case 'delete': return send(modelPath(id) + '/delete');
     case 'preference': return send('system/desktop', {name:id, enabled:!s.system.desktop[id]});
     case 'updates': return send('system/updates');
     case 'diagnostics': return send('diagnostics/run', {deep:id === 'deep'});

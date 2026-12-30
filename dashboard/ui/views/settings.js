@@ -60,6 +60,18 @@ function desktop(d) {
     <div class="line row"><div>RDNA4 Lab ${esc(d.installed)}<small>${status[d.update.status] || 'Update available'}</small></div>
       ${d.update.status === 'available' ? '' : mutate('updates', 'Check for updates')}</div></section>`;
 }
+function downloads(s, storage) {
+  if (!storage.downloads?.length) return '';
+  const stopped = ['stopped', 'failed'].includes(s.active?.state);
+  const size = bytes => bytes >= 1e9 ? gb(bytes / 1e9) : bytes >= 1e6 ? number(bytes / 1e6) + ' MB' : number(bytes / 1e3) + ' KB';
+  return `<ul class="report">${storage.downloads.map(item => `<li class="line row">
+    <div>${esc(item.names[0])}${item.names.length > 1 ? `<small>Also used by ${esc(item.names.slice(1).join(', '))}</small>` : ''}</div>
+    <div class="actions">${item.managed ? `<span>Frees about ${size(item.bytes)}</span>${stopped ? mutate('delete','Delete…',item.id) : ''}`
+      : 'Unverified files · kept in place'}</div></li>`).join('')}</ul>
+    <div class="line row storage"><small>${!stopped ? 'Stop the model first to move or delete downloads.'
+      : !storage.move_bytes ? 'Moving requires verified downloads for every model.' : 'Shared files stay until the last model using them is deleted.'}</small>
+    ${stopped && storage.move_bytes ? mutate('move','Move downloads…') : ''}</div>`;
+}
 export function settings(s) {
   const {storage, blockers = [], gpu, cpu} = s.system;
   const rows = s.report?.checks || [];
@@ -70,6 +82,7 @@ export function settings(s) {
       <div class="line row storage"><div class="identity">${icon('folder')}<code>${esc(storage.models_dir)}</code></div>
         <div class="actions"><span>${esc(storage.kind?.toUpperCase())} · ${gb(storage.free_gb)} free${storage.writable ? '' : ' · Read only'}</span>
         ${mutate('folder', 'Change…')}</div></div>
+      ${downloads(s, storage)}
     </section>
     ${s.models.some(m => m.backend === 'tabby') ? `<section class="health">
       <h2><label class="line" for="gpu-optimizations">GPU optimizations for EXL3

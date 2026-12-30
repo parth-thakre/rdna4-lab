@@ -110,13 +110,13 @@ export function usage(s) {
   }
   $('#phase').parentElement.hidden = !on;
   update('#quick', quick);
-  update('#pause', s.active?.auto_resume ? '<p>Unloaded until the next request.</p>' + mutate('resume','Resume now') + mutate('pause','Pause for gaming') + mutate('stop','Stop') : paused ? `<p>Paused. ${esc(s.active.summary)}</p>${mutate('resume','Resume','','primary')}`
+  update('#pause', s.active?.auto_resume ? '<p>Unloaded until the next request.</p>' + mutate('resume','Resume now') + mutate('pause','Pause for gaming') + mutate('stop','Stop') : paused ? `<p>Paused. ${esc(s.active.summary)}</p>${mutate('resume','Resume','','primary') + mutate('stop','Stop')}`
     : draining ? '<p>Finishing current requests before the pause</p>'
     : on && !failing ? mutate('pause','Pause for gaming','') : '');
   $('#pause').title = on ? 'Frees the GPU for a game or any other app. Resume brings back the same model and settings.' : '';
 }
 
-const phases = {draining:'Finishing requests', pausing:'Freeing the GPU', checking:'Checking requirements', pulling_image:'Downloading runtime', downloading_model:'Downloading model',
+const phases = {moving:'Moving downloads', draining:'Finishing requests', pausing:'Freeing the GPU', checking:'Checking requirements', pulling_image:'Downloading runtime', downloading_model:'Downloading model',
   checking_weights:'Checking downloaded file',
   downloading:'Downloading', installing:'Installing', starting:'Starting', loading_model:'Loading model', configuring:'Configuring', verifying:'Checking connection'};
 const states = {queued:'Queued', failed:'Failed', needs_action:'Needs attention', cancelled:'Cancelled'};

@@ -40,7 +40,7 @@ The **GPU and activity** panel shows free VRAM, temperature, generation speed, a
 
 ![Activity showing simulated requests from OpenCode, T3 Code and Open WebUI.](images/companion-activity.png)
 
-Open **Apps → Client setup** for configuration files that follow the running model. **Health** has hardware checks, model storage, logs and searchable troubleshooting steps.
+Open **Apps → Client setup** for configuration files that follow the running model. **Settings** has hardware checks, model storage, logs and searchable troubleshooting steps.
 
 <details>
 <summary>View the Health screen</summary>
@@ -56,6 +56,19 @@ Open **Apps → Client setup** for configuration files that follow the running m
 3. Copy the private link and open it in your phone’s browser with Tailscale connected. Use **Models** to start, switch, pause, resume or stop a model. Tap the top-right panel for GPU readings or open **Activity** from the menu for request history.
 
 Phone access is off by default. Any device signed in to that Tailscale account can use the link. The PC still runs the models. App setup, diagnostics and the inference API stay local. Select **Turn off** on the PC or quit RDNA4 Lab to disconnect phones. This leaves the model and other Tailscale shares running.
+
+## Desktop settings
+
+Under **Settings → Storage**, **Change** selects a folder without moving files. **Move downloads** copies completed downloads to an empty folder, checks the copies and switches folders before removing the originals. Stop the model first. Leave room for the full copy, even on the same drive. Personal files, local edits such as control vectors and unfinished downloads stay behind.
+
+**Delete** asks first and shows the estimated space freed. Presets that use the same weights appear together. A shared drafter stays until the last model that uses it is removed. RDNA4 Lab checks the recipe marker and file hashes. Keep downloads without their original Hugging Face metadata in place or manage them manually.
+
+The options under **Desktop** are off by default.
+
+- **Free memory after 15 minutes of inactivity** unloads a model started here. The next request through port 8097 waits for it to reload. A client with a short timeout may need to retry. Port 8096 goes directly to the model and cannot wake it.
+- **Start at login** runs the launcher in the background. Turn on **Restore the last model at login** to load a model you left running. Stop and Pause for gaming prevent both automatic starts.
+
+Linux packages check GitHub for stable releases at startup and daily. **Update** opens the matching official download. Install it yourself and reopen RDNA4 Lab. For an AppImage, keep the same path for login startup. The app uses `notify-send` for updates, completed downloads, ready models and failed starts.
 
 ## Compare models
 
@@ -210,7 +223,7 @@ RDNA4 Lab watches Chat Completions, Responses and Messages on port 8097 for thre
 | **Identical tool calls** | 6 | The same tool call with the same result 6 times in a row, with no user message in between. Memory addresses and durations in the results are ignored. |
 | **Empty replies** | 4 | 4 replies in a row with no text and no tool call. Replies cut off by a `max_tokens` below 1,024 don’t count. |
 
-Change the limits under **Health → Loop protection**. They apply to the next request, with no restart, and 0 turns a check off. To stop a request yourself, use **Stop** next to it in the **GPU and activity** panel. This works while it's still reading the prompt, too.
+Change the limits under **Settings → Loop protection**. They apply to the next request, with no restart, and 0 turns a check off. To stop a request yourself, use **Stop** next to it in the **GPU and activity** panel. This works while it's still reading the prompt, too.
 
 The agent gets an error that says why it was stopped. In OpenCode 2.6.7 that ends the turn without a retry. Send a new message to carry on. Stopped requests show the reason in **Activity**.
 

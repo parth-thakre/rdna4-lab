@@ -708,7 +708,7 @@ export function createTools(host, {demo, standalone, phone, baseURL, openModel})
       const r = rankMetric(p, state.filters.workload);
       const top = ev.picks.reduce((a, x) => ((x.rank.v || 0) > (a.rank.v || 0) ? x : a), ev.picks[0]);
       const tie = top.p.id !== p.id && top.rank.v && r.v != null;
-      status = `<p class="insp__why"><span class="dot dot--ok" aria-hidden="true"></span>${ev.picks.length < 2 ? 'Fits your rig.'
+      status = `<p class="insp__why"><span class="dot dot--ok" aria-hidden="true"></span>${ev.picks.length < 2 || r.v == null ? 'Fits your rig.'
         : tie ? `Best fit: within 1% of the fastest ${esc(r.short)} speed (${esc(fmtFixed(r.v, 1))} vs ${esc(fmtFixed(top.rank.v, 1))} tok/s) with ${p.context_tokens > top.p.context_tokens ? `a longer ${esc(p.context_label)} context` : `${p.max_batch_size} sessions`}.`
           : `Recommended for ${esc(r.short)}. Measured ${esc(fmtFixed(r.v, 1))} tok/s.`}</p>`;
     } else {
@@ -758,7 +758,7 @@ export function createTools(host, {demo, standalone, phone, baseURL, openModel})
     const ev = evaluate();
     let row = ev.all.find((r) => r.p.id === state.selectedId) || null;
     const nearest = !ev.fit.length && !row;
-    if (!row) row = ev.picks[0] || (nearest && ev.out.find(r => r.p.family !== 'qwen38'));
+    if (!row) row = ev.picks[0] || (nearest ? ev.out.find(r => r.p.family !== 'qwen38') : null);
     state.heroId = row?.p.id || null;
     renderRigBar(ev);
     renderList(ev, row);

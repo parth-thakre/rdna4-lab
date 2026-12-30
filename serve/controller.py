@@ -631,17 +631,24 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
         return {"gpu_optimizations": body["enabled"]}
 
     def post_storage(self, body: dict[str, Any], query: dict[str, list[str]]) -> Any:
-        self.state.models.set_models_dir(choose_models_dir(body.get("models_dir")))
+        with self.state.models.transition:
+            self.state.models.set_models_dir(choose_models_dir(body.get("models_dir")))
         return self.state.system.storage(self.state.models.models_dir)
 
+    def post_manage(self, body, query, model_id=None):
+        with self.state.models.transition:
+            return 202, {"job_id": self.state.models.manage(body, model_id).id}
+
     def post_start(self, body: dict[str, Any], query: dict[str, list[str]], model_id: str) -> Any:
-        return 202, {"job_id": self.state.models.start(model_id, body).id}
+        with self.state.models.transition:
+            return 202, {"job_id": self.state.models.start(model_id, body).id}
 
     def post_ablation(self, body: dict[str, Any], query: dict[str, list[str]], model_id: str) -> Any:
         return self.state.models.set_ablation(model_id, body.get("enabled"))
 
     def post_download(self, body: dict[str, Any], query: dict[str, list[str]], model_id: str) -> Any:
-        return 202, {"job_id": self.state.models.download(model_id).id}
+        with self.state.models.transition:
+            return 202, {"job_id": self.state.models.download(model_id).id}
 
     def post_stop(self, body: dict[str, Any], query: dict[str, list[str]]) -> Any:
         return 202, {"job_id": self.state.models.stop(body).id}
@@ -650,7 +657,8 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
         return 202, {"job_id": self.state.models.pause(body).id}
 
     def post_resume(self, body: dict[str, Any], query: dict[str, list[str]]) -> Any:
-        return 202, {"job_id": self.state.models.resume(body).id}
+        with self.state.models.transition:
+            return 202, {"job_id": self.state.models.resume(body).id}
 
     def post_game(self, body: dict[str, Any], query: dict[str, list[str]], event: str) -> Any:
         if event == "end":
@@ -777,6 +785,8 @@ ROUTES: list[Route] = [
         ("POST", r"/api/system/onboarding", H.post_onboarding),
         ("POST", r"/api/system/gpu-optimizations", H.post_gpu_optimizations),
         ("POST", r"/api/system/storage", H.post_storage),
+        ("POST", r"/api/system/storage/move", H.post_manage),
+        ("POST", r"/api/models/([\w.-]+)/delete", H.post_manage),
         ("GET", r"/api/models", H.get_models),
         ("POST", r"/api/models/stop", H.post_stop),
         ("POST", r"/api/models/pause", H.post_pause),

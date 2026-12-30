@@ -8,6 +8,7 @@ Standard library only; no GPU, container engine, or network needed.
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import os
@@ -448,6 +449,73 @@ class ServerCase(TempCase):
         return dict(line.split("=", 1) for line in (self.bin / "env").read_text().splitlines() if "=" in line)
 
 
+class StorageTest(ServerCase):
+    def download(self, profile_id):
+        profile = CATALOG.require(profile_id)
+        for item in profile["files"]:
+            folder = self.models_dir / item["dir"]
+            for name in [*item["needs"], "model.safetensors"]:
+                path = write(folder / name, "weights")
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                rev = item["marker"].split("@")[1]
+                write(folder / ".cache/huggingface/download" / (name + ".metadata"), f"{rev}\n{digest}\n1.0")
+            write(folder / ".download-complete", item["marker"])
+        return self.models_dir / profile["files"][0]["dir"]
+
+    def manage(self, path, **body):
+        err = self.post(path, body, 409)["error"]
+        self.assertEqual(err["code"], "needs_confirm", err)
+        return self.wait_job(self.post(path, {**body, "confirm": err["confirm"]})["job_id"])
+
+    def test_presets_share_a_download_and_keep_personal_files(self):
+        folder = self.download("qwen4-256k")
+        mine = write(folder / "notes.txt", "mine")
+        rows = self.get("/api/system/detect")["storage"]["downloads"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(len(rows[0]["names"]), 2)
+        self.assertEqual(rows[0]["bytes"], sum(p.stat().st_blocks * 512 for p in self.models_dir.rglob("*") if p.is_file() and p != mine))
+        self.assertEqual(self.manage("/api/models/qwen4-1m/delete")["state"], "succeeded")
+        self.assertEqual(mine.read_text(), "mine")
+        self.assertFalse((folder / "model.safetensors").exists())
+
+    def test_keep_shared_draft_links_and_active_download(self):
+        folder = self.download("glimmer-256k")
+        self.download("glimmer-128k")
+        self.assertEqual(self.manage("/api/models/glimmer-128k/delete")["state"], "succeeded")
+        self.assertTrue(CATALOG.require("glimmer-256k").downloaded(self.models_dir))
+        path = "/api/models/glimmer-256k/delete"
+        self.start_model("glimmer-256k")
+        self.assertEqual(self.post(path, {}, 409)["error"]["code"], "conflict")
+        weight = folder / "model.safetensors"
+        weight.rename(self.tmp / "mine")
+        link(weight, self.tmp / "mine")
+        self.assertFalse(self.get("/api/system/detect")["storage"]["downloads"][0]["managed"])
+
+    def test_move_keeps_originals_until_verified(self):
+        folder = self.download("qwen4-256k")
+        mine = write(folder / "notes.txt", "mine")
+        target = self.tmp / "new"
+        path = "/api/system/storage/move"
+        weight = folder / "model.safetensors"
+        modified = weight.stat().st_mtime_ns
+        weight.write_text("changed")
+        os.utime(weight, ns=(modified, modified))
+        self.assertEqual(self.manage(path, models_dir=str(target))["state"], "failed")
+        self.assertEqual(weight.read_text(), "changed")
+        self.assertEqual(self.state.models.models_dir, self.models_dir)
+        self.assertFalse(list(target.iterdir()))
+        self.download("qwen4-256k")
+        foreign = write(target / "other", "mine")
+        self.assertEqual(self.post(path, {"models_dir": str(target)}, 409)["error"]["code"], "conflict")
+        foreign.unlink()
+        job = self.manage(path, models_dir=str(target))
+        self.assertEqual(job["state"], "succeeded", job)
+        self.assertEqual(mine.read_text(), "mine")
+        self.assertEqual(self.state.models.models_dir, target)
+        self.assertTrue(CATALOG.require("qwen4-256k").downloaded(target))
+        self.assertFalse(weight.exists())
+
+
 class DesktopTest(ServerCase):
     def test_release_links_and_versions(self):
         for package, asset in PACKAGES.items():
@@ -488,7 +556,7 @@ class DesktopTest(ServerCase):
 
 
 class SecurityTest(ServerCase):
-    CHANGES = ("/api/system/desktop", "/api/system/updates", "/api/models/glimmer-256k/ablation", "/api/system/onboarding", "/api/models/qwen4-256k/start", "/api/models/stop",
+    CHANGES = ("/api/system/storage/move", "/api/models/qwen4-256k/delete", "/api/system/desktop", "/api/system/updates", "/api/models/glimmer-256k/ablation", "/api/system/onboarding", "/api/models/qwen4-256k/start", "/api/models/stop",
                "/api/models/pause", "/api/models/resume", "/api/game/start", "/api/apps/open-webui/install", "/api/system/launch-code",
                "/api/protection", "/api/system/gpu-optimizations", "/api/requests/req-0123456789ab/stop")
 
@@ -1064,11 +1132,9 @@ class PauseTest(ServerCase):
         self.start_model("qwen4-256k")
         with mock.patch.object(self.state.store, "set", side_effect=OSError(28, "No space left on device")):
             self.assertEqual(self.pause()["state"], "failed")
-        write(self.bin / "notify-send", "#!/bin/sh\nexit 0\n", 0o755)
         write(self.bin / "podman", FAKE_PODMAN.replace("rm) rm -f", "rm) exit 1; rm -f"), 0o755)
         self.assertEqual(self.pause()["state"], "failed")
         self.assertEqual((self.get("/api/models")["active"]["state"], self.state.models.gate.reason), ("ready", None))
-        write(self.bin / "notify-send", "#!/bin/sh\nexit 0\n", 0o755)
         write(self.bin / "podman", FAKE_PODMAN, 0o755)
         self.assertEqual(self.pause()["state"], "succeeded")
         with mock.patch.object(self.state.models, "_run_script", side_effect=JobFailed("no memory")):

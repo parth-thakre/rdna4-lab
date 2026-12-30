@@ -204,7 +204,7 @@ export function models(s) {
     : held ? `<section class="paused" aria-label="Paused model">
       ${modelLogo(held.id)}<div><strong>${esc(modelName(held))} is paused</strong><div class="spec">${esc(s.active.summary)}</div>
         <div class="spec">Its VRAM and RAM are free. Apps get a clear error until you resume. <a href="https://github.com/parth-thakre/rdna4-lab/blob/main/docs/companion.md#pause-for-gaming" target="_blank" rel="noopener noreferrer">Use with Steam</a></div></div>
-      ${mutate('resume','Resume ' + modelName(held),'','primary')}</section>` : ''}
+      <div class="actions">${mutate('stop','Stop')}${mutate('resume','Resume ' + modelName(held),'','primary')}</div></section>` : ''}
     ${s.active?.error ? '<p class="notice">' + esc(s.active.error.message || s.active.error) + '</p>' : ''}
     ${changed ? `<p class="mode-change">Previewing ${esc(modes[s.mode])}. ${esc(modelName(running[0]))} is still running in ${esc(modes[s.active.mode])}.</p>` : ''}
     ${section('Running', running, false)}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -16,17 +17,18 @@ from typing import TYPE_CHECKING, Any, Callable
 import tabby_telemetry
 
 from . import CONTAINER, LABEL, MODEL_ALIAS, ApiError
-from .detect import System
+from .detect import System, choose_models_dir
 from .jobs import Cancelled, Job, JobFailed, Jobs
 from .pause import Gate
 from .proc import clean_env, kill_group, run
 from .profiles import DESKTOP, FULL_GPU, MODES, Catalog, Profile
 from .state import Store
+from .storage import Library, space, transfer
 
 if TYPE_CHECKING:
     from controller import CompanionState
 
-MODEL_JOBS = ("start_model", "download_model", "stop_model", "pause_model")
+MODEL_JOBS = ("storage_model", "start_model", "download_model", "stop_model", "pause_model")
 RUN_JOBS = ("start_model", "stop_model", "pause_model")  # what a model that is already downloaded has to wait for
 BEFORE_REPLACING = ("checking", "pulling_image", "downloading_model", "checking_weights")  # before run.sh replaces a model
 STOPPED_ON_PURPOSE = (0, 130, 143)
@@ -107,6 +109,61 @@ class Models:
             raise ApiError("busy", "Wait for the current download or start to finish first")
         self.store.set(models_dir=str(path))
         self._dir_flag = None
+
+    def manage(self, body: dict, target: str | None = None) -> Job:
+        """Move the library or delete a single quant, after confirming this exact set of files."""
+        if self.jobs.active(MODEL_JOBS):
+            raise ApiError("busy", "Wait for model tasks to finish first.")
+        library = Library(self.models_dir, self.catalog)
+        plan = library.plan(target)
+        if not plan:
+            raise ApiError("conflict", "Only complete downloads with verifiable files can be managed.")
+        destination = None
+        if target:
+            profile = self.catalog.require(target)
+            group = library.groups[profile["files"][0]["dir"]]
+            names = " and ".join(p.name for p in group)
+            size = sum(f.allocated for f in plan.values())
+            question = f"Delete the download for {names} from {library.root}? This frees about {space(size)}."
+            action, done = "Delete download", "Download deleted"
+        else:
+            destination = choose_models_dir(body.get("models_dir"))
+            if destination.is_relative_to(library.root) or any(destination.iterdir()):
+                raise ApiError("conflict", "Choose an empty folder outside your current models folder.")
+            disk = os.statvfs(destination)
+            size = sum(f.size for f in plan.values())
+            if disk.f_bavail * disk.f_frsize < size:
+                raise ApiError("conflict", f"The new folder needs {space(size)} of free space.")
+            question = (f"Move {space(size)} of downloads from {library.root} to {destination}? "
+                        "Other files stay where they are. New downloads will use this folder.")
+            action, done = "Move downloads", "Downloads moved"
+
+        def check():
+            if self.state.poll_status_once() in ("busy", "auth") or self._is_up(max_age=0) or self.requests_left() or self.paused():
+                raise ApiError("conflict", "Stop the model before managing downloads.")
+            engines = self.engine(refresh=True)
+            for engine in ("podman", "docker"):
+                if engines[engine]:
+                    code, out, _ = run([engine, "ps", "--format", "{{.Names}}"])
+                    if code or {CONTAINER, CONTAINER + "-download"}.intersection(out.splitlines()):
+                        raise ApiError("conflict", "Check that the model and downloader are stopped.")
+            if self.models_dir.resolve() != library.root or Library(library.root, self.catalog).plan(target) != plan:
+                raise ApiError("conflict", "The downloads changed. Refresh and try again.")
+
+        check()
+        code = hashlib.sha256((question + repr(plan)).encode()).hexdigest()[:24]
+        require_confirmed([("storage_" + code, question, action)], confirm_list(body))
+
+        def work(job):
+            def publish(path):
+                self.store.set(models_dir=str(path))
+                self._dir_flag = None
+            try:
+                transfer(job, library.root, plan, destination, check, publish)
+            except (ApiError, OSError, ValueError) as exc:
+                raise JobFailed(str(exc) or "A file changed. Refresh and try again.") from exc
+
+        return self.jobs.start("storage_model", target, work, MODEL_JOBS, done)
 
     def engine(self, refresh: bool = False) -> dict[str, Any]:
         return self.system.engine(self.store.get("engine"), refresh)
@@ -379,7 +436,7 @@ class Models:
             block("disk_space", "Can't write to the models folder", str(self.models_dir), "Choose another folder")
         return {
             "gpu": {**gpu, "held_mib": m["held_mib"], "held_source": m["held_source"]},
-            "ram": ram, "cpu": cpu, "storage": storage, "engine": engine,
+            "ram": ram, "cpu": cpu, "storage": {**storage, **Library(self.models_dir, self.catalog).view()}, "engine": engine,
             "recommendation": self.catalog.recommend(m),
             "blockers": blockers,
             "onboarding_complete": bool(self.store.get("onboarding_complete")),
@@ -520,7 +577,7 @@ class Models:
         if not saved and profile.backend == "tabby" and not self.store.get("gpu_optimizations"):
             env["EXL3_TUNING"] = "0"
         to_download = self._require_space(profile, env)
-        exclusive = RUN_JOBS if profile.downloaded(self.models_dir, env) else MODEL_JOBS
+        exclusive = (*RUN_JOBS, "storage_model") if profile.downloaded(self.models_dir, env) else MODEL_JOBS
         other = self.jobs.active(exclusive)
         if other:
             raise ApiError("busy", "Another model task is still running. Wait for it or cancel it first.", job_id=other.id)
@@ -573,6 +630,8 @@ class Models:
                 if up or to_download:
                     # All that takes long comes first, while the model that is running still answers
                     self._run_script(job, "download", env, profile, engine)
+                    if to_download:
+                        self.state.games.tell(f"{profile.name} is downloaded", "Starting the model.")
                     self._check_requests(job, profile, up, agreed)
                     job.check_cancelled()
                 replacing = True
@@ -627,7 +686,7 @@ class Models:
     def stop(self, body: dict[str, Any]) -> Job:
         with self.transition:
             saved = self.paused()
-            if saved and saved.get("idle") and not self._is_up(max_age=0):
+            if saved and not self._is_up(max_age=0):
                 return self._manual_hold(saved, stop=True)
             return self._stop(body)
 
