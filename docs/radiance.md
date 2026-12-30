@@ -1,9 +1,23 @@
 # Radiance on the RX 9070 XT
 
-The stock Radiance 2.13.0 image serves one text slot with 262,144 tokens on Linux.
+In Full GPU mode the stock Radiance 2.13.0 image serves one text slot with 262,144 tokens on Linux.
 [Wave 3](#wave-3) adds 512k and on-demand vision for Glimmer and Breadchonk.
-Each file contains its own drafter. Choose **Full GPU** in RDNA4 Lab or use the matching
-`MODEL` selector in the launcher.
+Each file contains its own drafter. Both modes use the same download.
+
+Choose **Desktop headroom** in RDNA4 Lab or add `RADIANCE_DESKTOP=1` to any of the six launcher commands.
+For example, `MODEL=radiance-glimmer RADIANCE_DESKTOP=1 container/run.sh` starts one 96k text slot.
+
+Desktop budgets **2 GiB of VRAM in total** for other apps. If they already use 1 GiB, the launcher reserves the remaining 1 GiB plus a small engine margin. It measures usage after stopping the previous server and checks the actual cache before reporting ready. The app allows up to 2,048 MiB in use at launch.
+
+| Desktop recipe | Shared context | Slots |
+|---|---:|---:|
+| Qwen4 IQ4R or IQ3R | 256k | 1 |
+| Glimmer Coder393 | 96k | 1 |
+| Glimmer Coder393 Wave 3 | 128k | 2 |
+| Breadchonk v3 | 128k | 1 |
+| Breadchonk v3 Wave 3 | 256k | 1 |
+
+The [Desktop tests](../notes/quick-speed.md#desktop-additions) used text. Vision can require extra memory. On a 32 GB system, close memory-heavy apps before starting Breadchonk.
 
 | Recipe | Download | Model and trade-off |
 |---|---:|---|
@@ -23,7 +37,7 @@ See the [stock tests](../notes/measurements.md#radiance-2130-on-glimmer-and-brea
 ## Start a stock recipe
 
 Use Linux with Docker or Podman, a compatible amdgpu driver, **32 GB system RAM** and a local
-SSD, preferably NVMe. We tested the launcher with rootless Podman. Rootful Docker remains unverified. Close other GPU applications first. The launcher needs Bash, curl, flock
+SSD, preferably NVMe. We tested the launcher with rootless Podman. Rootful Docker remains unverified. For Full GPU, close other GPU applications first. The launcher needs Bash, curl, flock
 and sha256sum. Breadchonk also uses cmp to check the included license. It pulls the [Radiance 2.13.0 image](https://hub.docker.com/r/stilldeadcode/radiance/tags)
 (about 523 MB compressed) and the selected file. No host ROCm install is needed.
 
@@ -70,14 +84,14 @@ MODEL=radiance-breadchonk-wave3 container/run.sh
 ```
 
 The launcher pins the image by digest and checks its source tree before replacing a server.
-Both recipes use rotated i6r KV, a 524,288-token limit and a vision encoder loaded from disk
+Both recipes use rotated i6r KV, a 524,288-token limit in Full GPU and a vision encoder loaded from disk
 on demand. The launcher checks actual cache capacity at startup. Free the GPU if it falls short.
 To switch back, drop `-wave3` from the selector. The original image remains available.
 
 - [Glimmer](../container/wave3/glimmer.yaml) has two slots sharing one cache. Use one request
-  for the full context. The two-slot setting and 512-token batches leave space for that window.
-- [Breadchonk](../container/wave3/breadchonk.yaml) has one slot, adaptive MTP and a 19.5 GiB
-  expert pool. Close memory-heavy apps before launching on 32 GB RAM. Each image encode
+  for the full context. Full GPU uses 512-token batches. Desktop uses 256 for both Glimmer recipes.
+- [Breadchonk](../container/wave3/breadchonk.yaml) has one slot, adaptive MTP and an expert
+  pool of 19.5 GiB in system RAM (21 GiB on Desktop). Close memory-heavy apps before launching on 32 GB RAM. Each image encode
   reads the 3.11 GiB Pixtral encoder from disk, then releases its RAM. Expect some swapping.
 
 ### What the image includes
@@ -178,7 +192,7 @@ counters. TabbyAPI's `/ui/`, host scripts and WSL2 installer are specific to EXL
   byte counts and SHA-256 hashes. It verifies files before recording completion. If a hash fails,
   move the reported file aside and retry. Earlier quants had the same sizes and different drafters.
 - `CT=podman` or `CT=docker` selects the runtime. `PORT` changes the direct port.
-  Settings are fixed per model in [Qwen4](../container/radiance.yaml), [Glimmer](../container/radiance-glimmer.yaml) and [Breadchonk](../container/radiance-breadchonk.yaml). Unset EXL3 overrides
+  Full GPU settings are in [Qwen4](../container/radiance.yaml), [Glimmer](../container/radiance-glimmer.yaml) and [Breadchonk](../container/radiance-breadchonk.yaml). Unset EXL3 overrides
   such as `IMAGE`, `SPLIT`, `CTX`, `VISION` and `BATCH` before switching.
 - Glimmer places embeddings in RAM. Stock Breadchonk uses a 20.5 GiB expert pool and limits thinking to 6,144 tokens. Close memory-heavy apps before loading it. Allow at least 24 GiB available RAM. Our 32 GB system used more swap during startup.
 - The Qwen4 expert pool uses 16 GiB of system RAM plus embeddings, cache and workspaces. Aim for about

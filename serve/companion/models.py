@@ -47,7 +47,7 @@ RUN_SETTINGS = re.compile(
     r"MODEL|CTX|BATCH|SPLIT|CHUNK|VISION|DRAFT|PINNED|BALANCE|NOSWAP|NGRAM_RAM|EXL3_(?!MODELS$|TREE$).+|AMD_LOG_LEVEL|AMD_LOG_MASK"
     r"|AMD_SERIALIZE_KERNEL|AMD_SERIALIZE_COPY|HIP_LAUNCH_BLOCKING"
 )
-RADIANCE_SETTINGS = re.compile(r"MODEL|RADIANCE_CONTROL_VECTOR")
+RADIANCE_SETTINGS = re.compile(r"MODEL|RADIANCE_CONTROL_VECTOR|RADIANCE_DESKTOP")
 MODE_NAMES = {DESKTOP: "Desktop headroom", FULL_GPU: "Full GPU"}
 PROGRESS_BAR = re.compile(r"\d+%\||^\s*(Fetching|Copying blob|Copying config)\b")
 
@@ -543,7 +543,8 @@ class Models:
         same = all(runs.get(k) == v for k, v in (last.get("env") or {}).items() if k != "MODEL")
         if body.get("restart") and same and last.get("profile_id") == profile.id and last.get("mode") in MODES:
             mode, usual = last["mode"], profile.settings(last["mode"])
-            saved = {k: v for k, v in (last.get("env") or {}).items() if k in profile["overrides"] and usual.get(k) != v}
+            env = profile.updated(mode, last.get("env") or {})
+            saved = {k: v for k, v in env.items() if k in profile["overrides"] and usual.get(k) != v}
             overrides = {**saved, **overrides}
         # Preserve an idle switch across recovery and preset changes. A crashed
         # server cannot answer, so fall back to its last confirmed or launch mode.
@@ -569,6 +570,7 @@ class Models:
         m = self._measure_now()
         launch_mode = mode = mode or (FULL_GPU if saved else self.catalog.start_mode(profile, m))
         if saved:  # mode is what the checks below go by, and the user's own settings may be neither's
+            saved = {**saved, "env": profile.updated(saved["mode"], saved["env"])}
             launch_mode = saved["mode"]
             usual = profile.settings(mode)
             overrides = {k: v for k, v in saved["env"].items() if k in profile["overrides"] and usual.get(k) != v}

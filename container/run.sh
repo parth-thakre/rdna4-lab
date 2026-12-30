@@ -7,7 +7,7 @@
 #                                     Downloads once, then serves on http://127.0.0.1:8096/v1.
 #   MODEL=qwen4 container/run.sh      Qwen4-35B-A3B (~39.6 GB, 256k shared context, 4 slots, 32 GB RAM and SSD)
 #   MODEL=qwen4 CTX=1m container/run.sh     native 1M preset (1024k Q4 KV, BATCH=1, SPLIT=240, VISION=0)
-#   MODEL=qwen4 SPLIT=160 container/run.sh  32 more experts per layer on CPU for a desktop using ~1.9 GB VRAM
+#   MODEL=qwen4 SPLIT=160 EXL3_DESKTOP=1 container/run.sh  Desktop: leaves 2 GiB of VRAM for other apps
 #   MODEL=radiance-iq4r container/run.sh  Qwen4 on Radiance (43.5 GB, 256k, 1 slot, text only, 32 GB RAM and SSD)
 #   MODEL=radiance-iq3r container/run.sh  same with the smaller IQ3R quant (40.7 GB)
 #   MODEL=radiance-glimmer container/run.sh     Glimmer Coder393 Calib (17.9 GB)
@@ -26,6 +26,7 @@
 #
 #   MODEL=radiance-glimmer-wave3 container/run.sh     same weights on Radiance Wave 3 (512k, vision)
 #   MODEL=radiance-breadchonk-wave3 container/run.sh  same for Breadchonk
+# Set EXL3_DESKTOP=1 (RADIANCE_DESKTOP=1 for Radiance) to budget 2 GiB for other apps, including current use.
 # Radiance uses its own image and fixed settings. The model tuning and IMAGE variables below apply to EXL3.
 # Environment: MODEL (default glimmer with 128k Desktop headroom), CTX
 # (context; default the config's 256k for qwen4/nemochonk/glimmer, with CTX=1m for Qwen4's native 1M preset, 96k for
@@ -54,7 +55,10 @@ MODELS=${MODELS:-${XDG_CACHE_HOME:-$HOME/.cache}/exl3-rdna4/models}
 PORT=${PORT:-8096}
 # With no model selected, use the Library's Desktop headroom preset.
 # Explicit MODEL=glimmer keeps the 256k profile. CTX=headroom is a separate 192k preset.
-if [ -z "${MODEL:-}" ]; then CTX=${CTX:-128k}; fi
+if [ -z "${MODEL:-}${CTX:-}" ]; then
+    CTX=128k
+    export EXL3_DESKTOP=${EXL3_DESKTOP:-1}
+fi
 MODEL_RAW=${MODEL:-glimmer}
 MODEL=$MODEL_RAW
 [ "$MODEL" = qwen38 ] && MODEL=qwen
@@ -90,6 +94,7 @@ fi
 
 # Don't replace an unrelated container with the same name. Older EXL3 servers predate
 # the ownership label. Remove the inspected ID so a concurrent start cannot change the target.
+removed=false
 remove_server() {
     local info id
     if ! info=$("$CT" inspect --type container --format '{{.Id}} {{index .Config.Labels "io.exl3.companion"}} {{json .Config.Entrypoint}}' "$NAME" 2>/dev/null); then
@@ -107,6 +112,7 @@ remove_server() {
         $info == *' "/opt/recipe/container/entrypoint.sh"' ) ]] ||
         die "refusing to remove an unrelated container named $NAME"
     "$CT" rm -f "$id" >/dev/null || die "couldn't stop $NAME"
+    removed=true
 }
 
 case ${1:-serve} in
@@ -125,6 +131,17 @@ esac
 # Every setting is checked here, before anything is pulled, downloaded or replaced: a typo must never take down a
 # server that is already running
 bad() { echo "run.sh: $*" >&2; exit 2; }
+case ${RADIANCE_DESKTOP:-0} in
+    0) ;;
+    1) $radiance || bad "RADIANCE_DESKTOP requires a Radiance model" ;;
+    *) bad "RADIANCE_DESKTOP should be 0 or 1" ;;
+esac
+case ${EXL3_DESKTOP:-0} in
+    0) ;;
+    1) ! $radiance || bad "Use RADIANCE_DESKTOP=1 with a Radiance model"
+       [ "$MODEL" != glimmer35 ] || bad "Glimmer 3.5 bpw and its drafter don't fit next to 2 GiB of other apps. Use MODEL=glimmer" ;;
+    *) bad "EXL3_DESKTOP should be 0 or 1" ;;
+esac
 case ${RADIANCE_CONTROL_VECTOR:-0} in
     0) ;;
     1) [[ $MODEL == radiance-iq4r || $MODEL == radiance-iq3r ]] ||
@@ -202,6 +219,9 @@ if [ "$MODEL" = nemochonk ]; then
     export EXL3_EMBED_STREAM=${EXL3_EMBED_STREAM:-1}
 fi
 if [ -n "${CTX:-}" ]; then
+    if [[ ${EXL3_DESKTOP:-0} == 1 && $CTX =~ ^(1[mM]|1024[kK])$ ]]; then
+        bad "CTX=$CTX needs the whole card. Drop EXL3_DESKTOP=1, or use a context from the Desktop table in container/README.md"
+    fi
     if [ "$MODEL" = qwen4 ] && { [ "$CTX" = 1m ] || [ "$CTX" = 1M ]; }; then
         :
     else
@@ -271,6 +291,9 @@ if $live; then
         -v "$RDNA4_EDIT:/opt/rdna4-edit.safetensors:ro"
         -e PYTHONPATH=/opt/rdna4 -e RDNA4_PROFILE="$RDNA4_PROFILE"
         -e RDNA4_EDIT=/opt/rdna4-edit.safetensors -e RDNA4_CONTROL=/tmp/rdna4.sock)
+elif [ "${EXL3_DESKTOP:-0}" = 1 ]; then
+    hooks=$(stage_runtime "$ROOT"/serve/ablation/*.py) || die "cannot stage the desktop VRAM limit"
+    model_args+=(-v "$hooks:/opt/rdna4:ro" -e PYTHONPATH=/opt/rdna4)
 fi
 render=
 if $serving; then
@@ -301,8 +324,10 @@ gpu_args=(--device /dev/kfd --device /dev/dri)
 # the RDNA4 card (gfx1200 / gfx1201; the image is built for gfx1201) by its UUID. The container still needs every render node: ROCm finds no GPU
 # at all when one in the topology has none.
 if $serving; then  # a download needs no GPU, and without the driver there is nothing to read here
+    rdna_minor=
     for p in /sys/class/kfd/kfd/topology/nodes/*/properties; do
         [[ $(awk '$1 == "gfx_target_version" {print $2}' "$p") =~ ^12000[01]$ ]] || continue
+        rdna_minor=$(awk '$1 == "drm_render_minor" {print $2}' "$p")
         u=$(awk '$1 == "unique_id" {print $2}' "$p")
         [[ $u =~ ^[0-9]+$ && $u != 0 ]] && gpu_args+=(-e "ROCR_VISIBLE_DEVICES=$(printf 'GPU-%016x' "$u")")
         break
@@ -543,7 +568,38 @@ if ! $radiance; then
     [ ${#passed[@]} -eq 0 ] || echo "passing to the container: ${passed[*]}"
 fi
 
+# MiB of the RDNA4 card in use, or 0 if it can't be read
+held_vram_mib() {
+    local value
+    if [[ ${rdna_minor:-} =~ ^[0-9]+$ ]] &&
+       read -r value 2>/dev/null < "/sys/class/drm/renderD$rdna_minor/device/mem_info_vram_used" && [[ $value =~ ^[0-9]+$ ]]; then
+        echo $((value / 1048576))
+    else
+        echo 0
+    fi
+}
+
+before=$(held_vram_mib)
 remove_server replace
+# The driver can free the old server's memory a little late. Don't count that as other apps: wait until usage has dropped
+# by a model's worth (1 GiB or more) and settled. One that had already exited held nothing, so give up on a drop after 5 seconds.
+if $removed && (( before >= 1024 )) && [ "${EXL3_DESKTOP:-0}${RADIANCE_DESKTOP:-0}" != 00 ]; then
+    last=$before
+    for i in {1..20}; do
+        held=$(held_vram_mib)
+        if (( last - held < 50 && (before - held >= 1024 || i > 10) )); then break; fi
+        last=$held
+        sleep 0.5
+    done
+fi
+if $radiance; then mount_radiance_config; fi
+# ExLlamaV3 only limits itself while loading, then its memory pool can fill the card. Measure after replacing the
+# previous server. The margin covers GPU memory outside that pool (650-1,050 MiB) and keeps the driver from evicting other apps.
+if [ "${EXL3_DESKTOP:-0}" = 1 ]; then
+    case $MODEL in glimmer) margin=900 ;; qwen) margin=1000 ;; nemochonk) margin=1300 ;; *) margin=1100 ;; esac
+    held=$(held_vram_mib)
+    model_args+=(-e RDNA4_VRAM_RESERVE_MIB=$((margin + (held > 2048 ? held : 2048))))
+fi
 server_id=$("$CT" run -d --name "$NAME" --label io.exl3.companion=1 ${COMPANION_JOB:+--label "io.exl3.companion.launch=$COMPANION_JOB"} \
     "${gpu_args[@]}" "${user_args[@]}" --shm-size 8g \
     -e MODEL="$MODEL" ${CTX:+-e CTX="$CTX"} ${BATCH:+-e BATCH="$BATCH"} ${DRAFT:+-e DRAFT="$DRAFT"} \
@@ -579,7 +635,7 @@ for _ in $(seq 1 "$polls"); do
                     die "Radiance did not register $want:edited"
                 fi
             fi
-            if [[ $MODEL == *-wave3 ]]; then check_wave3_cache; fi
+            if [[ $MODEL == *-wave3 || ${RADIANCE_DESKTOP:-0} == 1 ]]; then check_radiance_cache; fi
         else
             # The model TabbyAPI actually loaded, so a mismatched image or config can't pass as the one asked for
             loaded=$(curl -sf -m 5 "http://127.0.0.1:$PORT/v1/model" | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')

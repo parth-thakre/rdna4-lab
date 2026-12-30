@@ -69,7 +69,7 @@ RX 9070 XT verification used the original 3.0 and 3.5 bpw weights with ExLlamaV3
 
 ## Full GPU or headroom
 
-Both Linux recipes keep DFlash2, vision and two slots sharing the Q4 cache. Choose `full` for a dedicated RX 9070 XT or `headroom` to leave more VRAM free. The `headroom` shortcut at 3.0 bpw uses 192k. The default **Desktop headroom** preset uses 128k. The container launcher accepts the names. On the host, use the numeric settings below.
+Both Linux recipes keep DFlash2, vision and two slots sharing the Q4 cache. Choose `full` for a dedicated RX 9070 XT or `headroom` to leave more VRAM free. The `headroom` shortcut at 3.0 bpw uses 192k. The default **Desktop headroom** preset uses 128k and leaves 2 GiB for other apps (`MODEL=glimmer CTX=128k EXL3_DESKTOP=1 container/run.sh`). The container launcher accepts the names. On the host, use the numeric settings below.
 
 | Quant | Recipe | Container | Host |
 |:---|:---|:---|:---|
@@ -198,7 +198,7 @@ Because the `3.0 bpw` quant uses integer 3-bit linears, it already runs on the i
 
 ## Sharing the GPU
 
-Check how much VRAM your desktop uses before starting. The [headroom recipes](#full-gpu-or-headroom) left 1,128 MiB free at 3.0 bpw and 706 MiB at 3.5 bpw. For a 1 GiB desktop, start with 3.0 bpw and consider `BATCH=1` or a shorter context. These margins are measurements on an otherwise idle GPU, not reservations. The original benchmarks above ran on a dedicated card (`57.1 MiB` idle) without a desktop compositor. At full depth, `3.0 bpw` (256k) peaked `61 MiB` below the card's `16,304 MiB` ceiling, and `3.5 bpw` (128k) left `399 MiB` of headroom (before `EXL3_DFLASH2_HOST_CB=1`'s additional `197 MiB` savings).
+Check how much VRAM your desktop uses before starting. The [headroom recipes](#full-gpu-or-headroom) left 1,128 MiB free at 3.0 bpw and 706 MiB at 3.5 bpw. For up to 2 GiB of other apps, use 3.0 bpw with the container’s [Desktop preset](#full-gpu-or-headroom). At 3.5 bpw, the weights and drafter didn’t load next to 2 GiB even at 16k. The headroom recipe margins are measurements on an otherwise idle GPU, not reservations. The original benchmarks above ran on a dedicated card (`57.1 MiB` idle) without a desktop compositor. At full depth, `3.0 bpw` (256k) peaked `61 MiB` below the card's `16,304 MiB` ceiling, and `3.5 bpw` (128k) left `399 MiB` of headroom (before `EXL3_DFLASH2_HOST_CB=1`'s additional `197 MiB` savings).
 
 If your display runs on the same RX 9070 XT, free VRAM in this order (savings vary by compositor):
 

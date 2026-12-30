@@ -16,7 +16,7 @@
 #   curl -fsSL .../install.sh | MODEL=glimmer35 bash  Muse-Glimmer-1.5-30B 3.5 bpw (~18.2 GB, 16 GB RAM, 128k)
 #   curl -fsSL .../install.sh | MODEL=glimmer35 CTX=full bash  256k on a dedicated GPU (CTX=headroom for 96k)
 #   curl -fsSL .../install.sh | MODEL=nemochonk bash  NemoChonk-Nano-95B-A7B EXL3 2.60 bpw (~34.1 GB, 32 GB RAM, 256k, MTP dyn3)
-#   curl -fsSL .../install.sh | MODEL=qwen4 SPLIT=160 bash       environment and arguments go to container/run.sh
+#   curl -fsSL .../install.sh | MODEL=qwen4 SPLIT=160 EXL3_DESKTOP=1 bash  environment and arguments go to container/run.sh
 #
 # Rerun it to update the recipe and start the server again. Needs Docker or Podman, curl, and git or tar.
 set -euo pipefail

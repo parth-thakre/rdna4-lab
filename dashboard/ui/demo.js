@@ -6,7 +6,7 @@ const system = {
   ram: {class_gb:32, total_gib:30.2}, cpu: {name:'Ryzen 7 9700X', simd:'avx512-vbmi'},
   storage: {models_dir:'/home/demo/Models', kind:'ssd', writable:true, free_gb:412},
   engine: {ready:true, selected:'Podman'}, blockers: [],
-  recommendation: {profile_id:'glimmer-256k', mode:'desktop', fit:'tight', reasons:['Uses 128k context to leave about 950 MB for your desktop']}
+  recommendation: {profile_id:'glimmer-256k', mode:'desktop', fit:'tight', reasons:['Two slots share 128k. Leaves 2 GiB for desktop apps.']}
 };
 const default_mode = system.recommendation.mode;
 function recipe(k, slots, fit, note, env = {CTX:k + 'k'}, speed = {}) {
@@ -14,67 +14,67 @@ function recipe(k, slots, fit, note, env = {CTX:k + 'k'}, speed = {}) {
 }
 // Demo metadata mirrors the catalog without requiring a running server.
 const specs = {
-  'qwen4-radiance-iq4r-256k': ['qwen4-35b-a3b', 32, 24, 24, null, 128],
-  'qwen4-radiance-iq3r-256k': ['qwen4-35b-a3b', 32, 24, 24, null, 128],
-  'glimmer-radiance-256k': ['glimmer-coder393', 32, 10, 10, null, 128],
-  'breadchonk-radiance-256k': ['breadchonk-95b', 32, 24, 24, null, 128],
-  'glimmer-radiance-wave3-512k': ['glimmer-coder393-wave3', 32, 10, 10, null, 128],
-  'breadchonk-radiance-wave3-512k': ['breadchonk-95b-wave3', 32, 24, 24, null, 128],
-  'qwen4-256k': ['Qwen4-35B-A3B-EXL3-3.65bpw', 32, 16, 16, 2200, 900],
+  'qwen4-radiance-iq4r-256k': ['qwen4-35b-a3b', 32, 24, 24, 2048, 128],
+  'qwen4-radiance-iq3r-256k': ['qwen4-35b-a3b', 32, 24, 24, 2048, 128],
+  'glimmer-radiance-256k': ['glimmer-coder393', 32, 10, 10, 2048, 128],
+  'breadchonk-radiance-256k': ['breadchonk-95b', 32, 24, 24, 2048, 128],
+  'glimmer-radiance-wave3-512k': ['glimmer-coder393-wave3', 32, 10, 10, 2048, 128],
+  'breadchonk-radiance-wave3-512k': ['breadchonk-95b-wave3', 32, 24, 24, 2048, 128],
+  'qwen4-256k': ['Qwen4-35B-A3B-EXL3-3.65bpw', 32, 16, 16, 2048, 900],
   'qwen4-1m': ['Qwen4-35B-A3B-EXL3-3.65bpw', 32, 20, 20, null, 150],
-  'glimmer-256k': ['Muse-Glimmer-1.5-30B-EXL3-3.0bpw', 16, 6, 6, 950, 100],
+  'glimmer-256k': ['Muse-Glimmer-1.5-30B-EXL3-3.0bpw', 16, 6, 6, 2048, 100],
   'glimmer-128k': ['Muse-Glimmer-1.5-30B-EXL3-3.5bpw', 16, 6, 6, 950, 100],
-  'qwen38-96k': ['Qwen3.8-27B-EXL3-SC3.0bpw-H4', 16, 6, 6, 2100, 1000],
-  'inkling-128k': ['Inkling-2-Mini-EXL3-3.6bpw', 16, 6, 6, 1000, 100],
-  'nemochonk-256k': ['NemoChonk-Nano-95B-A7B-EXL3-SC2.60bpw', 32, 27, 25.2, 1100, 100],
+  'qwen38-96k': ['Qwen3.8-27B-EXL3-SC3.0bpw-H4', 16, 6, 6, 2048, 1000],
+  'inkling-128k': ['Inkling-2-Mini-EXL3-3.6bpw', 16, 6, 6, 2048, 100],
+  'nemochonk-256k': ['NemoChonk-Nano-95B-A7B-EXL3-SC2.60bpw', 32, 27, 25.2, 2048, 100],
 };
 const rates = {
-  'qwen4-256k': {"desktop":{"direct_tps":150.4,"prefill_tps":3015},"full_gpu":{"direct_tps":160.5,"prefill_tps":3198}},
+  'qwen4-256k': {"desktop":{"direct_tps":134.5,"prefill_tps":2880},"full_gpu":{"direct_tps":160.5,"prefill_tps":3198}},
   'qwen4-1m': {"full_gpu":{"direct_tps":97.6,"prefill_tps":2318}},
-  'glimmer-256k': {"desktop":{"direct_tps":112.4,"prefill_tps":1311},"full_gpu":{"direct_tps":112.5,"prefill_tps":1321}},
+  'glimmer-256k': {"desktop":{"direct_tps":118.5,"prefill_tps":1317},"full_gpu":{"direct_tps":112.5,"prefill_tps":1321}},
   'glimmer-128k': {"desktop":{"direct_tps":127.4,"prefill_tps":1318},"full_gpu":{"direct_tps":128.0,"prefill_tps":1314}},
-  'qwen38-96k': {"desktop":{"direct_tps":140.2,"prefill_tps":1413},"full_gpu":{"direct_tps":140.1,"prefill_tps":1413}},
-  'inkling-128k': {"desktop":{"direct_tps":161.5,"prefill_tps":3338},"full_gpu":{"direct_tps":214.2,"prefill_tps":3313}},
-  'nemochonk-256k': {"desktop":{"direct_tps":110.9,"prefill_tps":3593},"full_gpu":{"direct_tps":126.4,"prefill_tps":2955}},
-  'qwen4-radiance-iq4r-256k': {"full_gpu":{"direct_tps":224.6,"prefill_tps":3012}},
-  'qwen4-radiance-iq3r-256k': {"full_gpu":{"direct_tps":250.8,"prefill_tps":3169}},
-  'glimmer-radiance-256k': {"full_gpu":{"direct_tps":202.8,"prefill_tps":2687}},
-  'breadchonk-radiance-256k': {"full_gpu":{"direct_tps":122.3,"prefill_tps":2658}},
-  'glimmer-radiance-wave3-512k': {"full_gpu":{"direct_tps":256.5,"prefill_tps":2280}},
-  'breadchonk-radiance-wave3-512k': {"full_gpu":{"direct_tps":116.9,"prefill_tps":1735}},
+  'qwen38-96k': {"desktop":{"direct_tps":139.1,"prefill_tps":1413},"full_gpu":{"direct_tps":140.1,"prefill_tps":1413}},
+  'inkling-128k': {"desktop":{"direct_tps":154.0,"prefill_tps":3323},"full_gpu":{"direct_tps":214.2,"prefill_tps":3313}},
+  'nemochonk-256k': {"desktop":{"direct_tps":136.2,"prefill_tps":2781},"full_gpu":{"direct_tps":126.4,"prefill_tps":2955}},
+  'qwen4-radiance-iq4r-256k': {"desktop":{"speed_tps":191.4,"direct_tps":192.9,"prefill_tps":2655},"full_gpu":{"direct_tps":224.6,"prefill_tps":3012}},
+  'qwen4-radiance-iq3r-256k': {"desktop":{"speed_tps":208.9,"direct_tps":250.5,"prefill_tps":3073},"full_gpu":{"direct_tps":250.8,"prefill_tps":3169}},
+  'glimmer-radiance-256k': {"desktop":{"speed_tps":110.2,"direct_tps":198.1,"prefill_tps":1796},"full_gpu":{"direct_tps":202.8,"prefill_tps":2687}},
+  'breadchonk-radiance-256k': {"desktop":{"speed_tps":95.5,"direct_tps":95.9,"prefill_tps":2473},"full_gpu":{"direct_tps":122.3,"prefill_tps":2658}},
+  'glimmer-radiance-wave3-512k': {"desktop":{"speed_tps":148.2,"direct_tps":252.2,"prefill_tps":1680},"full_gpu":{"direct_tps":256.5,"prefill_tps":2280}},
+  'breadchonk-radiance-wave3-512k': {"desktop":{"speed_tps":92.4,"direct_tps":95.1,"prefill_tps":1573},"full_gpu":{"direct_tps":116.9,"prefill_tps":1735}},
 };
 const models = [
   ['nemochonk-256k', 'NemoChonk 95B', 34.1, 120.6,
-    recipe(256, 2, 'tight', '400 experts per layer in RAM to leave desktop headroom.', {SPLIT:'400', CHUNK:'8192'}, {speed_tps:118.9}),
+    recipe(192, 2, 'tight', 'Two slots share 192k. Leaves 2 GiB for desktop apps.', {CTX:'192k', SPLIT:'400', CHUNK:'4096', EXL3_DESKTOP:'1'}, {speed_tps:114.1}),
     recipe(256, 2, 'tight', '368 experts per layer in RAM with 8,192-token chunks. Close other apps first.', {SPLIT:'368', CHUNK:'8192'})],
   ['glimmer-256k', 'Muse-Glimmer 1.5', 16.3, 95.6,
-    recipe(128, 2, 'tight', system.recommendation.reasons[0], undefined, {speed_tps:95.2}),
+    recipe(128, 2, 'tight', system.recommendation.reasons[0], {CTX:'128k', EXL3_DESKTOP:'1'}, {speed_tps:91.5}),
     recipe(256, 2, 'tight', 'Fills the card at full context.')],
   ['glimmer-128k', 'Muse-Glimmer 1.5 · 3.5bpw', 18.2, 101.0,
-    recipe(64, 2, 'tight', 'Shorter context to leave room for higher precision weights.', undefined, {speed_tps:101.0}),
+    recipe(64, 2, 'tight', 'For a light desktop using up to 950 MB.', undefined, {speed_tps:101.0}),
     recipe(128, 2, 'good', 'Full context with higher precision weights.')],
   ['qwen38-96k', 'Qwen3.8 27B', 14.3, 104.5,
-    recipe(96, 3, 'good', 'Leaves room for a busy desktop.'),
+    recipe(56, 3, 'good', 'Three slots share 56k. Leaves 2 GiB for desktop apps.', {CTX:'56k', EXL3_DESKTOP:'1'}),
     recipe(128, 3, 'good', 'Longer context on a free card.', {CTX:'128k'}, {speed_tps:117.2})],
   ['inkling-128k', 'Inkling 2 Mini', 13.3, 170.8,
-    recipe(128, 1, 'tight', 'MTP drafting with one request at a time.', {BATCH:'1', DRAFT:'mtp'}, {speed_tps:126.6}),
+    recipe(32, 1, 'tight', 'One 32k slot with MTP drafting. Leaves 2 GiB for desktop apps.', {CTX:'32k', BATCH:'1', DRAFT:'mtp', EXL3_DESKTOP:'1'}, {speed_tps:124.7}),
     recipe(128, 3, 'good', 'DFlash2 drafting with up to three requests at once.', {BATCH:'3', DRAFT:'dflash2'})],
   ['qwen4-256k', 'Qwen4 35B', 39.6, 115.2,
-    recipe(256, 4, 'good', '160 experts per layer in RAM to leave desktop headroom.', {SPLIT:'160'}, {speed_tps:82.0}),
+    recipe(256, 4, 'good', 'Four slots share 256k. Leaves 2 GiB for desktop apps.', {SPLIT:'160', EXL3_DESKTOP:'1'}, {speed_tps:78.4}),
     recipe(256, 4, 'good', '128 experts per layer in RAM on a free card.', {SPLIT:'128'})],
   ['qwen4-1m', 'Qwen4 35B · 1M', 39.6, 67.6,
     recipe(1024, 1, 'none', '1M context requires Full GPU and a free card.', {}),
     recipe(1024, 1, 'good', '1M context for a single request on a free card.', {CTX:'1m', SPLIT:'240'})],
   ...[
-    ['qwen4-radiance-iq4r-256k', 'Qwen4 35B · Radiance IQ4R', 43.5, 200.4],
-    ['qwen4-radiance-iq3r-256k', 'Qwen4 35B · Radiance IQ3R', 40.7, 214.2],
-    ['glimmer-radiance-256k', 'Glimmer 1.5 · Radiance Coder393', 17.9, 136.9],
-    ['breadchonk-radiance-256k', 'Breadchonk 95B · Radiance v3', 39.9, 105.8],
-    ['glimmer-radiance-wave3-512k', 'Glimmer 1.5 · Radiance Wave 3', 17.9, 162.4, 512, 2],
-    ['breadchonk-radiance-wave3-512k', 'Breadchonk 95B · Radiance Wave 3', 39.9, 111.0, 512, 1]
-  ].map(([id, name, size, speed, k = 256, slots = 1]) => [
+    ['qwen4-radiance-iq4r-256k', 'Qwen4 35B · Radiance IQ4R', 43.5, 200.4, 256, 1, 256],
+    ['qwen4-radiance-iq3r-256k', 'Qwen4 35B · Radiance IQ3R', 40.7, 214.2, 256, 1, 256],
+    ['glimmer-radiance-256k', 'Glimmer 1.5 · Radiance Coder393', 17.9, 136.9, 256, 1, 96],
+    ['breadchonk-radiance-256k', 'Breadchonk 95B · Radiance v3', 39.9, 105.8, 256, 1, 128],
+    ['glimmer-radiance-wave3-512k', 'Glimmer 1.5 · Radiance Wave 3', 17.9, 162.4, 512, 2, 128],
+    ['breadchonk-radiance-wave3-512k', 'Breadchonk 95B · Radiance Wave 3', 39.9, 111.0, 512, 1, 256]
+  ].map(([id, name, size, speed, k, slots, desktopK]) => [
     id, name, size, speed,
-    {...recipe(k, slots, 'none', 'Choose Full GPU for Radiance and close other GPU apps.', {}), context:k * 1024},
+    {...recipe(desktopK, slots, 'tight', 'Leaves 2 GiB for desktop apps.', {RADIANCE_DESKTOP:'1'}), context:desktopK * 1024},
     {...recipe(k, slots, 'tight', k === 512 ? 'On-demand vision. Use a local NVMe SSD.' : 'Text only. Use a local NVMe SSD.', {}), context:k * 1024}, 'radiance'
   ])
 ].map(([id,name,download_gb,speed_tps,desktop,full_gpu,backend = "tabby"]) => {
@@ -128,7 +128,7 @@ function usage() {
       ? {tokens:0,requests:0,generated:0,read:0,buckets:Array(12).fill(0)}
       : {tokens:48210,requests:23,generated:31200,read:17010,buckets:[1100,2800,1200,5400,3300,1800,8100,6900,4210,7700,2100,3600]},
     server:{on_s:model ? 15120 + tick : 0, active_pct:model ? 18.4 : 0, observed_pct:100},
-    gpu:{vram_used_mib:model ? 14790 : 57,vram_total_mib:16304,temp_c:model ? 71 : 41}};
+    gpu:{vram_used_mib:!model ? 57 : active.mode === 'desktop' ? 14040 : 14790,vram_total_mib:16304,temp_c:model ? 71 : 41}};
 }
 const backups = new Map();
 export async function request(path, body) {
