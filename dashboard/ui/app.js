@@ -57,7 +57,7 @@ const jobPath = id => 'jobs/' + segment(id);
 const getApp = id => s.apps.find(app => app.id === id);
 // Which tasks each button has to wait for. An app can install, and a model download, while another model starts or stops.
 const appJobs = ['_app'], modelJobs = ['_model'], runJobs = ['start_model', 'stop_model', 'pause_model'];
-const waits = {pause:runJobs, resume:runJobs, 'pause-now':[], ablation:modelJobs, start:runJobs, restart:runJobs, stop:runJobs, download:modelJobs, folder:modelJobs, configure:appJobs, connect:appJobs, chat:appJobs, saved:appJobs, protection:[], 'stop-request':[]};
+const waits = {pause:runJobs, resume:runJobs, 'pause-now':[], ablation:modelJobs, start:runJobs, restart:runJobs, stop:runJobs, download:modelJobs, folder:modelJobs, configure:appJobs, connect:appJobs, chat:appJobs, saved:appJobs, 'gpu-optimizations':[], protection:[], 'stop-request':[]};
 const hasActiveJob = (kinds = ['']) => [...s.jobs.values()].some(j => !finished(j) && (!j.kind || kinds.some(k => j.kind.endsWith(k))));
 const canWrite = () => s.writable && !s.offline;
 const media = matchMedia('(prefers-color-scheme: dark)');
@@ -521,6 +521,7 @@ async function handle(action, id) {
     case 'pause': return send('models/pause');
     case 'pause-now': return send('models/pause', {when:'now'});
     case 'resume': return send('models/resume', {confirm:[]});
+    case 'gpu-optimizations': return send('system/gpu-optimizations', {enabled:!s.system.gpu_optimizations});
     case 'stop-request':
       try { await post('requests/' + segment(id) + '/stop'); }
       catch (e) { if (e.status !== 404) throw e; }
@@ -634,7 +635,7 @@ async function act(el, write) {
       s.sending = false;
       controls();
       if (hadFocus && document.activeElement === document.body) {
-        const same = [...document.querySelectorAll('button:enabled')].find(b =>
+        const same = [...document.querySelectorAll('[data-action]:enabled')].find(b =>
           b.dataset.action === el.dataset.action && b.dataset.id === el.dataset.id);
         (same || $('#content')).focus({preventScroll:true});
       }
@@ -652,6 +653,9 @@ document.addEventListener('input', ({target}) => {
   if (id) s.connecting.set(id, {...(s.connecting.get(id) || connecting(getApp(id))), [target.name]: target.value});
 });
 document.addEventListener('change', ({target}) => {
+  if (target.dataset.action === 'gpu-optimizations') {
+    return act(target, true).finally(() => { target.checked = s.system.gpu_optimizations; });
+  }
   const id = target.closest('[data-config]')?.dataset.config;
   if (id) {
     const draft = s.drafts.get(id) || defaults(getApp(id));

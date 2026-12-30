@@ -75,19 +75,24 @@ Keep the model and prompt fixed, then repeat the request after each change.
 
 1. **Restore stock clocks and voltage** in LACT or CoreCtrl. Check for startup profiles that reapply the undervolt.
    `ALLOW_NOT_STOCK=1` only skips the launch warning.
-2. **Try the upstream kernel settings.** Stop the server with `serve/stop_tabby.sh` or `container/run.sh stop`,
+2. **Try turning off GPU optimizations.** In RDNA4 Lab, open **Health → Diagnostics**, turn off
+   **GPU optimizations for EXL3**, then stop and start the model. Resume keeps the paused settings.
+   For a command-line launch, stop the server with `serve/stop_tabby.sh` or `container/run.sh stop`,
    then restart with `EXL3_TUNING=0` using the matching command below.
 3. **Free the GPU** by moving the display to the iGPU or testing headless over SSH.
 
-| Profile | Restart with upstream kernel settings |
+| Profile | Restart for troubleshooting |
 |---|---|
 | Qwen4 | `EXL3_TUNING=0 serve/run_tabby_qwen4.sh` |
 | Qwen3.8 | `EXL3_TUNING=0 serve/run_tabby.sh` |
 | Inkling | `EXL3_TUNING=0 serve/run_tabby_inkling.sh` |
 | Container | `EXL3_TUNING=0 container/run.sh` with your usual `MODEL` and other settings |
 
-`EXL3_TUNING=0` disables the RDNA4 kernel overrides but leaves the DFlash2 `pre_scale` fix (`0005`) and upstream's
-`EXL3_MOE_SHARED_STREAM=auto` and `EXL3_DFLASH2_HOST_CB=1` defaults in place (Inkling's looped DFlash2 hook is now upstream in `7c6c5b1f`).
+On a host install, `EXL3_TUNING=0` turns off the WMMA and dense attention overrides and restores the original
+row limits. The app and `container/run.sh` also disable optional GPU paths for fusion, sparse attention,
+recurrent checkpoints and expert routing, caching and prefill. These settings override individual flags.
+The GPU stays in use. The patched build keeps its correctness fixes, fixed-order routing and optimizations
+with no runtime switch. Radiance is unaffected.
 
 ### Identify a hanging shader
 

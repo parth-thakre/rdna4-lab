@@ -19,6 +19,7 @@ import tabby_telemetry
 DEFAULTS: dict[str, Any] = {
     "version": 1,
     "onboarding_complete": False,
+    "gpu_optimizations": True,
     "models_dir": None,
     "engine": None,  # docker or podman, once a model has started with it
     "web_search": "off",  # nothing leaves the machine until the user turns it on

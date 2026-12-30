@@ -11,7 +11,7 @@ and the routes behind it:
   /  and /ui/*       RDNA4 Lab (dashboard/)
   /advanced/         legacy links to the same app
   GET /v1/models     one stable model name, exl3-local, so switching models never breaks an app that uses it
-  /api/system/*      auth, launch-code, redeem, detect, onboarding, folders, storage
+  /api/system/*      auth, launch-code, redeem, detect, onboarding, folders, storage, gpu-optimizations
   /api/models        list, {id}/start (mode: desktop or full_gpu), {id}/download, stop
                      pause (when: finish or now), resume: free the card and bring back exactly what ran
   /api/game          start, end: for packaging/pause-for-game, whose token opens nothing else
@@ -529,6 +529,12 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
         self.state.store.set(onboarding_complete=body["complete"])
         return {"onboarding_complete": body["complete"]}
 
+    def post_gpu_optimizations(self, body: dict[str, Any], query: dict[str, list[str]]) -> Any:
+        if not isinstance(body.get("enabled"), bool):
+            raise ApiError("bad_request", "enabled must be true or false")
+        self.state.store.set(gpu_optimizations=body["enabled"])
+        return {"gpu_optimizations": body["enabled"]}
+
     def post_storage(self, body: dict[str, Any], query: dict[str, list[str]]) -> Any:
         self.state.models.set_models_dir(choose_models_dir(body.get("models_dir")))
         return self.state.system.storage(self.state.models.models_dir)
@@ -607,6 +613,7 @@ ROUTES: list[Route] = [
         ("GET", r"/api/system/detect", H.get_detect),
         ("GET", r"/api/system/folders", H.get_folders),
         ("POST", r"/api/system/onboarding", H.post_onboarding),
+        ("POST", r"/api/system/gpu-optimizations", H.post_gpu_optimizations),
         ("POST", r"/api/system/storage", H.post_storage),
         ("GET", r"/api/models", H.get_models),
         ("POST", r"/api/models/stop", H.post_stop),

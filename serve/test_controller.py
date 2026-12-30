@@ -319,7 +319,7 @@ here=$(cat "$(dirname "$0")/bin"); env > "$here/env"
 cat > "$here/container.json" <<END
 [{"Id": "c$RANDOM$RANDOM$RANDOM", "State": {"Running": true, "ExitCode": 0, "StartedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"},
   "Config": {"Labels": {"io.exl3.companion": "1", "io.exl3.companion.launch": "$COMPANION_JOB"}, "Env": ["MODEL=$MODEL", "CTX=$CTX", "SPLIT=$SPLIT", "EXL3_ABLATION=$EXL3_ABLATION",
-    "BATCH=$BATCH", "VISION=$VISION", "EXL3_CUSTOM=$EXL3_CUSTOM"]}}]
+    "BATCH=$BATCH", "VISION=$VISION", "EXL3_CUSTOM=$EXL3_CUSTOM", "EXL3_TUNING=$EXL3_TUNING"]}}]
 END
 echo "starting exl3-rdna4 ($CT, $MODEL, ${CTX:-default} context)"
 echo "ready: $MODEL on http://127.0.0.1:$PORT/v1 (OpenAI-compatible, no API key; local only)"
@@ -447,7 +447,7 @@ class ServerCase(TempCase):
 class SecurityTest(ServerCase):
     CHANGES = ("/api/models/glimmer-256k/ablation", "/api/system/onboarding", "/api/models/qwen4-256k/start", "/api/models/stop",
                "/api/models/pause", "/api/models/resume", "/api/game/start", "/api/apps/open-webui/install", "/api/system/launch-code",
-               "/api/protection", "/api/requests/req-0123456789ab/stop")
+               "/api/protection", "/api/system/gpu-optimizations", "/api/requests/req-0123456789ab/stop")
 
     def assert_refused(self, want: int, code: str, *args: Any, **kw: Any) -> None:
         status_, headers, raw = self.request(*args, **kw)
@@ -734,6 +734,24 @@ class PauseTest(ServerCase):
         thread.start()
         self.wait_for(lambda: self.state.models.gate.count == 1 and self.tabby.active_jobs)
         return thread, answer
+
+    def test_gpu_optimizations_apply_to_new_exl3_launches_only(self) -> None:
+        path = "/api/system/gpu-optimizations"
+        self.assertTrue(self.get("/api/system/detect")["gpu_optimizations"])
+        self.post(path, {"enabled": "0"}, 400)
+        self.post(path, {"enabled": False}, 200)
+        self.assertFalse(Store(self.state.store.root).get("gpu_optimizations"))
+        with mock.patch.object(self.state.models.catalog.require("glimmer-radiance-256k"), "downloaded", return_value=True):
+            self.start_model("glimmer-radiance-256k", mode="full_gpu")
+        self.assertNotIn("EXL3_TUNING", self.run_env())
+        self.start_model("qwen4-256k", confirm=["replace_running"])
+        self.assertEqual(self.run_env()["EXL3_TUNING"], "0")
+        self.assertEqual(self.pause()["state"], "succeeded")
+        self.post(path, {"enabled": True}, 200)
+        self.assertEqual(self.wait_job(self.post("/api/models/resume")["job_id"])["state"], "succeeded")
+        self.assertEqual(self.run_env()["EXL3_TUNING"], "0")
+        self.start_model("qwen4-256k", restart=True, confirm=["replace_running"])
+        self.assertNotIn("EXL3_TUNING", self.run_env())
 
     def test_resume_brings_back_the_same_settings(self) -> None:
         self.start_model("qwen4-256k", mode="desktop", overrides={"SPLIT": "170", "CTX": "128k", "BATCH": "2", "VISION": "0"})
