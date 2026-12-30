@@ -1,6 +1,7 @@
 // Loaded exclusively by ?demo=1. All changes live in memory until reload.
 const system = {
   onboarding_complete: false,
+  gpu_optimizations: true,
   gpu: {found:true, supported:true, name:'Radeon RX 9070 XT', gfx:'gfx1201', vram_total_mib:16304, vram_free_mib:16247, held_mib:57},
   ram: {class_gb:32, total_gib:30.2}, cpu: {name:'Ryzen 7 9700X', simd:'avx512-vbmi'},
   storage: {models_dir:'/home/demo/Models', kind:'ssd', writable:true, free_gb:412},
@@ -145,6 +146,7 @@ export async function request(path, body) {
   }
   if (area === 'system') {
     if (id === 'storage') system.storage.models_dir = body.models_dir;
+    else if (id === 'gpu-optimizations') system.gpu_optimizations = body.enabled;
     else system.onboarding_complete = true;
   }
   if (area === 'diagnostics') return report;

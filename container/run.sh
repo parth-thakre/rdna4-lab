@@ -520,6 +520,21 @@ fi
 env_args=() passed=()
 if ! $radiance; then
     model_args+=(-v "$MODELS:/models:ro")
+    # The pinned image's setup/env.sh handles WMMA, row limits and dense attention.
+    # Other optional GPU paths default on in the extension, Python or the model script.
+    if [ "${EXL3_TUNING:-1}" = 0 ]; then
+        export EXL3_GEMV_FUSED_HAD=0 EXL3_SANDWICH_NORM=0 EXL3_WR_FUSED=0
+        export EXL3_QSA_UNION_SORT=1 EXL3_DSA_TOPK_FILTER=0 EXL3_DFLASH2_TREE=0
+        export EXL3_GDN_FUSE_CONV_EXPAND=0 EXL3_GDP_LAST_STEP=0
+        export EXL3_RECURRENT_TAP=0 EXL3_RECURRENT_ASYNC_STASH=0
+        # Keep fixed-order DS3 routing. EXL3_ROUTING_DS3_ROWS=0 would select WMMA for verification.
+        export EXL3_ROUTING_FUSED=0 EXL3_MOE_EARLY_ISSUE=0 EXL3_MOE_FUSE_FLAGS=0
+        # Use grouped decode even for a single token and the original eight blocks per expert.
+        export EXL3_ROCM_MOE_DECODE=1 EXL3_ROCM_MOE_GROUP=8
+        export EXL3_ROCM_MOE_ACT=0 EXL3_ROCM_MOE_ROWS=0 EXL3_ROCM_MOE_I8_M128=0
+        export EXL3_MOE_PREFILL_AHEAD=0 EXL3_MOE_STREAM_RAW_BANDED=0 EXL3_MOE_EXPERT_CACHE=0
+        export EXL3_MOE_STREAM_FUSED_ALL=0 EXL3_MOE_RESIDENT_FUSED_ALL=0
+    fi
     while read -r v; do
         [[ $v =~ ^(EXL3_.+|AMD_LOG_LEVEL|AMD_LOG_MASK|AMD_SERIALIZE_KERNEL|AMD_SERIALIZE_COPY|HIP_LAUNCH_BLOCKING)$ ]] || continue
         [[ $v = EXL3_MODELS || $v = EXL3_TREE ]] && continue

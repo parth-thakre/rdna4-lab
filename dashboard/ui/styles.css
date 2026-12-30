@@ -38,7 +38,8 @@ button,.button {
   padding:0 10px; font-weight:500;
 }
 button:hover:enabled,.button:hover,summary:hover,nav a:hover,.shortcut:hover {background:var(--hover);color:var(--ink)}
-button:disabled,fieldset:disabled .segments {opacity:.48;cursor:default}
+button:disabled,fieldset:disabled .segments,input[role=switch]:disabled {opacity:.48;cursor:default}
+label:has(input[role=switch]:disabled) {cursor:default}
 button.primary,.button.primary {background:var(--primary);border-color:transparent;color:var(--inverse)}
 button.primary:hover:enabled,.button.primary:hover {background:var(--primary);color:var(--inverse);opacity:.87}
 .quiet {color:var(--muted);border-color:transparent;padding-inline:7px}

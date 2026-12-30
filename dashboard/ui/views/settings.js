@@ -50,6 +50,13 @@ export function settings(s) {
         <div class="actions"><span>${esc(storage.kind?.toUpperCase())} · ${gb(storage.free_gb)} free${storage.writable ? '' : ' · Read only'}</span>
         ${mutate('folder', 'Change…')}</div></div>
     </section>
+    ${s.models.some(m => m.backend === 'tabby') ? `<section class="health">
+      <h2><label class="line" for="gpu-optimizations">GPU optimizations for EXL3
+        <input id="gpu-optimizations" type="checkbox" role="switch" data-action="gpu-optimizations" data-write disabled
+          aria-describedby="gpu-help" ${s.system.gpu_optimizations ? 'checked' : ''}></label></h2>
+      <p class="diagnostic-help" id="gpu-help">Turn off if a model freezes or gives strange answers. It still uses the GPU and may run slower.
+        Applies on the next start or restart. Resume keeps the previous settings. Radiance is unaffected.</p>
+    </section>` : ''}
     ${protection(s.protection, s.limitDraft)}
     <section class="health">
       <div class="line"><h2>System health ${overall ? badge(overall[0]) : ''}</h2>

@@ -378,6 +378,7 @@ class Models:
             "recommendation": self.catalog.recommend(m),
             "blockers": blockers,
             "onboarding_complete": bool(self.store.get("onboarding_complete")),
+            "gpu_optimizations": bool(self.store.get("gpu_optimizations")),
         }
 
     def list(self) -> dict[str, Any]:
@@ -510,6 +511,9 @@ class Models:
         if fit["fit"] == "none" and (not changes_fit or not m["gpu_ok"] or profile.recipe(mode)["fit"] == "none"):
             raise ApiError("conflict", f"{profile.name} won't fit: {fit['reason']}")
         env = dict(saved["env"]) if saved else profile.settings(mode, overrides)
+        # Resume restores the paused container's exact settings, even if the preference changed.
+        if not saved and profile.backend == "tabby" and not self.store.get("gpu_optimizations"):
+            env["EXL3_TUNING"] = "0"
         to_download = self._require_space(profile, env)
         exclusive = RUN_JOBS if profile.downloaded(self.models_dir, env) else MODEL_JOBS
         other = self.jobs.active(exclusive)
