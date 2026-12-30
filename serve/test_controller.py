@@ -187,6 +187,7 @@ class DetectAndRecommendTest(TempCase):
                 desktop, env, full = p.recipe("desktop"), p.settings("desktop"), p.settings("full_gpu")
                 self.assertEqual(desktop["max_held_mib"], 2048)
                 self.assertEqual(p.expected("desktop", env)["context"], desktop["context"])
+                self.assertEqual(env["EXL3_DESKTOP"], "1")
                 self.assertNotEqual(env.get("DRAFT"), "none")
                 self.assertEqual((p.mode_of(env), p.mode_of(full)), ("desktop", "full_gpu"))
                 self.assertIsNone(p.mode_of({**full, "EXL3_DESKTOP": "1"}))

@@ -55,6 +55,8 @@ print(calls)
         self.assertEqual(self.command(sys.executable, "-c", script, RDNA4_VRAM_RESERVE_MIB="2432", **run).stdout,
                          f"[(0.5, 0), ({limit}, 0)]\n")
         self.assertEqual(self.command(sys.executable, "-c", script, **run).stdout, "[(0.5, 0), (1.0, 0)]\n")
+        self.assertEqual(self.command(sys.executable, "-c", script, RDNA4_VRAM_RESERVE_MIB="16400", **run).stdout,
+                         "[(0.0, 0), (0.0, 0)]\n", "PyTorch takes only a float")
         bad = self.command(sys.executable, "-c", script, RDNA4_VRAM_RESERVE_MIB="lots", ok=False, **run)
         self.assertIn("Cannot reserve VRAM", bad.stderr)
 

@@ -220,7 +220,7 @@ if [ "$MODEL" = nemochonk ]; then
 fi
 if [ -n "${CTX:-}" ]; then
     if [[ ${EXL3_DESKTOP:-0} == 1 && $CTX =~ ^(1[mM]|1024[kK])$ ]]; then
-        bad "Qwen4's 1M context needs the whole card. With EXL3_DESKTOP=1, leave CTX unset for 256k"
+        bad "CTX=$CTX needs the whole card. Drop EXL3_DESKTOP=1, or use a context from the Desktop table in container/README.md"
     fi
     if [ "$MODEL" = qwen4 ] && { [ "$CTX" = 1m ] || [ "$CTX" = 1M ]; }; then
         :
@@ -582,12 +582,12 @@ held_vram_mib() {
 before=$(held_vram_mib)
 remove_server replace
 # The driver can free the old server's memory a little late. Don't count that as other apps: wait until usage has dropped
-# and settled. A server that had already exited held nothing, so give up on a drop after 5 seconds.
-if $removed && [ "${EXL3_DESKTOP:-0}${RADIANCE_DESKTOP:-0}" != 00 ]; then
+# by a model's worth (1 GiB or more) and settled. One that had already exited held nothing, so give up on a drop after 5 seconds.
+if $removed && (( before >= 1024 )) && [ "${EXL3_DESKTOP:-0}${RADIANCE_DESKTOP:-0}" != 00 ]; then
     last=$before
     for i in {1..20}; do
         held=$(held_vram_mib)
-        if (( last - held < 50 && (before - held >= 50 || i > 10) )); then break; fi
+        if (( last - held < 50 && (before - held >= 1024 || i > 10) )); then break; fi
         last=$held
         sleep 0.5
     done
