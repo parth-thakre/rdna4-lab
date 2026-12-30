@@ -67,7 +67,7 @@
         <section id="conversation" aria-label="Local chat" hidden>
           <div class="line">
             <h2 class="identity" id="chat-model"></h2>
-            <button id="new-chat" type="button">New chat</button>
+            <button id="new-chat" type="button" title="Clear this conversation and start a new chat">New chat</button>
           </div>
           <div id="messages" role="log" aria-label="Messages" tabindex="0"></div>
           <div id="chat-state" role="status"></div>
@@ -75,20 +75,18 @@
             <input type="file" id="chat-file" hidden>
             <div id="attachment" hidden>
               <span></span>
-              <button type="button" class="quiet mini" aria-label="Remove attachment" data-icon="close"></button>
+              <button type="button" class="quiet mini" aria-label="Remove attachment" title="Remove attachment" data-icon="close"></button>
             </div>
             <small id="file-error" role="alert"></small>
-            <textarea id="prompt" aria-label="Message" rows="2" placeholder="Type a message…" disabled></textarea>
             <div class="line">
-              <button type="button" id="attach-file" class="quiet" title="Text, code, images or PDFs under 20 MB">
-                <span data-icon="paperclip"></span>Attach file
-              </button>
-              <small>Shift + Enter for a new line</small>
-              <button class="primary" disabled>Send</button>
-              <button type="button" id="stop-reply" hidden>Stop reply</button>
+              <button type="button" id="attach-file" class="quiet" data-icon="paperclip" aria-label="Attach file"
+                title="Attach text, code, an image or a PDF under 20 MB"></button>
+              <textarea id="prompt" aria-label="Message" aria-describedby="chat-hint" rows="1" placeholder="Type a message…" disabled></textarea>
+              <button type="submit" class="primary" data-icon="send" aria-label="Send" title="Send (Enter)" disabled></button>
+              <button type="button" id="stop-reply" class="primary" data-icon="stop" aria-label="Stop reply" title="Stop reply" hidden></button>
             </div>
+            <small id="chat-hint" hidden>Enter sends. Shift + Enter adds a new line. Reloading or starting a new chat clears messages.</small>
           </form>
-          <small>Messages clear when you reload or start a new chat.</small>
         </section>
         <div id="tools" hidden></div>
         <div id="view"><progress aria-label="Checking hardware"></progress></div>

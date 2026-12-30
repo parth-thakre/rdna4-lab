@@ -151,9 +151,8 @@ main:has(#conversation:not([hidden])) {display:flex;flex-direction:column}
 #conversation:has(#messages:empty) {justify-content:center;padding-bottom:10vh}
 #conversation:has(#messages:empty) .line:first-child {justify-content:center}
 #conversation:has(#messages:empty) h2 {font-size:21px;letter-spacing:-.025em;margin-bottom:8px}
-#conversation > small {text-align:center}
 #messages {flex:1;min-height:0;overflow:auto;padding:8px 5px;scrollbar-width:thin}
-#messages:empty,#messages small:empty,#chat-state:empty,#composer[hidden] + small {display:none}
+#messages:empty,#messages small:empty,#chat-state:empty {display:none}
 #messages p {font-size:15px;line-height:1.6;white-space:pre-wrap}
 #messages .question {
   width:fit-content;max-width:86%;margin:24px 0 16px auto;background:var(--hover);border-radius:15px;padding:9px 15px
@@ -163,17 +162,16 @@ main:has(#conversation:not([hidden])) {display:flex;flex-direction:column}
 #chat-state {text-align:center;padding-block:12px}
 #chat-state .button,#chat-state button {margin:5px}
 #chat-state a:not(.button) {text-decoration:underline}
-#composer {border:1px solid var(--outline);border-radius:15px;padding:12px;background:var(--canvas)}
+#composer {border:1px solid var(--outline);border-radius:20px;padding:8px;background:var(--canvas)}
 #composer:focus-within {border-color:var(--muted)}
 #composer textarea {
-  width:100%;display:block;resize:none;field-sizing:content;min-height:3em;max-height:22dvh;
+  flex:1;min-width:0;resize:none;field-sizing:content;max-height:22dvh;padding:6px;
   font:inherit;font-size:15px;line-height:1.5;background:transparent;color:inherit;border:0;outline:none
 }
-#composer .line {margin-top:6px;gap:6px}
-#composer .line small {margin-right:auto}
-#composer .primary {min-width:72px}
-#attach-file {gap:6px;font-size:13px}
-#attach-file svg {width:16px;height:16px}
+#composer .line {align-items:flex-end;gap:4px}
+#composer .line button {flex:none;width:36px;height:36px;padding:0;border-radius:50%}
+#composer .line svg {width:19px;height:19px}
+#stop-reply svg {fill:currentColor;stroke:none}
 #attachment {
   display:flex;align-items:center;gap:6px;width:fit-content;max-width:100%;background:var(--hover);
   padding:4px 4px 4px 10px;margin-bottom:8px;border-radius:8px;font-size:13px
@@ -181,9 +179,6 @@ main:has(#conversation:not([hidden])) {display:flex;flex-direction:column}
 #attachment span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #file-error:not(:empty) {color:var(--bad);margin-bottom:6px}
 #messages .question small {margin:0 0 4px}
-@container (max-width:420px) {
-  #composer .line small {display:none}
-}
 
 /* First run */
 .welcome-cat {display:none;image-rendering:pixelated}

@@ -8,7 +8,7 @@ export function createChat(s, tools, refresh) {
   const log = $('#messages');
   const form = $('#composer');
   const input = $('#prompt');
-  const send = form.querySelector('.primary');
+  const send = form.querySelector('[type="submit"]');
   const picker = $('#chat-file');
   const attach = $('#attach-file');
   const chip = $('#attachment');

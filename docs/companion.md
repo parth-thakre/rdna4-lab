@@ -19,9 +19,9 @@ RDNA4 Lab checks your GPU, system memory, disk space, and container engine. It r
 
 The default shares 128k of context between two slots and leaves about 950 MB of VRAM for your desktop. With a dedicated GPU, choose **Full GPU** to raise Glimmer’s context to 256k.
 
-Choose **Download & Start** and confirm the download. Once the model is running, select **Open Chat** on its row and type a message. Press Enter to send or Shift + Enter for a new line. **Stop reply** ends the current reply and leaves the model running.
+Choose **Download & Start** and confirm the download. Once the model is running, select **Open Chat** on its row and type a message. Press Enter to send or Shift + Enter for a new line. Select the square to stop the reply and leave the model running.
 
-Use **Attach file** to send one file under 20 MB per message. Chat accepts UTF-8 text and code, PDFs with selectable text, and PNG, JPEG, GIF or WebP images on models with Vision. Large documents still need to fit the model’s context. To avoid slowing down other chats, the app skips token counting and asks for a shorter file if the conversation exceeds 16 characters per token of context.
+Select the paperclip to attach one file under 20 MB per message. Chat accepts UTF-8 text and code, PDFs with selectable text, and PNG, JPEG, GIF or WebP images on models with Vision. Large documents still need to fit the model’s context. To avoid slowing down other chats, the app skips token counting and asks for a shorter file if the conversation exceeds 16 characters per token of context.
 
 PDF text extraction runs on your PC using `pdftotext` from `poppler-utils` and `prlimit` from `util-linux`. The RPM and DEB include these dependencies. For scanned pages, attach an image instead.
 
