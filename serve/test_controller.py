@@ -929,6 +929,10 @@ radiance:decode_tokens_per_second{model_name="qwen4-35b-a3b",engine="0"} 131.7
         self.start_model("nemochonk-256k", restart=True, confirm=["replace_running", "low_ram"])
         env = self.run_env()
         self.assertEqual((env["CTX"], env["SPLIT"], env["CHUNK"], env["DRAFT"]), ("256k", "368", "12288", "mtp"))
+        self.wait_job(self.post("/api/models/pause", {"when": "now"})["job_id"])
+        with mock.patch.object(self.state.models.system, "ram", return_value={"total_gib": 30.2, "available_gib": 26.0, "class_gb": 32}):
+            self.post("/api/models/nemochonk-256k/start", {"mode": "full_gpu", "confirm": ["large_download"]}, 409)  # 512k needs more
+            self.assertEqual(self.wait_job(self.post("/api/models/resume")["job_id"])["state"], "succeeded")
 
     def test_start_switch_stop_usage_bar_and_proxy(self) -> None:
         self.installed("qwen4-256k", "qwen38-96k")

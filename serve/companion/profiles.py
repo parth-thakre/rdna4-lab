@@ -42,9 +42,12 @@ class Profile:
         """
         return {"context": self["context"], "slots": self["slots"], "speed_tps": self["speed_tps"], **self["modes"][mode]}
 
-    def free_ram_gib(self, mode: str) -> float:
-        """Free RAM it needs to start. Some modes need more than the others."""
-        return self["modes"][mode].get("available_gib", self["requires"]["available_gib"])
+    def free_ram_gib(self, mode: str, env: Mapping[str, str] | None = None) -> float:
+        """Free RAM it needs to start. Some modes need more than the others, and an earlier start may need less."""
+        recipe = self["modes"][mode]
+        if env and env.get("DRAFT") != recipe["env"].get("DRAFT"):
+            recipe = {**recipe, **recipe.get("other_drafter", {})}
+        return recipe.get("available_gib", self["requires"]["available_gib"])
 
     def settings(self, mode: str, overrides: Mapping[str, str] = {}) -> dict[str, str]:
         """The environment for container/run.sh."""
