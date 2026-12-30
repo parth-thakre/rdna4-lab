@@ -14,7 +14,7 @@ SIMD_AVX2 = ("avx2", "avx512", "avx512-vbmi")
 DESKTOP, FULL_GPU = "desktop", "full_gpu"
 MODES = (DESKTOP, FULL_GPU)
 # Start with Glimmer 3.0 bpw in Desktop headroom, even on an idle card.
-PICKS = ("glimmer-256k", "nemochonk-256k", "qwen4-256k", "qwen38-96k")
+PICKS = ("glimmer-256k", "nemochonk-256k", "qwen4-256k", "inkling-128k")
 # With this much of the card's memory in use, there is a desktop on it. Without one it is around 57 MiB.
 DESKTOP_HELD_MIB = 200
 
@@ -246,10 +246,10 @@ class Catalog:
         can = [i for i in PICKS if fits[i]["fit"] != "none"]
         free = m["available_gib"] if m["available_gib"] is not None else m["ram_gib"] - 6  # a model is running, and hides it
         pick = next((i for i in can if free >= self.require(i).free_ram_gib(mode)), can[-1] if can else None)
-        others = [p.id for p in self.profiles if p.id != pick and fits[p.id]["fit"] != "none"]
+        others = [i for i in can if i != pick]
         if pick is None:
-            why = [fits["qwen38-96k"]["reason"]]
-            if m["gpu_ok"] and (m["held_mib"] or 0) > 2100:
+            why = [fits[PICKS[0]]["reason"]]
+            if m["gpu_ok"] and (m["held_mib"] or 0) > 950:
                 why.append("Close apps that use the GPU, or connect the display to the motherboard's video output")
             return {"profile_id": None, "mode": mode, "env": {}, "fit": "none", "reasons": why, "download_gb": None, "alternatives": others}
         profile = self.require(pick)

@@ -98,7 +98,7 @@ export function usage(s) {
   $('#memory').textContent = known ? vram(used) + ' / ' + vram(total) + ' GiB' : 'Unavailable';
   $('#vram-fill').style.width = (known ? Math.min(100, Math.max(0, used / total * 100)) : 0) + '%';
   $('#free').textContent = known ? vram(Math.max(0, total - used)) + ' GiB free' : '';
-  const target = [s.last, s.system.recommendation?.profile_id, ...s.models.map(m => m.id)]
+  const target = [s.last, s.system.recommendation?.profile_id, ...s.models.filter(m => m.id !== 'qwen38-96k').map(m => m.id)]
     .map(id => s.models.find(m => m.id === id && m.downloaded && m.fit !== 'none')).find(Boolean);
   const start = !s.system.blockers?.length ? target : null;
   const quick = failing ? mutate('restart','Restart',s.active.id,'mini') : on ? mutate('stop','Stop','','mini')

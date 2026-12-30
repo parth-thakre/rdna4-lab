@@ -555,7 +555,8 @@ export function createTools(host, {demo, standalone, phone, baseURL, openModel})
     };
     const fit = rows.filter((r) => !r.miss.length).sort(by);
     const out = rows.filter((r) => r.miss.length).sort((a, b) => a.miss.length - b.miss.length || by(a, b));
-    return { defs, fit, out, all: [...fit, ...out] };
+    const picks = fit.filter(r => r.p.family !== 'qwen38');
+    return { defs, fit, picks, out, all: [...fit, ...out] };
   }
 
   function renderRigBar(ev) {
@@ -693,22 +694,25 @@ export function createTools(host, {demo, standalone, phone, baseURL, openModel})
     let status;
     if (nearest) {
       const optLabel = (k, v) => ((ev.defs.find((g) => g.key === k).options.find((o) => o.value === v)) || {}).label || v;
-      const min = ev.out[0].miss.length;
+      const options = ev.out.filter(x => x.p.family !== 'qwen38');
+      const min = options[0].miss.length;
       const seen = new Set();
-      const ways = ev.out.filter((r) => r.miss.length === min).map((r) => ({ r, sig: r.miss.map((x) => x.key).join("&") })).filter((w) => !seen.has(w.sig) && seen.add(w.sig)).slice(0, 3);
+      const ways = options.filter((r) => r.miss.length === min).map((r) => ({ r, sig: r.miss.map((x) => x.key).join("&") })).filter((w) => !seen.has(w.sig) && seen.add(w.sig)).slice(0, 3);
       status = `<div class="callout callout--warn" role="status"><p><b>Nothing fits all your choices.</b> ${ways.length > 1 ? 'Each of these changes would make one fit:' : 'This change would make one fit:'}</p>
         <ul class="ways">${ways.map((w) => `<li><button type="button" class="btn btn--sm" data-relax="${esc(w.r.miss.map((x) => x.key).join(','))}" data-to="${esc(w.r.miss.map((x) => x.to).join(','))}">${esc(wayLabel(w.r.miss, optLabel))}</button><span>gives ${esc(splitName(w.r.p.name).join(' '))}</span></li>`).join('')}</ul></div>`;
     } else if (row.miss.length) {
       status = `<p class="insp__why is-bad"><span class="dot dot--bad" aria-hidden="true"></span>Doesn't fit your rig: ${esc(row.miss.map((x) => x.why).join(', '))}.</p>`;
-    } else if (ev.fit[0] && ev.fit[0].p.id === p.id) {
+    } else if (!ev.picks.length) {
+      status = '<p class="insp__why">Fits your rig.</p>';
+    } else if (ev.picks[0].p.id === p.id) {
       const r = rankMetric(p, state.filters.workload);
-      const top = ev.fit.reduce((a, x) => ((x.rank.v || 0) > (a.rank.v || 0) ? x : a), ev.fit[0]);
+      const top = ev.picks.reduce((a, x) => ((x.rank.v || 0) > (a.rank.v || 0) ? x : a), ev.picks[0]);
       const tie = top.p.id !== p.id && top.rank.v && r.v != null;
-      status = `<p class="insp__why"><span class="dot dot--ok" aria-hidden="true"></span>${ev.fit.length < 2 ? 'The only profile that fits your rig.'
+      status = `<p class="insp__why"><span class="dot dot--ok" aria-hidden="true"></span>${ev.picks.length < 2 ? 'Fits your rig.'
         : tie ? `Best fit: within 1% of the fastest ${esc(r.short)} speed (${esc(fmtFixed(r.v, 1))} vs ${esc(fmtFixed(top.rank.v, 1))} tok/s) with ${p.context_tokens > top.p.context_tokens ? `a longer ${esc(p.context_label)} context` : `${p.max_batch_size} sessions`}.`
-          : `Best fit: highest measured ${esc(r.label)} for your rig.`}</p>`;
+          : `Recommended for ${esc(r.short)}. Measured ${esc(fmtFixed(r.v, 1))} tok/s.`}</p>`;
     } else {
-      status = `<p class="insp__why"><span class="dot dot--ok" aria-hidden="true"></span>Fits your rig. <button type="button" class="link-btn" data-select="${esc(ev.fit[0].p.id)}">Show the best fit</button></p>`;
+      status = `<p class="insp__why"><span class="dot dot--ok" aria-hidden="true"></span>Fits your rig. <button type="button" class="link-btn" data-select="${esc(ev.picks[0].p.id)}">Show the best fit</button></p>`;
     }
     const notes = [
       m.code_1x_range ? `Coding, one stream: ${m.code_1x_range}.` : null,
@@ -754,11 +758,11 @@ export function createTools(host, {demo, standalone, phone, baseURL, openModel})
     const ev = evaluate();
     let row = ev.all.find((r) => r.p.id === state.selectedId) || null;
     const nearest = !ev.fit.length && !row;
-    if (!row) row = ev.fit[0] || ev.out[0];
-    state.heroId = row.p.id;
+    if (!row) row = ev.picks[0] || (nearest && ev.out.find(r => r.p.family !== 'qwen38'));
+    state.heroId = row?.p.id || null;
     renderRigBar(ev);
     renderList(ev, row);
-    $('#insp').innerHTML = inspector(row, ev, nearest);
+    $('#insp').innerHTML = row ? inspector(row, ev, nearest) : '<p>Choose a recipe to see its settings.</p>';
   }
 
   let manualFilters, pickerMode;

@@ -140,7 +140,7 @@
     {
       "id": "qwen38-96k",
       "name": "Qwen3.8 27B",
-      "tagline": "Safest next to a busy desktop, in 16 GB of RAM",
+      "tagline": "96k context with desktop headroom",
       "context": 98048,
       "slots": 3,
       "vision": true,

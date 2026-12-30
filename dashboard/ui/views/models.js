@@ -111,12 +111,25 @@ export function modelLogo(id) {
   return file ? `<img src="./ui/logos/${file}" alt="">` : icon('models');
 }
 
+// The leaderboard measures quality separately from the preset's coding speed.
+function uses(s, m) {
+  const fits = r => r.fit !== 'none' && r.speed_tps > 0 &&
+    (s.active?.state === 'ready' || s.system.ram.available_gib == null || r.free_ram_gib <= s.system.ram.available_gib) &&
+    (s.system.gpu.held_mib ?? 0) <= r.max_held_mib && r.id !== 'qwen38-96k';
+  if (!fits(m)) return '';
+  if (m.id === 'nemochonk-256k') return 'Quality';
+  if (m.slots >= 4) return 'Multitasking';
+  if (m.speed_tps === Math.max(...s.models.filter(fits).map(r => r.speed_tps))) return 'Speed';
+  if (m.id === 'glimmer-256k' || m.id === 'glimmer-128k') return 'Coding';
+  return '';
+}
+
 function row(s, m, featured) {
   const running = s.active?.state === 'ready' && s.active.id === m.id;
   const selected = featured === m && m.fit !== 'none' && !['ready', 'paused'].includes(s.active?.state);
   const subtitle = (running
     ? [context(s.active), slotCount(s.active.slots), modes[s.active.mode] || 'Preset unknown', s.active.ablation && 'Ablation on', s.active.control_vector && 'Vector loaded']
-    : [context(m), slotCount(m.slots), m.fit !== 'none' && m.speed_tps && measured(m.speed_tps) + ' decode',
+    : [uses(s, m), context(m), slotCount(m.slots), m.fit !== 'none' && m.speed_tps && measured(m.speed_tps) + ' decode',
        m.fit !== 'none' && m.prefill_tps && measured(m.prefill_tps) + ' prefill']).filter(Boolean);
   const status = running ? '' : [selected && 'Recommended', canUseFullGpu(m) ? 'Full GPU only' : m.fit !== 'good' && fitLabels[m.fit]].filter(Boolean).join(' · ');
   return `<div class="model${running ? ' running' : ''}">
@@ -154,7 +167,7 @@ function onboarding(s) {
       <span class="sr">${ok ? 'Ready' : 'Check'}</span>${icon(ok ? 'check' : 'close')}${esc(text)}</li>`).join('')}</ul>
     <div class="recommendation">
       ${ready ? `${modelLogo(m.id)}<div><strong>${esc(modelName(m))}</strong>
-        <div class="spec">${esc(specs(m))} · ${size(m)}</div>
+        <div class="spec">${esc([uses(s, m), specs(m), size(m)].filter(Boolean).join(' · '))}</div>
         <div class="spec">${modes[s.mode]} · <span class="fit ${esc(m.fit)}">${fitLabels[m.fit]}</span></div></div>
         ${action(s, m, true, true)}`
       : `<div>${esc(blockers?.[0]?.title || m?.fit_reason || recommendation?.reasons?.join(' ') || 'No compatible profile found.')}</div>

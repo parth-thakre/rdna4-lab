@@ -137,6 +137,7 @@ class DetectAndRecommendTest(TempCase):
     def test_recommendations_and_cutoffs(self) -> None:
         def pick(**changes: Any) -> tuple[Any, Any, str]:
             r = CATALOG.recommend({**self.BASE, **changes})
+            self.assertNotIn("qwen38-96k", r["alternatives"])
             return r["profile_id"], r["env"].get("SPLIT"), r["fit"]
 
         for changes, want in (
@@ -145,7 +146,8 @@ class DetectAndRecommendTest(TempCase):
             ({"held_mib": 950, "ram_gib": 15.5}, ("glimmer-256k", None, "tight")),
             ({"held_mib": 951, "available_gib": 29}, ("nemochonk-256k", "400", "tight")),
             ({"held_mib": 951}, ("qwen4-256k", "160", "good")),
-            ({"held_mib": 1001, "ram_gib": 27.9}, ("qwen38-96k", None, "good")),
+            ({"held_mib": 1000, "ram_gib": 15.5}, ("inkling-128k", None, "tight")),
+            ({"held_mib": 1001, "ram_gib": 27.9}, (None, None, "none")),
             ({"held_mib": 2201}, (None, None, "none")),
             ({"gpu_ok": False}, (None, None, "none")),
         ):
