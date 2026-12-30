@@ -22,6 +22,7 @@
       </div>
       <nav aria-label="Main">
         <a href="#models"><span data-icon="models"></span>Models</a>
+        <a href="#chat" hidden><span data-icon="chat"></span>Chat</a>
         <a href="#activity"><span data-icon="activity"></span>Activity</a>
         <a href="#benchmarks"><span data-icon="bars"></span>Benchmarks</a>
         <a href="#apps"><span data-icon="apps"></span>Apps</a>
@@ -63,6 +64,23 @@
         <p class="notice" id="readonly" hidden>Read only. Launch RDNA4 Lab from your app menu to make changes.</p>
         <div id="alerts" role="alert"></div>
         <div id="subnav" role="navigation" aria-label="Section"></div>
+        <section id="conversation" aria-label="Local chat" hidden>
+          <div class="line">
+            <h2 class="identity" id="chat-model"></h2>
+            <button id="new-chat" type="button">New chat</button>
+          </div>
+          <div id="messages" role="log" aria-label="Messages" tabindex="0"></div>
+          <div id="chat-state" role="status"></div>
+          <form id="composer" autocomplete="off">
+            <textarea id="prompt" aria-label="Message" rows="2" placeholder="Type a message…" disabled></textarea>
+            <div class="line">
+              <small>Shift + Enter for a new line</small>
+              <button class="primary" disabled>Send</button>
+              <button type="button" id="stop-reply" hidden>Stop reply</button>
+            </div>
+          </form>
+          <small>Messages clear when you reload or start a new chat.</small>
+        </section>
         <div id="tools" hidden></div>
         <div id="view"><progress aria-label="Checking hardware"></progress></div>
       </main>

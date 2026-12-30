@@ -240,6 +240,7 @@ class AppDir(unittest.TestCase):
                 "dashboard/ui/logos/meta.png", "dashboard/ui/logos/mistral.svg",
                 "dashboard/ui/logos/qwen.svg", "dashboard/ui/logos/thinking-machines.png",
                 "dashboard/app.js", "dashboard/styles.css", "dashboard/ui/styles.css", "dashboard/ui/views/models.js",
+                "dashboard/ui/views/chat.js",
                 "container/run.sh", "container/glimmer.sh", "container/wave3/archive.sh",
                 "serve/ablation/prepare.sh", "serve/ablation/glimmer.py", "serve/ablation/qwen4.py",
                 "serve/ablation/live.py", "serve/ablation/sitecustomize.py",

@@ -11,7 +11,7 @@ export async function consumeLaunchKey() {
   const fragment = location.hash.slice(1).split(/[&#?]/);
   const params = new URLSearchParams(fragment.join('&'));
   if (!params.has('c') && !params.has('k')) return false;
-  const route = fragment.find(part => ['models','activity','benchmarks','apps','settings','setup','picker','leaderboard','troubleshoot','live'].includes(part));
+  const route = fragment.find(part => ['models','chat','activity','benchmarks','apps','settings','setup','picker','leaderboard','troubleshoot','live'].includes(part));
   history.replaceState(history.state, '', location.pathname + location.search + (route ? '#' + route : ''));
 
   const current = ++launch;
@@ -30,14 +30,15 @@ export const standalone = !demo && document.documentElement.dataset.runtime === 
 export const baseURL = (demo ? 'http://127.0.0.1:8097' : location.origin) + '/v1';
 const mock = demo ? await import('./demo.js') : null;
 
-async function request(path, body) {
+async function request(path, body, signal) {
   if (mock) return mock.request(path, body);
   const headers = {};
   if (!phone && token) headers['X-EXL3-Token'] = token;
   if (body) headers['Content-Type'] = 'application/json';
+  const timeout = AbortSignal.timeout(path.startsWith('diagnostics/') ? 120000 : 60000);
   const response = await fetch('/api/' + path, {
     method: body ? 'POST' : 'GET', headers, body: JSON.stringify(body),
-    cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(path.startsWith('diagnostics/') ? 120000 : 60000)
+    cache: 'no-store', redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout
   });
   const raw = await response.text();
   let data;
@@ -50,7 +51,7 @@ async function request(path, body) {
   return data;
 }
 
-export const get = path => request(path);
+export const get = (path, signal) => request(path, undefined, signal);
 export const post = (path, body = {}) => request(path, body);
 export const folders = path => get('system/folders?path=' + encodeURIComponent(path));
 export function subscribe(path, handlers) {

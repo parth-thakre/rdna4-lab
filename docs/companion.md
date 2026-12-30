@@ -19,7 +19,9 @@ RDNA4 Lab checks your GPU, system memory, disk space, and container engine. It r
 
 The default shares 128k of context between two slots and leaves about 950 MB of VRAM for your desktop. With a dedicated GPU, choose **Full GPU** to raise Glimmer’s context to 256k.
 
-Choose **Download & Start** and confirm the download. Once the model is running, use the chat button on its row to install, start, or open Open WebUI.
+Choose **Download & Start** and confirm the download. Once the model is running, select **Open Chat** on its row and type a message. Press Enter to send or Shift + Enter for a new line. **Stop reply** ends the current reply and leaves the model running.
+
+You can return to **Chat** from the sidebar. Reloading the tab or selecting **New chat** clears the conversation. If you switch models, start a new chat or switch back to continue. [Open WebUI](../serve/open-webui.md) is optional and available in **Apps**.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/models-full-gpu-dark.png">
