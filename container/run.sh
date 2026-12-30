@@ -32,7 +32,7 @@
 # (context; default the config's 256k for qwen4/nemochonk/glimmer, with CTX=1m for Qwen4's native 1M preset, 96k for
 # qwen38, 128k for inkling and glimmer35), BATCH (requests decoded together; default 4 for qwen4, 3 for qwen38/inkling,
 # 2 for glimmer/glimmer35/nemochonk), VISION=0|1 (Qwen4, Muse-Glimmer and NemoChonk: vision tower on/off, default 1, off
-# in CTX=1m), DRAFT (Qwen4/Inkling: mtp|dflash2|none; Muse-Glimmer: dflash2|none; NemoChonk: mtp|mtp-d2|mtp-d1|dflash2|dflash2-bf16|none),
+# in CTX=1m), DRAFT (Qwen4/Inkling: mtp|dflash2|none; Muse-Glimmer: dflash2|none; NemoChonk: mtp|mtp-d2|mtp-d1|dflash2-tlwu|dflash2|dflash2-bf16|none),
 # SPLIT (experts per layer kept on CPU: 0-255 for Qwen4 [default 128, 240 in CTX=1m]; 0-511 for NemoChonk [default 380;
 # pass CTX=128k SPLIT=352 CHUNK=8192 for the 128k split with more GPU experts]), CHUNK (NemoChonk prefill chunk size,
 # 256-16384, default 12288), BALANCE=0|1 (NemoChonk heterogeneous split balancing when expert stats exist, default 1),
@@ -199,8 +199,8 @@ case $MODEL:${DRAFT:-} in
     qwen4:*) bad "DRAFT should be mtp, none or dflash2 (the default) for MODEL=qwen4, not $DRAFT" ;;
     glimmer: | glimmer:dflash2 | glimmer:none | glimmer35: | glimmer35:dflash2 | glimmer35:none) ;;
     glimmer:* | glimmer35:*) bad "DRAFT should be none or dflash2 (the default) for MODEL=$MODEL_RAW, not $DRAFT" ;;
-    nemochonk: | nemochonk:mtp | nemochonk:mtp-d2 | nemochonk:mtp-d1 | nemochonk:dflash2 | nemochonk:dflash2-bf16 | nemochonk:none) ;;
-    nemochonk:*) bad "DRAFT should be mtp (default), mtp-d2, mtp-d1, dflash2, dflash2-bf16 or none for MODEL=nemochonk, not $DRAFT" ;;
+    nemochonk: | nemochonk:mtp | nemochonk:mtp-d2 | nemochonk:mtp-d1 | nemochonk:dflash2 | nemochonk:dflash2-tlwu | nemochonk:dflash2-bf16 | nemochonk:none) ;;
+    nemochonk:*) bad "DRAFT should be mtp (default), mtp-d2, mtp-d1, dflash2-tlwu, dflash2, dflash2-bf16 or none for MODEL=nemochonk, not $DRAFT" ;;
 esac
 # Resolve the Glimmer recipes before validation. The image and host launcher take numeric contexts.
 case $MODEL:$CTX in
@@ -217,6 +217,10 @@ fi
 # NemoChonk with image input only fits in 32 GB of RAM if its 1.5 GB token table stays on disk. Same speed.
 if [ "$MODEL" = nemochonk ]; then
     export EXL3_EMBED_STREAM=${EXL3_EMBED_STREAM:-1}
+    if [ "${DRAFT:-}" = dflash2-tlwu ]; then
+        source "$ROOT/container/nemochonk/tlwu.sh"
+        export EXL3_HOST_MEM_RESERVE_MB=${EXL3_HOST_MEM_RESERVE_MB:-1024} EXL3_MOE_EXPERT_CACHE_SPARES=${EXL3_MOE_EXPERT_CACHE_SPARES:-2}
+    fi
 fi
 if [ -n "${CTX:-}" ]; then
     if [[ ${EXL3_DESKTOP:-0} == 1 && $CTX =~ ^(1[mM]|1024[kK])$ ]]; then
@@ -275,11 +279,12 @@ stage_runtime() (
     printf '%s\n' "$dest"
 )
 
-model_args=()
+model_args=() server_cmd=()
 if [ "$MODEL" = qwen4 ]; then
     model_args=(${SPLIT:+-e "SPLIT=$SPLIT"} ${NGRAM_RAM:+-e "NGRAM_RAM=$NGRAM_RAM"} ${PINNED:+-e "PINNED=$PINNED"} ${VISION:+-e "VISION=$VISION"})
 elif [ "$MODEL" = nemochonk ]; then
     model_args=(${SPLIT:+-e "SPLIT=$SPLIT"} ${CHUNK:+-e "CHUNK=$CHUNK"} ${PINNED:+-e "PINNED=$PINNED"} ${VISION:+-e "VISION=$VISION"} ${BALANCE:+-e "BALANCE=$BALANCE"} ${NOSWAP:+-e "NOSWAP=$NOSWAP"})
+    if [ "${DRAFT:-}" = dflash2-tlwu ]; then mount_tlwu; fi
 elif [ "$MODEL" = glimmer ] || [ "$MODEL" = glimmer35 ]; then
     model_args=(${VISION:+-e "VISION=$VISION"})
 fi
@@ -369,6 +374,12 @@ download() {
         args=(--entrypoint bash -v "$scripts/glimmer.sh:/opt/glimmer.sh:ro"
             -e PATH=/opt/recipe/.venv/bin:/usr/local/bin:/usr/bin:/bin -e "DRAFT=${DRAFT:-}")
         cmd=(/opt/glimmer.sh "$1" /models /models/draft)
+    elif [[ $1 == nemochonk-tlwu ]]; then
+        local scripts
+        scripts=$(stage_runtime "$ROOT/container/glimmer.sh") || die "cannot stage the drafter download"
+        args=(--entrypoint bash -v "$scripts/glimmer.sh:/opt/glimmer.sh:ro"
+            -e PATH=/opt/recipe/.venv/bin:/usr/local/bin:/usr/bin:/bin)
+        cmd=(-c 'set -euo pipefail; source /opt/glimmer.sh; glimmer_fetch "$1" "$2"' _ "$tlwu_pin" "/models/draft/$tlwu_name")
     fi
     if "$CT" ps -q -f name="^$DOWNLOAD_NAME\$" | grep -q .; then
         die "a download is already running; wait for it, or stop it with: $CT stop $DOWNLOAD_NAME"
@@ -433,7 +444,6 @@ require_image_feature() {
         image_has "$@" || die "$die_msg"
     fi
 }
-server_cmd=()
 if $radiance; then
     prepare_radiance
 elif [ "$MODEL" = inkling ]; then
@@ -519,7 +529,12 @@ elif [ "$MODEL" = nemochonk ]; then
         echo "downloading NemoChonk-Nano-95B-A7B EXL3 SC2.60bpw into $MODELS (about 34.1 GB / 31.8 GiB)"
         download nemochonk || die "the model download failed (rerun to resume)"
     fi
-    if [ "${DRAFT:-}" = dflash2-bf16 ]; then
+    if [ "${DRAFT:-}" = dflash2-tlwu ]; then
+        if ! tlwu_ready; then
+            echo "downloading NemoChonk's DFlash2 drafter into $MODELS/draft (about 0.5 GB)"
+            download nemochonk-tlwu || die "the drafter download failed (rerun to resume)"
+        fi
+    elif [ "${DRAFT:-}" = dflash2-bf16 ]; then
         ncd=$MODELS/draft/NemoChonk-Nano-95B-A7B-DFlash2-bf16
         if ! grep -qF TensorFold/NemoChonk-Nano-95B-A7B-DFlash2@58774b4a72a121a0ed1dfdb33de1504649b11a3f "$ncd/.download-complete" 2>/dev/null ||
            [ ! -f "$ncd/config.json" ]; then

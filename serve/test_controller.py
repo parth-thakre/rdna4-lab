@@ -198,7 +198,7 @@ class DetectAndRecommendTest(TempCase):
 
 
 class ProfilesTest(unittest.TestCase):
-    RUN_SH = "\n".join((REPO / "container" / name).read_text(encoding="utf-8") for name in ("run.sh", "glimmer.sh"))
+    RUN_SH = "\n".join((REPO / "container" / name).read_text(encoding="utf-8") for name in ("run.sh", "glimmer.sh", "nemochonk/tlwu.sh"))
 
     def test_match_the_launcher(self) -> None:
         ids = ["qwen4-256k", "qwen4-1m", "glimmer-256k", "glimmer-128k", "qwen38-96k", "inkling-128k", "nemochonk-256k"]
@@ -211,7 +211,7 @@ class ProfilesTest(unittest.TestCase):
                 self.assertIn(f["dir"].split("/")[-1], self.RUN_SH)
                 if f["marker"]:
                     self.assertIn(f["marker"], self.RUN_SH)
-            self.assertAlmostEqual(p.total_bytes() / 1e9, p["download_gb"], delta=0.15, msg=p.id)
+            self.assertAlmostEqual(p.total_bytes(p.settings("desktop")) / 1e9, p["download_gb"], delta=0.15, msg=p.id)
 
     def test_radiance_files_and_quant_identity(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -243,9 +243,11 @@ class ProfilesTest(unittest.TestCase):
                 self.assertEqual(p.check_overrides(own), own, p.id)
         nemo = CATALOG.require("nemochonk-256k")
         self.assertIsNone(nemo.mode_of({"MODEL": "nemochonk"}))
-        self.assertEqual(nemo.mode_of({"MODEL": "nemochonk", "SPLIT": "368", "CHUNK": "8192"}), "full_gpu")
-        self.assertEqual(nemo.mode_of({"MODEL": "nemochonk", "CTX": "192k", "SPLIT": "400", "CHUNK": "4096", "EXL3_DESKTOP": "1"}), "desktop")
-        self.assertIsNone(nemo.mode_of({"MODEL": "nemochonk", "CTX": "192k", "SPLIT": "400", "CHUNK": "4096"}), "no VRAM limit")
+        env = {"MODEL": "nemochonk", "SPLIT": "400", "DRAFT": "dflash2-tlwu"}
+        self.assertEqual(nemo.mode_of({**env, "CTX": "512k", "CHUNK": "8192"}), "full_gpu")
+        self.assertEqual(nemo.mode_of({**env, "CTX": "256k", "CHUNK": "4096", "EXL3_DESKTOP": "1"}), "desktop")
+        self.assertIsNone(nemo.mode_of({**env, "CTX": "256k", "CHUNK": "4096"}), "no VRAM limit")
+        self.assertEqual([len(nemo.files(e)) for e in (env, {"DRAFT": "mtp"}, {})], [2, 1, 1], "only this drafter has a download")
 
     def test_glimmer_ablation_and_revisions(self) -> None:
         for profile in CATALOG.profiles:
@@ -906,7 +908,7 @@ radiance:decode_tokens_per_second{model_name="qwen4-35b-a3b",engine="0"} 131.7
         glimmer, nemo = CATALOG.require("glimmer-256k"), CATALOG.require("nemochonk-256k")
         self.assertEqual(glimmer.updated("desktop", {"MODEL": "glimmer", "CTX": "64k"})["CTX"], "64k")
         env = nemo.updated("desktop", {"MODEL": "nemochonk", "SPLIT": "450", "CHUNK": "8192"})
-        self.assertEqual((env["CTX"], env["SPLIT"], env["CHUNK"]), ("192k", "450", "4096"))
+        self.assertEqual((env["CTX"], env["SPLIT"], env["CHUNK"], env["DRAFT"]), ("256k", "450", "4096", "dflash2-tlwu"))
         self.assertEqual(glimmer.updated("full_gpu", {"CTX": "256k"}), {"CTX": "256k"})
 
     def test_start_switch_stop_usage_bar_and_proxy(self) -> None:

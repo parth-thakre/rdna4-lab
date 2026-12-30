@@ -653,7 +653,7 @@ export function createTools(host, {demo, standalone, phone, baseURL, openModel})
     return `<section aria-labelledby="perf-t-${esc(p.id)}">
       <h3 class="sub" id="perf-t-${esc(p.id)}">Measured speed <span class="sub__u">tok/s</span></h3>
       <table class="kv-table kv-table--perf"><tbody>${rows.map((r) => `<tr class="${r.key === hot ? 'is-key' : ''}"><th scope="row">${esc(r.label)}</th><td>${esc(r.v == null ? '—' : r.v)}</td></tr>`).join('')}</tbody></table>
-      <p class="note-line">27 Dec 2026 · Direct minimizes reasoning with model-specific controls. Low effort includes reasoning. ${m.visible_requests}/3 coding prompts produced visible text within 512 tokens at low effort. Short prefill combines two fresh inputs. Parallel speed includes time to first token.</p>
+      <p class="note-line">27–30 Dec 2026 · Direct minimizes reasoning with model-specific controls. Low effort includes reasoning. ${m.visible_requests}/3 coding prompts produced visible text within 512 tokens at low effort. Short prefill combines two fresh inputs. Parallel speed includes time to first token.</p>
     </section>`;
   }
 
@@ -876,7 +876,7 @@ export function createTools(host, {demo, standalone, phone, baseURL, openModel})
     function draw(metric) {
       const sorted = [...rows].sort((a,b) => b[metric] - a[metric]);
       board.innerHTML = `<header class="sec-head"><h2>Model leaderboard</h2>
-        <p class="lede">RX 9070 XT · Full GPU · tok/s · 27 Dec 2026</p></header>
+        <p class="lede">RX 9070 XT · Full GPU · tok/s · 27–30 Dec 2026</p></header>
         <div class="tbl-wrap"><table class="tbl comparison leaderboard" aria-label="Overall ranking and speeds in tokens per second">
           <thead><tr><th scope="col">Model</th>${Object.entries(headings).map(([key,label]) =>
             `<th class="num" scope="col" ${key === metric ? 'aria-sort="descending"' : ''}><button class="link-btn" data-order="${key}">${label}${key === metric ? ' ↓' : ''}</button></th>`).join('')}</tr></thead>
@@ -924,7 +924,7 @@ export function createTools(host, {demo, standalone, phone, baseURL, openModel})
         <button class="link-btn" data-sort="${key}">${label}${key === metric ? (key === 'kld' ? ' ↑' : ' ↓') : ''}</button></th>`;
     }).join('');
     return `<header class="sec-head"><h2 class="sr-only">Model comparison</h2>
-      <p class="lede">Full GPU on the RX 9070 XT · 27 Dec 2026. Single-stream code generation and short prefill in tok/s.</p></header>
+      <p class="lede">Full GPU on the RX 9070 XT · 27–30 Dec 2026. Single-stream code generation and short prefill in tok/s.</p></header>
       <div class="tbl-wrap"><table class="tbl comparison">
         <thead><tr><th scope="col">Model</th>${buttons}</tr></thead>
         <tbody>${rows.map(row => `<tr><th scope="row">${managed
@@ -967,7 +967,7 @@ export function createTools(host, {demo, standalone, phone, baseURL, openModel})
     const L = cardLimitMiB(state.data);
     return `<header class="sec-head sec-head--bench"><h2>Which profile is fastest?</h2>
         <p class="lede">Standalone presets on the RX 9070 XT. A green dot marks profiles that fit your rig.</p>
-        ${P.some(({ p }) => isRadiance(p)) ? '<p class="note-line">Speed tests from 27 Dec 2026. Qwen4 Radiance VRAM was measured separately on 30 Dec.</p>' : ''}</header>
+        ${P.some(({ p }) => isRadiance(p)) ? '<p class="note-line">Speed tests from 27–30 Dec 2026. Qwen4 Radiance VRAM was measured separately on 30 Dec.</p>' : ''}</header>
       <div class="seg seg--btn seg--rank" role="group" aria-label="Rank by">${RANK_BY.map((x) => `<button type="button" data-rankby="${x.id}" aria-pressed="${x.id === by.id}">${esc(x.label)}</button>`).join('')}</div>
       <div class="tbl-wrap"><table class="tbl tbl--rank">
         <thead><tr><th scope="col">Profile</th><th scope="col" class="num">${esc(by.label)} <small>tok/s</small></th><th scope="col" class="num hide-md">Context</th><th scope="col" class="num hide-sm">Peak MiB</th><th scope="col" class="num hide-md">Free MiB</th></tr></thead>

@@ -113,7 +113,8 @@ class Profile:
     # ---- Files ----
 
     def files(self, env: Mapping[str, str]) -> list[dict[str, Any]]:
-        return [f for f in self["files"] if env.get("DRAFT") not in f.get("unless_draft", ())]
+        draft = env.get("DRAFT")
+        return [f for f in self["files"] if draft not in f.get("unless_draft", ()) and draft == f.get("only_draft", draft)]
 
     def total_bytes(self, env: Mapping[str, str] = {}) -> int:
         return sum(f["bytes"] for f in self.files(env))

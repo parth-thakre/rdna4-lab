@@ -832,7 +832,8 @@ class Models:
                     saved = self.paused()
                     if not inference or not self.sleeping(saved) or self.jobs.active(RUN_JOBS):
                         return self._ticket()
-                    if not self.catalog.require(saved["profile_id"]).downloaded(self.models_dir, saved["env"]):
+                    profile = self.catalog.require(saved["profile_id"])
+                    if not profile.downloaded(self.models_dir, profile.updated(saved["mode"], saved["env"])):
                         return None, "The model files are missing. Check the models folder in RDNA4 Lab."
                     try:
                         # Consume the wake once. Failure or cancellation leaves a manual pause.
@@ -1006,7 +1007,7 @@ class Models:
         if self._holding or not last or not self.store.get("restore_allowed") or (saved and not self.sleeping(saved)):
             return
         profile = self.catalog.get(last["profile_id"])
-        if not profile or not profile.downloaded(self.models_dir, last["env"]):
+        if not profile or not profile.downloaded(self.models_dir, profile.updated(last["mode"], last["env"])):
             return
         self.state.poll_status_once()
         if not self._is_up(max_age=0):

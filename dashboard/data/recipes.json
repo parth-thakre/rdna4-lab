@@ -18,7 +18,7 @@
     {"id":"inkling-128k", "model":"Inkling 2 Mini", "variant":"EXL3 3.6 bpw", "kld":0.0085, "decode":170.8, "prefill":3313, "direct":214.2, "visible":2},
     {"id":"qwen4-256k", "model":"Qwen4", "variant":"35B-A3B · EXL3 3.65 bpw · 256k", "kld":0.0630, "decode":115.2, "prefill":3198, "direct":160.5, "visible":1},
     {"id":"qwen4-1m", "model":"Qwen4", "variant":"35B-A3B · 1M", "kld":0.0630, "decode":67.6, "prefill":2318, "direct":97.6, "visible":0},
-    {"id":"nemochonk-256k", "model":"NemoChonk Nano", "variant":"95B-A7B · EXL3 2.60 bpw", "kld":0.0376, "decode":120.6, "prefill":2955, "direct":126.4, "visible":0}
+    {"id":"nemochonk-256k", "model":"NemoChonk Nano", "variant":"95B-A7B · EXL3 2.60 bpw · 512k", "kld":0.0376, "decode":101.0, "prefill":3088, "direct":143.7, "visible":0}
   ],
   "meta": {
     "repo": "parth-thakre/rdna4-lab",
@@ -414,7 +414,7 @@
         "alloc_retries": "0 on single-stream 8k–250k; 1 recovered during 2-slot 20k+30k (3cc0ca4e, TabbyAPI e0a192d8)",
         "visible_requests": 0
       },
-      "summary": "This command uses SPLIT=380 and CHUNK=12288. The Library’s Full GPU preset uses SPLIT=368 and CHUNK=8192. NemoChonk scored 8.87/10 at low effort in the earlier quality evaluation.",
+      "summary": "This command uses SPLIT=380 and CHUNK=12288. The Library’s Full GPU preset shares 512k with SPLIT=400, CHUNK=8192 and tlwu’s DFlash2 drafter. NemoChonk scored 8.87/10 at low effort in the earlier quality evaluation.",
       "caveats": [
         "Keeps 380 of 512 experts per layer in host RAM with NOSWAP=1 on host (close browsers/IDEs on 32 GB machines; CHUNK=8192 SPLIT=368 saves ~660 MB; pair CTX=128k SPLIT=352 CHUNK=8192 at 128k — smoke-checked to 64k only on a7c9ade2).",
         "Needs a free card (14,095 MiB after load, 16,214 MiB 50 ms single-stream peak across 8k–250k, 16,237 MiB 50 ms peak during 2-slot 20k+30k with 1 recovered retry). Raise SPLIT to 384–400 with CHUNK=8192 or lower CTX next to a desktop.",

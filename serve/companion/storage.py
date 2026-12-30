@@ -113,7 +113,7 @@ class Library:
         for group in self.groups.values():
             selected = target is None or any(p.id == target for p in group)
             for item in group[0]["files"]:
-                if item.get("unless_draft") and not os.path.lexists(self.root / item["dir"]):
+                if ("unless_draft" in item or "only_draft" in item) and not os.path.lexists(self.root / item["dir"]):
                     continue  # a complete main-only download with MTP or no drafter
                 (take if selected else keep).add(item["dir"])
         if not take or any(not self.parts[name] for name in take - keep):
