@@ -78,6 +78,30 @@ We verified the prompt hashes against the 27 December tests and ran the short te
 
 In separate capacity tests, Full GPU handled **522,554** uncached tokens at **4,022 tok/s**. Desktop handled **260,376** at **4,031 tok/s** with 1,102 MiB of VRAM already occupied. Two simultaneous prompts totaling 519,129 and 257,030 tokens respectively returned all six codes per pair. Both streams generated together for over ten seconds in each test.
 
+### How we got to 512k
+
+All of these runs read the same 522,554-token code and documentation archive with nothing cached. Each returned its three codes, placed at 5%, 50% and 95%. **Coding** is a 1,024-token follow-up that reused the cached prompt. **RAM left** is the lowest available system RAM on the 32 GB host.
+
+| Drafter | Chunk | Experts per layer in RAM | Prefill (tok/s) | Coding (tok/s) | Peak VRAM (MiB) | RAM left (MiB) |
+|---|---:|---:|---:|---:|---:|---:|
+| None, two runs | 16,384 | 384 | 3,995 and 4,046 | 70.4 | — | — |
+| MTP | 8,192 | 388 | 3,629 | 108.8 | — | — |
+| MTP, skipping its last prefill step | 4,096 | 388 | 3,169 | 132.7 | 16,160 | 1,272 |
+| MTP, skipping its last prefill step | 8,192 | 388 | 3,636 | 137.2 | 16,118 | 966 |
+| TensorFold DFlash2 | 4,096 | 388 | 3,201 | 49.6 | 16,158 | 661 |
+| TensorFold DFlash2 | 8,192 | 393 | 3,722 | 98.6 | 16,174 | 372 |
+| sh0wie DFlash2 | 8,192 | 393 | 3,703 | 96.7 | 16,189 | 322 |
+| tlwu DFlash2 | 8,192 | 393 | 3,667 | 107.0 | 15,974 | 710 |
+| tlwu DFlash2 | 16,384 | 393 | 3,990 | 86.9 | 16,061 | 453 |
+| **tlwu DFlash2, two runs** | 16,384 | 391 | **4,012 and 3,957** | **135.6 and 135.6** | 16,190 | 351 |
+
+1. **Larger chunks gave most of the speed.** Going from 5,120 to 16,384 tokens per chunk, with drafting off and a saved expert placement, cut GPU time per token from 316 to 255 microseconds. Expert processing accounted for 83% of that, because each transfer from system RAM is spread over more tokens.
+2. **Drafting makes 512k tight.** Doubling the Q4 cache from 256k adds 1,224 MiB, including one MTP layer. Without a drafter, 16,384-token chunks fit but coding ran at half the speed.
+3. **tlwu’s drafter left the most room.** At 8,192 with matching settings it peaked about 200 MiB below TensorFold and sh0wie, so 16,384-token chunks fit with drafting on. It reads each layer through a 2,048-token window, so its own cache stays small at any context.
+4. **Two slots needed more experts in RAM.** `SPLIT=391` ran out of VRAM on two long prompts at once. `SPLIT=400` passed.
+
+Coding speed varied a lot between splits (86.9 and 135.6 tok/s at 16,384), and we didn’t isolate why. The code itself wasn’t graded. These runs used one slot, two spare expert slots and a saved expert placement profile. The DFlash2 runs also used a 256 MiB host recurrent cache and a 1,024 MiB host memory reserve.
+
 ## Radiance Qwen4 memory · 30 December 2026
 
 We repeated the short prompts on the pinned Radiance 2.13.0 image with the [single-slot configuration](../container/radiance.yaml) and the same 1215 weights. The card started at 57 MiB in use. We read device-wide VRAM when the model was resident and sampled every 50 ms from startup through the Direct prompts. Free VRAM uses the card’s 16,304 MiB capacity. The speed rows above retain their 27 December results.
