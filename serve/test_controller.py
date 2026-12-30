@@ -145,17 +145,57 @@ class DetectAndRecommendTest(TempCase):
         for changes, want in (
             ({}, ("glimmer-256k", None, "tight")),
             ({"available_gib": 29}, ("glimmer-256k", None, "tight")),
-            ({"held_mib": 950, "ram_gib": 15.5}, ("glimmer-256k", None, "tight")),
-            ({"held_mib": 951, "available_gib": 29}, ("nemochonk-256k", "400", "tight")),
-            ({"held_mib": 951}, ("qwen4-256k", "160", "good")),
-            ({"held_mib": 1000, "ram_gib": 15.5}, ("inkling-128k", None, "tight")),
-            ({"held_mib": 1001, "ram_gib": 27.9}, (None, None, "none")),
-            ({"held_mib": 2201}, (None, None, "none")),
+            ({"held_mib": 2048, "ram_gib": 15.5}, ("glimmer-256k", None, "tight")),
+            ({"held_mib": 2049}, (None, None, "none")),
             ({"gpu_ok": False}, (None, None, "none")),
         ):
             with self.subTest(changes):
                 self.assertEqual(pick(**changes), want)
-        self.assertEqual(CATALOG.require("qwen4-1m").fit(self.BASE, CATALOG.card_mib, "desktop")["fit"], "none")
+
+    def test_1m_requires_full_gpu(self) -> None:
+        p = CATALOG.require("qwen4-1m")
+        self.assertEqual(p.fit(self.BASE, CATALOG.card_mib, "desktop")["fit"], "none")
+        self.assertEqual(CATALOG.start_mode(p, dict(self.BASE, held_mib=1000)), "full_gpu")
+        self.assertIsNone(p.mode_of({"MODEL": "qwen4", "CTX": "1m", "SPLIT": "252"}))
+
+    def test_desktop_limits_and_mode_recovery(self) -> None:
+        for p in CATALOG.profiles:
+            if p.backend != "radiance":
+                continue
+            with self.subTest(profile=p.id):
+                desktop = p.recipe("desktop")
+                limit = desktop["max_held_mib"]
+                self.assertEqual(limit, 2048)
+                m = dict(self.BASE, available_gib=28, held_mib=limit)
+                self.assertEqual(p.fit(m, CATALOG.card_mib, "desktop")["fit"], "tight")
+                self.assertEqual(p.fit(dict(m, held_mib=limit + 1), CATALOG.card_mib, "desktop")["fit"], "none")
+                self.assertEqual(p.mode_of(p.settings("desktop")), "desktop")
+                self.assertEqual(p.mode_of(p.settings("full_gpu")), "full_gpu")
+                self.assertEqual(p.mode_of({"MODEL": p["container_model"]}), "full_gpu")
+                self.assertEqual(p.settings("desktop")["RADIANCE_DESKTOP"], "1")
+                with self.assertRaises(ApiError):
+                    p.check_overrides({"RADIANCE_DESKTOP": "1"})
+                expected = {"radiance-glimmer": 98304, "radiance-glimmer-wave3": 131072, "radiance-breadchonk": 131072}
+                self.assertEqual(desktop["context"], expected.get(p["container_model"], 262144))
+                self.assertEqual(desktop["slots"], p.recipe("full_gpu")["slots"])
+
+
+    def test_exl3_desktop_leaves_2_gib(self) -> None:
+        shared = {"qwen4-256k": (261888, 4), "glimmer-256k": (130816, 2), "qwen38-96k": (57088, 3),
+                  "inkling-128k": (32512, 1), "nemochonk-256k": (196352, 2)}
+        for name, want in shared.items():
+            with self.subTest(profile=name):
+                p = CATALOG.require(name)
+                desktop, env = p.recipe("desktop"), p.settings("desktop")
+                self.assertEqual((desktop["context"], desktop["slots"], desktop["max_held_mib"]), (*want, 2048))
+                self.assertEqual(p.expected("desktop", env)["context"], want[0])
+                self.assertEqual((env["EXL3_DESKTOP"], p.settings("full_gpu")["EXL3_DESKTOP"]), ("1", "0"))
+                self.assertNotEqual(env.get("DRAFT"), "none")
+                self.assertEqual((p.mode_of(env), p.mode_of(p.settings("full_gpu"))), ("desktop", "full_gpu"))
+                with self.assertRaises(ApiError):
+                    p.check_overrides({"EXL3_DESKTOP": "0"})
+        # Its weights and drafter don't fit next to 2 GiB, so it stays a light-desktop preset.
+        self.assertNotIn("EXL3_DESKTOP", CATALOG.require("glimmer-128k").settings("desktop"))
 
 
 class ProfilesTest(unittest.TestCase):
@@ -205,7 +245,8 @@ class ProfilesTest(unittest.TestCase):
         nemo = CATALOG.require("nemochonk-256k")
         self.assertIsNone(nemo.mode_of({"MODEL": "nemochonk"}))
         self.assertEqual(nemo.mode_of({"MODEL": "nemochonk", "SPLIT": "368", "CHUNK": "8192"}), "full_gpu")
-        self.assertEqual(nemo.mode_of({"MODEL": "nemochonk", "SPLIT": "400", "CHUNK": "8192"}), "desktop")
+        self.assertEqual(nemo.mode_of({"MODEL": "nemochonk", "CTX": "192k", "SPLIT": "400", "CHUNK": "4096", "EXL3_DESKTOP": "1"}), "desktop")
+        self.assertIsNone(nemo.mode_of({"MODEL": "nemochonk", "CTX": "192k", "SPLIT": "400", "CHUNK": "4096"}), "no VRAM limit")
 
     def test_glimmer_ablation_and_revisions(self) -> None:
         for profile in CATALOG.profiles:
@@ -322,7 +363,7 @@ here=$(cat "$(dirname "$0")/bin"); env > "$here/env"
 [ "$MODEL" = qwen38 ] && MODEL=qwen
 cat > "$here/container.json" <<END
 [{"Id": "c$RANDOM$RANDOM$RANDOM", "State": {"Running": true, "ExitCode": 0, "StartedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"},
-  "Config": {"Labels": {"io.exl3.companion": "1", "io.exl3.companion.launch": "$COMPANION_JOB"}, "Env": ["MODEL=$MODEL", "CTX=$CTX", "SPLIT=$SPLIT", "EXL3_ABLATION=$EXL3_ABLATION",
+  "Config": {"Labels": {"io.exl3.companion": "1", "io.exl3.companion.launch": "$COMPANION_JOB"}, "Env": ["MODEL=$MODEL", "CTX=$CTX", "SPLIT=$SPLIT", "EXL3_ABLATION=$EXL3_ABLATION", "EXL3_DESKTOP=$EXL3_DESKTOP",
     "BATCH=$BATCH", "VISION=$VISION", "EXL3_CUSTOM=$EXL3_CUSTOM", "EXL3_TUNING=$EXL3_TUNING"]}}]
 END
 echo "starting exl3-rdna4 ($CT, $MODEL, ${CTX:-default} context)"
@@ -780,7 +821,7 @@ radiance:decode_tokens_per_second{model_name="qwen4-35b-a3b",engine="0"} 131.7
     def test_first_launch_uses_glimmer_desktop_on_a_free_card(self) -> None:
         pick = self.get("/api/system/detect")["recommendation"]
         self.assertEqual((pick["profile_id"], pick["mode"], pick["env"]),
-                         ("glimmer-256k", "desktop", {"MODEL": "glimmer", "CTX": "128k"}))
+                         ("glimmer-256k", "desktop", {"MODEL": "glimmer", "CTX": "128k", "EXL3_DESKTOP": "1"}))
         catalog = self.get("/api/models")
         recommended, = [m for m in catalog["models"] if m["recommended"]]
         self.assertEqual((catalog["default_mode"], recommended["id"], recommended["context"], recommended["slots"]),
@@ -843,6 +884,17 @@ radiance:decode_tokens_per_second{model_name="qwen4-35b-a3b",engine="0"} 131.7
         self.start_model("glimmer-256k", restart=True, overrides={"EXL3_ABLATION": "0"}, confirm=["replace_running"])
         self.assertFalse(self.get("/api/models")["active"]["ablation"])
         self.assertEqual(self.run_env()["CTX"], "64k")
+
+    def test_restart_after_an_update_uses_the_new_desktop_limits(self) -> None:
+        # Older Desktop presets had no VRAM limit, and their larger settings don't fit under it.
+        self.installed("qwen38-96k")
+        self.start_model("qwen38-96k", mode="desktop", overrides={"CTX": "96k", "BATCH": "2"})
+        last = self.state.store.get("last_start")
+        del last["env"]["EXL3_DESKTOP"]
+        self.state.store.set(last_start=last)
+        self.start_model("qwen38-96k", restart=True, confirm=["replace_running"])
+        env = self.run_env()
+        self.assertEqual((env["CTX"], env["BATCH"], env["EXL3_DESKTOP"]), ("56k", "2", "1"))
 
     def test_start_switch_stop_usage_bar_and_proxy(self) -> None:
         self.installed("qwen4-256k", "qwen38-96k")

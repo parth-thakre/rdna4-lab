@@ -17,6 +17,20 @@ Weights download once to the host and mount read-only. [Jump to launch commands]
 | [Inkling 2 Mini](../docs/models.md#inkling-2-mini) | `MODEL=inkling` | 128k | inco.ai DFlash2 |
 | [Muse-Glimmer-1.5-30B](../docs/glimmer.md) | `MODEL=glimmer` (3.0 bpw) or `MODEL=glimmer35` (3.5 bpw) | 256k or 128k | Meta DFlash2 (aktor-lab EXL3) |
 
+To leave 2 GiB of VRAM for other apps on ExLlamaV3, add `EXL3_DESKTOP=1`. The budget includes VRAM they already use, and the engine’s memory pool stays limited after loading. Use the settings we tested. All of them keep their drafter:
+
+| Model | Command | Slots |
+|---|---|---:|
+| Muse-Glimmer 3.0 bpw | `container/run.sh` | 2 |
+| Qwen4 | `MODEL=qwen4 SPLIT=160 EXL3_DESKTOP=1 container/run.sh` | 4 |
+| NemoChonk | `MODEL=nemochonk CTX=192k SPLIT=400 CHUNK=4096 EXL3_DESKTOP=1 container/run.sh` | 2 |
+| Qwen3.8 | `MODEL=qwen38 CTX=56k EXL3_DESKTOP=1 container/run.sh` | 3 |
+| Inkling 2 Mini | `MODEL=inkling CTX=32k BATCH=1 DRAFT=mtp EXL3_DESKTOP=1 container/run.sh` | 1 |
+
+Larger settings can run out of memory on long prompts. Muse-Glimmer 3.5 bpw doesn’t fit with its drafter. See the [measurements](../notes/quick-speed.md#exl3-with-2-gib-for-the-desktop).
+
+For [Radiance Desktop headroom](../docs/radiance.md), add `RADIANCE_DESKTOP=1` to a Radiance command. The 2 GiB desktop budget includes VRAM already used by other apps. Qwen4 keeps 256k. Glimmer uses 96k on stock and 128k on Wave 3. Breadchonk uses 128k on stock and 256k on Wave 3. Slot counts stay the same.
+
 ## Host requirements
 
 - An RX 9070 or RX 9070 XT (`gfx1201`; only the **9070 XT** has been tested).
@@ -24,8 +38,8 @@ Weights download once to the host and mount read-only. [Jump to launch commands]
   - **Qwen4-35B-A3B (`MODEL=qwen4`):** at `SPLIT=128` (256k shared, 4 slots), it fits a free card or a light desktop (~1 GB): the server holds 13,738 MiB and the card peaked at 14,790 of 16,304 MiB over a 261k-token sweep, and with 1,000 MiB held it passed a 33k-token needle (`PINNED=1`, card peak 15,968 MiB; `PINNED=0` holds about the same, 13,738 vs 13,750 MiB). Next to a heavier desktop (~1.9 GB), `SPLIT=128` doesn't load; use `SPLIT=144` (303 MiB spare at 33k) or `SPLIT=160` (1,131 MiB spare at 33k, safer for full context). `CTX=1m` (native 1M, `SPLIT=240`, `BATCH=1`, `VISION=0`) peaked at 14,988 MiB (1.28 GiB free) and needs a free card.
   - **Qwen4 host RAM & SSD:** requires **32 GB of system RAM** and models on an **SSD / NVMe**, since the 20.8 GB 8-bit n-gram table streams from disk. On the 32 GB test machine `MemAvailable` fell 11.0–13.1 GB in `PINNED=0` API runs and 13.26 GB (12.35 GiB) over the 261k sweep (0 swap growth); the 1M climb left 6.01 GiB RAM free. `NGRAM_RAM=1` didn't load on 32 GB (48–64 GB estimated, untested).
   - **NemoChonk-Nano-95B-A7B (`MODEL=nemochonk`):** requires **32 GB of system RAM minimum** (close memory-heavy apps; `380/512` CPU experts, `CHUNK=12288`, `EXL3_VISION_STREAM=auto` keeping Pixtral vision at 0 MiB idle RAM/VRAM, and `EXL3_EMBED_STREAM=1` — 64 GB RAM gives generous headroom) and a dedicated 16 GB GPU (`16,214 MiB` 50 ms single-stream peak / `16,237 MiB` 2-slot peak on `2ebd5193` at `SPLIT=380 CHUNK=12288 256k`, with 0 single-stream retries and 1 recovered retry during 2-slot `20k+30k`; `16,248 MiB` max post-request / 0 retries at `CTX=128k SPLIT=352 CHUNK=8192` up to 64k on `a7c9ade2`; raise `SPLIT` to `384–400` with `CHUNK=8192` or lower `CTX` if sharing with a desktop). Inside containers, host `systemd-run` swap locking (`NOSWAP`) is skipped automatically, and `EXL3_MOE_EXPERT_CACHE=1` falls back safely to loaded placement if container `memlock` is restricted (pass `--ulimit memlock=-1` when running Docker/Podman directly to enable moving experts, or `-e EXL3_MOE_EXPERT_CACHE=0` to disable explicitly).
-  - **Qwen3.8-27B (`MODEL=qwen38`):** 16 GB RAM; 96k fits next to a ~1.9 GB desktop, 128k needs a free card or light desktop (~1 GB).
-  - **Inkling 2 Mini (`MODEL=inkling`):** 16 GB RAM; needs a free card at default (128k, 3 slots); next to a light desktop (~1 GB), use `BATCH=1 CTX=64k` or `DRAFT=mtp BATCH=1` (keeps 128k).
+  - **Qwen3.8-27B (`MODEL=qwen38`):** 16 GB RAM; 56k fits next to 2 GiB of other apps with `EXL3_DESKTOP=1`, 128k needs a free card or light desktop (~1 GB).
+  - **Inkling 2 Mini (`MODEL=inkling`):** 16 GB RAM; needs a free card at default (128k, 3 slots); next to a light desktop (~1 GB), use `BATCH=1 CTX=64k` or `DRAFT=mtp BATCH=1` (keeps 128k), or 32k with `EXL3_DESKTOP=1` for 2 GiB of other apps.
   - **Muse-Glimmer-1.5 (`MODEL=glimmer` / `MODEL=glimmer35`):** 16 GB RAM. [Choose `CTX=full` or `CTX=headroom`](../docs/glimmer.md#full-gpu-or-headroom) for a dedicated card or extra free VRAM. Both keep DFlash2, vision and two slots.
 - Docker or Podman.
 - The `amdgpu` kernel driver, included in current distro kernels (check that `/dev/kfd` exists).
@@ -50,7 +64,7 @@ Rootless Podman on Fedora 44 and 45 used the RX 9070 XT. Every profile below pas
 
 ## Run
 
-With no settings, `install.sh` and `container/run.sh` start **Muse-Glimmer 1.5 30B with Desktop headroom** (3.0 bpw, 128k shared context, two slots, ~16.3 GB download). This matches the app’s Desktop preset and leaves about 950 MB of VRAM for the desktop. Set `MODEL=glimmer` for the 256k profile or `MODEL=nemochonk` for NemoChonk.
+With no settings, `install.sh` and `container/run.sh` start **Muse-Glimmer 1.5 30B with Desktop headroom** (3.0 bpw, 128k shared context, two slots, ~16.3 GB download). This matches the app’s Desktop preset and leaves 2 GiB of VRAM for the desktop. Set `MODEL=glimmer` for the 256k profile or `MODEL=nemochonk` for NemoChonk.
 
 ```bash
 # Muse-Glimmer Desktop headroom (128k)
@@ -108,6 +122,7 @@ Models download into `~/.cache/exl3-rdna4/models` (`MODELS` changes the path), a
 |---|---|
 | `MODEL` | Omit for Muse-Glimmer Desktop headroom (128k), or choose a profile from the table above. |
 | `CTX` | Set `<n>k`, use `1m` for Qwen4, or choose [`full` or `headroom`](../docs/glimmer.md#full-gpu-or-headroom) for Muse-Glimmer. |
+| `EXL3_DESKTOP` | Set `1` to leave 2 GiB of VRAM for other apps, including current use. On by default only when both `MODEL` and `CTX` are unset. |
 | `BATCH` | Decode requests together. Defaults to 4 for Qwen4, 2 for Muse-Glimmer and NemoChonk, and 3 for the other models, or 1 at native 1M. |
 | `VISION` | Qwen4, Muse-Glimmer and NemoChonk vision tower, on (`1`) by default and off (`0`) at native 1M. |
 | `DRAFT` | `mtp` / `none` on Qwen4, `mtp` on Inkling, `none` on Muse-Glimmer, or `mtp` (default) / `mtp-d2` / `mtp-d1` / `dflash2` / `dflash2-bf16` / `none` on NemoChonk. |

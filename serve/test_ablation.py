@@ -3,8 +3,10 @@ import hashlib
 import importlib.util
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import socket
+import sys
 import time
 import tempfile
 import unittest
@@ -32,6 +34,29 @@ class GlimmerTest(unittest.TestCase):
         for model, flag in [("glimmer35", "2"), ("radiance-glimmer", "1"), ("inkling", "1")]:
             proc = self.command("container/run.sh", "download", MODEL=model, EXL3_ABLATION=flag, ok=False)
             self.assertIn("EXL3_ABLATION", proc.stderr)
+
+    def test_vram_reserve_survives_the_engine_reset(self):
+        script = """
+import sys, types
+calls = []
+cuda = types.SimpleNamespace(
+    set_per_process_memory_fraction=lambda fraction, device=None: calls.append((round(fraction, 4), device)),
+    get_device_properties=lambda device: types.SimpleNamespace(total_memory=16304 * 2**20))
+sys.modules["torch"] = torch = types.SimpleNamespace(cuda=cuda)
+sys.argv = ["main.py"]
+import sitecustomize_under_test
+torch.cuda.set_per_process_memory_fraction(0.5, device=0)
+torch.cuda.set_per_process_memory_fraction(1.0, device=0)
+print(calls)
+"""
+        shutil.copy(ROOT / "serve/ablation/sitecustomize.py", self.folder / "sitecustomize_under_test.py")
+        run = {"PYTHONPATH": str(self.folder)}
+        limit = round(1 - 2432 / 16304, 4)
+        self.assertEqual(self.command(sys.executable, "-c", script, RDNA4_VRAM_RESERVE_MIB="2432", **run).stdout,
+                         f"[(0.5, 0), ({limit}, 0)]\n")
+        self.assertEqual(self.command(sys.executable, "-c", script, **run).stdout, "[(0.5, 0), (1.0, 0)]\n")
+        bad = self.command(sys.executable, "-c", script, RDNA4_VRAM_RESERVE_MIB="lots", ok=False, **run)
+        self.assertIn("Cannot reserve VRAM", bad.stderr)
 
     def test_idle_switch_and_cache_namespaces(self):
         class Writer:

@@ -43,7 +43,9 @@ This profile removes only the component above each layer's threshold on each res
 
 ## Sharing the GPU
 
-If your desktop uses about 1.9 GB of VRAM, start with **`SPLIT=160`**. We reserved 1,900 MiB to simulate that load,
+The app offers native 1M in **Full GPU** only. For Desktop headroom, use the 256k preset. It leaves 2 GiB of VRAM for other apps, including what they already use. Without the app, run `MODEL=qwen4 SPLIT=160 EXL3_DESKTOP=1 container/run.sh`.
+
+At **256k**, if your desktop uses about 1.9 GB of VRAM, start with **`SPLIT=160`**. We reserved 1,900 MiB to simulate that load,
 and Qwen4 wouldn't fit at the default `SPLIT=128`. Moving more experts to the CPU trades some decode speed for VRAM.
 
 | Host command | VRAM left at 33k |

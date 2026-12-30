@@ -217,6 +217,7 @@ class Catalog:
         self.card_mib: int = data["card_mib"]
         self.profiles = [Profile(p) for p in data["profiles"]]
         self._by_id = {p.id: p for p in self.profiles}
+        self.max_desktop_mib = max(p["modes"][DESKTOP].get("max_held_mib", 0) for p in self.profiles)
 
     def get(self, profile_id: str | None) -> Profile | None:
         return self._by_id.get(profile_id or "")
@@ -249,7 +250,7 @@ class Catalog:
         others = [i for i in can if i != pick]
         if pick is None:
             why = [fits[PICKS[0]]["reason"]]
-            if m["gpu_ok"] and (m["held_mib"] or 0) > 950:
+            if m["gpu_ok"] and (m["held_mib"] or 0) > self.max_desktop_mib:
                 why.append("Close apps that use the GPU, or connect the display to the motherboard's video output")
             return {"profile_id": None, "mode": mode, "env": {}, "fit": "none", "reasons": why, "download_gb": None, "alternatives": others}
         profile = self.require(pick)

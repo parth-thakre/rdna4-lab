@@ -1,4 +1,4 @@
-"""Startup hook scoped to the recipe's opt-in TabbyAPI process."""
+"""Startup hooks for the recipe's TabbyAPI process: live ablation and the desktop VRAM limit."""
 import os
 import sys
 from functools import wraps
@@ -30,6 +30,27 @@ def install():
     target.__init__ = initialize
     install_control(os.environ["RDNA4_CONTROL"])
 
+
+def reserve_vram(reserve_mib):
+    """Keep this much of the card out of PyTorch's memory pool, including after the model loads."""
+    import torch
+
+    set_fraction = torch.cuda.set_per_process_memory_fraction
+
+    @wraps(set_fraction)
+    def limited(fraction, device=None):
+        total = torch.cuda.get_device_properties(device).total_memory
+        return set_fraction(min(fraction, 1 - reserve_mib * 2**20 / total), device=device)
+
+    # ExLlamaV3 sets a limit while it loads, then resets the fraction to 1.
+    torch.cuda.set_per_process_memory_fraction = limited
+
+
+if sys.argv[0] == "main.py" and os.environ.get("RDNA4_VRAM_RESERVE_MIB"):
+    try:
+        reserve_vram(int(os.environ["RDNA4_VRAM_RESERVE_MIB"]))
+    except Exception as error:
+        raise SystemExit(f"Cannot reserve VRAM for the desktop: {error}") from error
 
 if sys.argv[0] == "main.py" and os.environ.get("RDNA4_PROFILE"):
     try:

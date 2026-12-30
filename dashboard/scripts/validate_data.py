@@ -202,7 +202,7 @@ def main() -> None:
         for nf in ("context_tokens", "max_batch_size", "min_ram_gb", "max_desktop_vram_gb", "disk_gb"):
             check_num(p, nf, ppath)
         for nf in ("vram_after_load_mib", "vram_peak_mib"):
-            check_num(p, nf, ppath, nullable=rad)
+            check_num(p, nf, ppath)
         for field in ("code_1x_tps", "direct_tps", "prefill_tps", "prose_tps"):
             check_num(p["metrics"], field, f"{ppath}.metrics")
             if p["metrics"][field] <= 0:
@@ -216,6 +216,9 @@ def main() -> None:
             if not isinstance(p["commands"].get(cmd_key), str) or not p["commands"][cmd_key].strip():
                 fail(f"{ppath} missing commands.{cmd_key}")
         if rad:
+            check_num(p["metrics"], "kld", f"{ppath}.metrics")
+            if p["metrics"]["kld"] < 0:
+                fail(f"{ppath}.metrics.kld must be nonnegative")
             recipe = radiance.pop(pid, None)
             if not recipe or family.get("served_model") != recipe["served_model"] or any(p.get(k) != recipe[v] for k, v in (
                 ("max_seq_len", "context"), ("context_tokens", "context"), ("max_batch_size", "slots"),
@@ -229,15 +232,17 @@ def main() -> None:
                 fail(f"{ppath} prefill speed disagrees with the Radiance companion catalog")
             if p["metrics"]["direct_tps"] != recipe["modes"]["full_gpu"].get("direct_tps"):
                 fail(f"{ppath} direct-answer median disagrees with the Radiance companion catalog")
-            metrics = p["metrics"]
-            for key in ("code_1x_tps", "cold_prompt_tokens", "cold_prefill_tps"):
-                check_num(metrics, key, f"{ppath}.metrics")
-            if not 0 < metrics["cold_prompt_tokens"] < p["max_seq_len"] or metrics["cold_prefill_tps"] <= 0:
-                fail(f"{ppath} invalid cold prompt measurement")
+            check_num(p["metrics"], "code_1x_tps", f"{ppath}.metrics")
             model = f"MODEL={recipe['env']['MODEL']}"
             if (set(p["commands"]) != set(commands) or p["commands"]["container"] != f"{model} container/run.sh"
                     or not p["commands"]["install"].endswith(f"| {model} bash")):
                 fail(f"{ppath} invalid Radiance commands")
+        metrics = p["metrics"]
+        if rad or metrics.get("prefill_252k_tps") is None or "cold_prompt_tokens" in metrics or "cold_prefill_tps" in metrics:
+            for key in ("cold_prompt_tokens", "cold_prefill_tps"):
+                check_num(metrics, key, f"{ppath}.metrics")
+            if not 0 < metrics["cold_prompt_tokens"] < p["max_seq_len"] or metrics["cold_prefill_tps"] <= 0:
+                fail(f"{ppath} invalid cold prompt measurement")
         if not isinstance(p["source"], str) or not p["source"].strip():
             fail(f"{ppath} missing source citation")
 

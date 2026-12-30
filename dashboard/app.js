@@ -631,7 +631,7 @@ export function createTools(host, {demo, standalone, phone, baseURL, openModel})
   function radianceRequirements(p) {
     return `<section>
       <h3 class="sub">Running Radiance</h3>
-      <p class="note-line">Use a Linux container with the GPU free. ${esc(servingFamilies()[p.family].requirements)}</p>
+      <p class="note-line">The commands below use Full GPU on Linux. For Desktop headroom, add <code>RADIANCE_DESKTOP=1</code> before the launcher. ${esc(servingFamilies()[p.family].requirements)}</p>
       ${p.vram_peak_mib != null ? `<p class="vram__note">The card peaked at ${fv(p, 'vram_peak_mib')} MiB.</p>` : ''}
     </section>`;
   }
@@ -857,7 +857,7 @@ export function createTools(host, {demo, standalone, phone, baseURL, openModel})
   function comparisonRows() {
     return [...state.data.comparison, ...state.data.profiles.filter(isRadiance).map(p => ({
       id:p.id, model:p.model, variant:splitName(p.name)[1] + ' · ' + p.context_label,
-      kld:null, decode:p.metrics.code_1x_tps, direct:p.metrics.direct_tps, prefill:p.metrics.prefill_tps, visible:p.metrics.visible_requests
+      kld:p.metrics.kld, decode:p.metrics.code_1x_tps, direct:p.metrics.direct_tps, prefill:p.metrics.prefill_tps, visible:p.metrics.visible_requests
     }))];
   }
 
@@ -934,7 +934,7 @@ export function createTools(host, {demo, standalone, phone, baseURL, openModel})
           ${['decode','direct','prefill'].map(key => row[key] == null ? '<td class="num">—</td>' : `<td class="num"><span class="rate">
             <span style="width:${100 * row[key] / Math.max(...rows.map(r => r[key] ?? 0))}%"></span>${fmt(row[key])}</span></td>`).join('')}</tr>`).join('')}</tbody>
       </table></div>
-      <p class="note-line">Low and Direct show medians for the same three Python prompts. Low counts reasoning at low effort. “Visible” counts low-effort replies that reached answer text within 512 tokens. Direct uses each model’s controls to minimize reasoning. Prefill combines fresh code and documentation excerpts. Context labels show capacity. Compare KLD only within the same model and evaluation. A dash means no comparable measurement.</p>
+      <p class="note-line">Low and Direct show medians for the same three Python prompts. Low counts reasoning at low effort. “Visible” counts low-effort replies that reached answer text within 512 tokens. Direct uses each model’s controls to minimize reasoning. Prefill combines fresh code and documentation excerpts. Context labels show capacity. Compare KLD only within the same model and evaluation. Stock and Wave 3 share each model’s weight score.</p>
       <p class="source"><a href="${esc(state.data.meta.repo_url)}/blob/main/docs/companion.md#benchmark-notes" target="_blank" rel="noopener noreferrer">Measurements and model cards ↗</a></p>`;
   }
 
@@ -967,7 +967,7 @@ export function createTools(host, {demo, standalone, phone, baseURL, openModel})
     const L = cardLimitMiB(state.data);
     return `<header class="sec-head sec-head--bench"><h2>Which profile is fastest?</h2>
         <p class="lede">Standalone presets on the RX 9070 XT. A green dot marks profiles that fit your rig.</p>
-        ${P.some(({ p }) => isRadiance(p)) ? '<p class="note-line">Short tests on 27 Dec 2026. A dash means peak VRAM was not recorded.</p>' : ''}</header>
+        ${P.some(({ p }) => isRadiance(p)) ? '<p class="note-line">Speed tests from 27 Dec 2026. Qwen4 Radiance VRAM was measured separately on 30 Dec.</p>' : ''}</header>
       <div class="seg seg--btn seg--rank" role="group" aria-label="Rank by">${RANK_BY.map((x) => `<button type="button" data-rankby="${x.id}" aria-pressed="${x.id === by.id}">${esc(x.label)}</button>`).join('')}</div>
       <div class="tbl-wrap"><table class="tbl tbl--rank">
         <thead><tr><th scope="col">Profile</th><th scope="col" class="num">${esc(by.label)} <small>tok/s</small></th><th scope="col" class="num hide-md">Context</th><th scope="col" class="num hide-sm">Peak MiB</th><th scope="col" class="num hide-md">Free MiB</th></tr></thead>

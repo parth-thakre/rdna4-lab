@@ -137,8 +137,9 @@ class Diagnostics:
         if held is None:
             add("vram_held", "skip", "Graphics memory used by other apps", "Unknown until the model is stopped once")
         else:
-            add("vram_held", "warn" if held > 2100 else "pass", "Graphics memory used by other apps", f"{held / 1024:.1f} GB",
-                "Close apps that use the GPU" if held > 2100 else None)
+            crowded = held > models.catalog.max_desktop_mib
+            add("vram_held", "warn" if crowded else "pass", "Graphics memory used by other apps", f"{held / 1024:.1f} GiB",
+                "Close apps that use the GPU" if crowded else None)
 
         state = active["state"]
         if state == "failed":

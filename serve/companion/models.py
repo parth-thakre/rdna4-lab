@@ -47,7 +47,7 @@ RUN_SETTINGS = re.compile(
     r"MODEL|CTX|BATCH|SPLIT|CHUNK|VISION|DRAFT|PINNED|BALANCE|NOSWAP|NGRAM_RAM|EXL3_(?!MODELS$|TREE$).+|AMD_LOG_LEVEL|AMD_LOG_MASK"
     r"|AMD_SERIALIZE_KERNEL|AMD_SERIALIZE_COPY|HIP_LAUNCH_BLOCKING"
 )
-RADIANCE_SETTINGS = re.compile(r"MODEL|RADIANCE_CONTROL_VECTOR")
+RADIANCE_SETTINGS = re.compile(r"MODEL|RADIANCE_CONTROL_VECTOR|RADIANCE_DESKTOP")
 MODE_NAMES = {DESKTOP: "Desktop headroom", FULL_GPU: "Full GPU"}
 PROGRESS_BAR = re.compile(r"\d+%\||^\s*(Fetching|Copying blob|Copying config)\b")
 
@@ -544,6 +544,9 @@ class Models:
         if body.get("restart") and same and last.get("profile_id") == profile.id and last.get("mode") in MODES:
             mode, usual = last["mode"], profile.settings(last["mode"])
             saved = {k: v for k, v in (last.get("env") or {}).items() if k in profile["overrides"] and usual.get(k) != v}
+            if usual.get("EXL3_DESKTOP") == "1" and "EXL3_DESKTOP" not in last["env"]:
+                # Started by a version without the desktop VRAM limit. Its larger preset won't fit under it.
+                saved = {k: v for k, v in saved.items() if k not in ("CTX", "SPLIT", "CHUNK")}
             overrides = {**saved, **overrides}
         # Preserve an idle switch across recovery and preset changes. A crashed
         # server cannot answer, so fall back to its last confirmed or launch mode.

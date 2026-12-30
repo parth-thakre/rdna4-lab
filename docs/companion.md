@@ -17,7 +17,7 @@ RDNA4 Lab checks your GPU, system memory, disk space, and container engine. It r
 
 ![The first launch screen shows Muse-Glimmer 1.5 with 128k context and a 16.3 GB download.](images/models-first-launch.png)
 
-The default shares 128k of context between two slots and leaves about 950 MB of VRAM for your desktop. With a dedicated GPU, choose **Full GPU** to raise Glimmer’s context to 256k.
+The default shares 128k of context between two slots and leaves 2 GiB of VRAM for your desktop and other apps. With a dedicated GPU, choose **Full GPU** to raise Glimmer’s context to 256k.
 
 Choose **Download & Start** and confirm the download. Once the model is running, select **Open Chat** on its row and type a message. Press Enter to send or Shift + Enter for a new line. Select the square to stop the reply and leave the model running.
 
@@ -74,14 +74,14 @@ Linux packages check GitHub for stable releases at startup and daily. **Update**
 
 Open **Models → Leaderboard** to compare overall scores out of 10, low-effort and direct-answer decode speeds, and prefill. The score comes from one private evaluation at low effort per quant. Speeds come from separate Full GPU tests on the RX 9070 XT. Select a model to see its presets and the speeds for each mode.
 
-The [model table](../README.md#models) shows the shared context and number of concurrent slots in each mode. ExLlamaV3 adjusts VRAM use by mode. [Radiance](radiance.md) runs in **Full GPU** mode with 32 GB of system RAM and a local SSD.
+The [model table](../README.md#models) shows the shared context and number of concurrent slots in each mode. Both backends support Desktop headroom and Full GPU. [Radiance](radiance.md) needs 32 GB of system RAM and a local SSD in either mode. Desktop presets on both backends budget 2 GiB of VRAM for other apps, including what they already use. Glimmer 3.5 bpw is the exception: it suits a light desktop using up to 950 MB.
 
 - **[Muse-Glimmer EXL3](glimmer.md) and [Qwen3.8](models.md#qwen38-27b)** reduce the KV cache in Desktop headroom. Both keep DFlash2 and the same number of slots.
-- **[Inkling 2 Mini](models.md#inkling-2-mini)** keeps 128k in both modes. Desktop headroom uses the built-in MTP head with one slot. Full GPU uses DFlash2 with three slots.
-- **[Qwen4 35B-A3B EXL3](qwen4.md#sharing-the-gpu)** offloads 160 of 256 experts per layer to the CPU in Desktop headroom and 128 in Full GPU. The separate [1M preset](qwen4.md#native-1m-scaling) offloads 240, disables vision, and uses one slot.
-- **[NemoChonk Nano 95B-A7B](nemochonk.md)** uses adaptive MTP in both modes. Desktop headroom offloads 400 of 512 experts per layer, up from 368 in Full GPU. Check [available RAM](../container/README.md#host-requirements) on 32 GB machines before loading it.
-- **[Radiance 2.13.0](radiance.md#start-a-stock-recipe)** gives Qwen4 IQ4R and IQ3R, Glimmer Coder393 and Breadchonk v3 one 256k text slot each. Qwen4 and Glimmer use DFlash2. Breadchonk uses coupled MTP.
-- **[Radiance Wave 3](radiance.md#wave-3)** adds vision and 512k context using the same Glimmer and Breadchonk weights. Glimmer shares the cache across two slots. Breadchonk has one slot.
+- **[Inkling 2 Mini](models.md#inkling-2-mini)** has 32k in Desktop headroom and 128k in Full GPU. Desktop uses the built-in MTP head with one slot. Full GPU uses DFlash2 with three slots.
+- **[Qwen4 35B-A3B EXL3](qwen4.md#sharing-the-gpu)** offloads 160 of 256 experts per layer to the CPU in Desktop headroom and 128 in Full GPU. The separate [1M preset](qwen4.md#native-1m-scaling) is available only in Full GPU. It offloads 240 experts per layer and uses one slot with vision off.
+- **[NemoChonk Nano 95B-A7B](nemochonk.md)** uses adaptive MTP in both modes. Desktop headroom shares 192k and offloads 400 of 512 experts per layer. Full GPU shares 256k and offloads 368. Check [available RAM](../container/README.md#host-requirements) on 32 GB machines before loading it.
+- **[Radiance 2.13.0](radiance.md#start-a-stock-recipe)** gives Qwen4 IQ4R and IQ3R, Glimmer Coder393 and Breadchonk v3 one 256k text slot each in Full GPU. Desktop keeps Qwen4 at 256k and uses 96k for Glimmer and 128k for Breadchonk. Qwen4 and Glimmer use DFlash2. Breadchonk uses coupled MTP.
+- **[Radiance Wave 3](radiance.md#wave-3)** adds vision and 512k in Full GPU. On Desktop, Glimmer shares 128k across two slots and Breadchonk has one 256k slot.
 
 In **Benchmarks**, sort the measured results by low-effort decode, direct-answer decode, prefill or KLD. Select a model name to inspect its Library presets. The view menu includes the Radiance comparison, context scaling, and the cost of leaving VRAM for your desktop.
 
@@ -94,6 +94,8 @@ The [README](../README.md#models) and Model comparison show Full GPU speeds on n
 We sent the same three Python tasks to each warmed server, one at a time, with a 512-token output cap. Low counts all generated tokens at low reasoning effort. Direct uses the [controls each backend supports](../notes/quick-speed.md#direct-answers). A visible response can be partial. Prefill is total input tokens divided by combined time to first streamed text across two fresh code and documentation excerpts. The context column gives capacity. Use the earlier long prompts below to judge performance near that limit.
 
 KLD comes from the weight publisher’s evaluation against the original weights. Honkware used WikiText-2 for both EXL3 Glimmer builds. The 256k and 1M EXL3 Qwen4 presets share weights. [StillDeadcode](https://huggingface.co/StillDeadcode/qwen4-35b-a3b-iqr-v4/blob/55a158458c48806f745b01dc5112ec418991bf88/README.md) measured mean KL against BF16 for IQ4R and IQ3R on a different dataset. Compare those two scores only with each other.
+
+[Bernardo’s weight-only tests](https://github.com/bernardolsp/rx-9070-xt-local-ai/blob/d2e239bf1c43a452d4dbf49e9874d1ea2b8e3aeb/KLD-AND-KV-ANALYSIS.md#true-teacher-kld-against-untouched-bf16-and-native-mxfp4-weights) used BF16 KV across seven domains. Radiance Glimmer Coder393 scored **0.03832** mean KL against Coder393 BF16 over 27,422 positions. Breadchonk v3 DownBoost scored **0.04428** against native Breadchonk v3 over 27,775 positions. Both the stock and Wave 3 presets load the same file for each model, so each pair shares one weight score. These figures exclude the effect of the serving preset’s KV quantization.
 
 ### Earlier measurements
 

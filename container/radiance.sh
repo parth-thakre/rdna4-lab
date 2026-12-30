@@ -54,18 +54,18 @@ rad_dir=$MODELS/$rad_weights
 rad_file=$rad_dir/$filename
 
 # A resident model can still have a shorter usable window than /v1/models advertises.
-check_wave3_cache() {
+check_radiance_cache() {
     local capacity limit
-    limit=$(awk '$1=="max-model-len:" {print $2}' "$ROOT/container/$rad_config")
+    limit=$(awk '$1=="max-model-len:" {print $2}' "$rad_staged_config")
     capacity=$(curl -sf -m 5 "http://127.0.0.1:$PORT/metrics" |
-        awk -v model="$rad_id" '/^radiance:kv_cache_max_tokens[{]/ && index($1, "model_name=\"" model "\"") {print $2}') ||
-        die "couldn't query the Wave 3 cache size"
-    [[ $capacity =~ ^[0-9]+$ && $limit =~ ^[0-9]+$ ]] || die "missing Wave 3 cache size for $rad_id"
-    if (( capacity < limit )); then
-        # Only remove the instance returned by our launch, even if another launch raced us.
-        [[ $server_id =~ ^[0-9a-f]{64}$ ]] && "$CT" rm -f "$server_id" >/dev/null
-        die "Wave 3 allocated $capacity of $limit tokens. Free GPU memory and retry, or use MODEL=$rad_weights"
+        awk -v model="$rad_id" '/^radiance:kv_cache_max_tokens[{]/ && index($1, "model_name=\"" model "\"") {print $2}') || capacity=
+    if [[ $capacity =~ ^[0-9]+$ && $limit =~ ^[0-9]+$ ]] && (( capacity >= limit )); then
+        return
     fi
+    # Only remove the instance returned by our launch, even if another launch raced us.
+    [[ $server_id =~ ^[0-9a-f]{64}$ ]] && "$CT" rm -f "$server_id" >/dev/null
+    [[ $capacity =~ ^[0-9]+$ && $limit =~ ^[0-9]+$ ]] || die "missing Radiance cache size for $rad_id"
+    die "Radiance allocated $capacity of $limit tokens. Free GPU memory and retry."
 }
 
 # Lock just this quant. The companion cancels curl with the launcher process group.
@@ -117,7 +117,29 @@ prepare_radiance() {
         user_args+=(--user 0:0)
     fi
     local config=$ROOT/container/$rad_config vector=$MODELS/ablation/qwen4-35b-a3b
-    model_args=(--cap-drop=all --security-opt=no-new-privileges)
+    # Always recorded, so the app can tell which mode a running server uses
+    model_args=(--cap-drop=all --security-opt=no-new-privileges -e RADIANCE_DESKTOP="${RADIANCE_DESKTOP:-0}")
+    if [[ ${RADIANCE_DESKTOP:-0} == 1 || ${RADIANCE_CONTROL_VECTOR:-0} == 1 ]]; then
+        config_dir=$(mktemp -d) || die "Can't create a temporary Radiance config"
+        trap 'rm -rf -- "$config_dir"' EXIT
+    fi
+    if [[ ${RADIANCE_DESKTOP:-0} == 1 ]]; then
+        local desktop_ctx=262144
+        rad_margin=384
+        case $MODEL in
+            radiance-glimmer) desktop_ctx=98304; rad_margin=96 ;;
+            radiance-glimmer-wave3) desktop_ctx=131072; rad_margin=80 ;;
+            radiance-breadchonk) desktop_ctx=131072 ;;
+        esac
+        local edits=(-e "s/^    max-model-len: .*/    max-model-len: $desktop_ctx/")
+        if [[ $rad_weights == radiance-glimmer ]]; then
+            edits+=(-e 's/^    max-num-batched-tokens: .*/    max-num-batched-tokens: 256/')
+        elif [[ $MODEL == radiance-breadchonk-wave3 ]]; then
+            edits+=(-e 's/^    host-pool-mib: .*/    host-pool-mib: 21504/')
+        fi
+        sed "${edits[@]}" "$config" > "$config_dir/desktop.yaml" || die "Cannot prepare the desktop config"
+        config=$config_dir/desktop.yaml
+    fi
     if [[ ${RADIANCE_CONTROL_VECTOR:-0} == 1 ]]; then
         [[ -s $vector.gguf && -f $vector.gguf && ! -L $vector.gguf ]] ||
             die "Expected a Qwen4 control vector at $vector.gguf"
@@ -128,9 +150,7 @@ prepare_radiance() {
         fi
         # The engine takes one YAML file. Keep the base name stock and expose
         # a second model name for clients that cannot send control_vector.
-        vector_dir=$(mktemp -d) || die "Can't create a temporary Radiance config"
-        vector_config=$vector_dir/radiance.yaml
-        trap 'rm -rf -- "$vector_dir"' EXIT
+        vector_config=$config_dir/radiance.yaml
         sed '/^    preload: true$/a\
     control-vector: "off"\
     control-vector-file: /models/profile.gguf\
@@ -140,7 +160,7 @@ prepare_radiance() {
     fi
     local staged
     staged=$(stage_runtime "$config") || die "cannot stage the Radiance configuration"
-    model_args+=(-v "$staged/${config##*/}:/radiance.yaml:ro")
+    rad_staged_config=$staged/${config##*/}
     if [ "$rad_weights" = radiance-breadchonk ]; then
         model_args+=(-e RADIANCE_CPU_TAIL=0)
     fi
@@ -158,8 +178,23 @@ prepare_radiance() {
     server_cmd=(--config /radiance.yaml)
     "$CT" run --rm --network=none --label io.exl3.companion=1 \
         ${COMPANION_JOB:+--label "io.exl3.companion.job=$COMPANION_JOB"} "${user_args[@]}" "${model_args[@]}" \
-        "$IMAGE" "${server_cmd[@]}" --check || die "Radiance configuration check failed"
+        -v "$rad_staged_config:/radiance.yaml:ro" "$IMAGE" "${server_cmd[@]}" --check || die "Radiance configuration check failed"
     mkdir -p "$rad_dir" || die "can't create $rad_dir"
     radiance_weights 9<"$rad_dir"
     model_args+=(-v "$rad_file:/models/$rad_mount:ro")
+}
+
+# Measure after replacing the previous server. Radiance already deducts occupied
+# VRAM, so reserve only the unused part of the desktop budget, plus its margin.
+mount_radiance_config() {
+    if [[ ${RADIANCE_DESKTOP:-0} == 1 ]]; then
+        local used headroom staged
+        used=$(held_vram_mib)
+        headroom=$((rad_margin + (used < 2048 ? 2048 - used : 0)))
+        sed "s/^  gpu-headroom-mib: .*/  gpu-headroom-mib: $headroom/" "$rad_staged_config" > "$config_dir/launch.yaml" ||
+            die "Cannot set the desktop VRAM budget"
+        staged=$(stage_runtime "$config_dir/launch.yaml") || die "cannot stage the desktop configuration"
+        rad_staged_config=$staged/launch.yaml
+    fi
+    model_args+=(-v "$rad_staged_config:/radiance.yaml:ro")
 }

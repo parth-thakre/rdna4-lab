@@ -8,13 +8,13 @@ Tested on the **RX 9070 XT**. The RX 9070 shares the same GPU architecture (`gfx
 
 On Linux, use Docker or Podman with the `amdgpu` driver and `/dev/kfd`. The image includes ROCm and Python. Pick **one** command. The first run downloads the image and model.
 
-**Default · Muse-Glimmer 1.5 30B with Desktop headroom** · 3.0 bpw, 128k context, two slots, 16 GB RAM and a 16.3 GB download. This leaves about 950 MB of VRAM for the desktop.
+**Default · Muse-Glimmer 1.5 30B with Desktop headroom** · 3.0 bpw, 128k context, two slots, 16 GB RAM and a 16.3 GB download. This leaves 2 GiB of VRAM for the desktop.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | bash
 ```
 
-**16 GB RAM or a busy desktop** · Qwen3.8 27B, 96k context, 14.3 GB of weights
+**Another 16 GB RAM option** · Qwen3.8 27B, 96k context, 14.3 GB of weights
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/parth-thakre/rdna4-lab/main/install.sh | MODEL=qwen38 bash
@@ -93,7 +93,7 @@ Set up https://github.com/parth-thakre/rdna4-lab on this machine.
 
 1. Read README.md, docs/setup.md and, on Windows, docs/wsl2.md.
 2. Check the OS, GPU, driver, free VRAM, system RAM and disk space without making changes. On Windows also check commit headroom and the page file.
-3. Recommend a model and install route based on the README. Prefer Qwen3.8 at 96k for a busy desktop. Check RAM and SSD requirements before suggesting a larger model.
+3. Recommend a model and install route based on the README. Next to a busy desktop, prefer Muse-Glimmer 3.0 bpw at 128k with `EXL3_DESKTOP=1`. Check RAM and SSD requirements before suggesting a larger model.
 4. Ask before sudo, package installs, reboots, WSL or page file edits, and large downloads.
 5. Use the standalone installer or host scripts from docs/setup.md. On WSL2 work in the Linux home directory, never under /mnt/c.
 6. Check GET http://127.0.0.1:8096/health and send a short /v1/chat/completions request.

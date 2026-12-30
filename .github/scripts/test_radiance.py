@@ -33,6 +33,7 @@ CURL = r"""
 case "$*" in
     */metrics*) printf 'radiance:kv_cache_max_tokens{model_name="%s",engine="0"} %s\n' "$EXPECTED" "${CACHE:-524288}" ;;
     */health*) printf '{"status":"ok","models":{"%s":"resident"}}' "${RESIDENT:-$EXPECTED}" ;;
+    */v1/model) printf '{"id":"%s"}' "$EXPECTED" ;;
     */v1/models*) printf '{"data":[{"id":"%s"},{"id":"exl3-local"},{"id":"%s:edited"}]}' "${SERVED:-$EXPECTED}" "${VARIANT:-$EXPECTED}" ;;
     *huggingface.co/*)
         while [[ $# -gt 0 && $1 != -o && $1 != --output ]]; do shift; done
@@ -58,11 +59,19 @@ class RadianceTest(unittest.TestCase):
         shutil.copy(REPO / "setup/gpu_check.sh", self.root / "setup")
         (self.root / "serve/templates").mkdir(parents=True)
         shutil.copy(REPO / "serve/templates/LICENSE.nemochonk-mistral5", self.root / "serve/templates")
+        shutil.copytree(REPO / "serve/ablation", self.root / "serve/ablation", ignore=shutil.ignore_patterns("__pycache__"))
         (self.root / "dri").mkdir()
         (self.root / "dri/renderD128").touch()
         (self.root / "kfd").touch()
+        node = self.root / "sys/class/kfd/kfd/topology/nodes/1"
+        node.mkdir(parents=True)
+        (node / "properties").write_text("gfx_target_version 120001\ndrm_render_minor 129\n")
+        self.used = self.root / "sys/class/drm/renderD129/device/mem_info_vram_used"
+        self.used.parent.mkdir(parents=True)
+        self.used.write_text(f"{2048 << 20}\n")
         run = container / "run.sh"
-        run.write_text(run.read_text().replace("/dev/kfd", "./kfd").replace("/dev/dri", "./dri"))
+        run.write_text(run.read_text().replace("/dev/kfd", "./kfd").replace("/dev/dri", "./dri").replace("/sys/class/kfd", "./sys/class/kfd")
+                       .replace("/sys/class/drm", "./sys/class/drm"))
         script = container / "radiance.sh"
         source = script.read_text()
         self.files = {}
@@ -93,6 +102,46 @@ class RadianceTest(unittest.TestCase):
         self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr + calls.read_text())
         return calls.read_text()
 
+    def mounted_config(self, calls):
+        run = next(line for line in calls.splitlines() if line.startswith("podman run -d "))
+        return Path(re.search(r"-v (\S+):/radiance.yaml:ro", run)[1]).read_text()
+
+    def test_desktop_counts_occupied_memory_once(self):
+        for held in (0, 57, 1024, 2048, 2300):
+            with self.subTest(held=held):
+                self.used.write_text(f"{held << 20}\n")
+                config = self.mounted_config(self.launch(RADIANCE_DESKTOP="1"))
+                self.assertIn(f"gpu-headroom-mib: {384 + max(0, 2048 - held)}\n", config)
+        self.used.unlink()
+        self.assertIn("gpu-headroom-mib: 2432", self.mounted_config(self.launch(RADIANCE_DESKTOP="1")))
+        calls = self.launch()
+        self.assertIn("gpu-headroom-mib: 128", self.mounted_config(calls))
+        self.assertIn("-e RADIANCE_DESKTOP=0 ", calls)
+
+    def test_exl3_desktop_limit(self):
+        glimmer = next(p for p in PROFILES if p["id"] == "glimmer-256k")
+        self.expected["glimmer"] = self.expected[""] = glimmer["served_model"]
+        for f in glimmer["files"]:
+            folder = self.root / "models" / f["dir"]
+            folder.mkdir(parents=True)
+            (folder / "config.json").write_text("{}")
+            (folder / ".download-complete").write_text(f["marker"] + "\n")
+        for held in (57, 2048, 2300):
+            self.used.write_text(f"{held << 20}\n")
+            calls = self.launch(model="glimmer", EXL3_DESKTOP="1", IMAGE="test")
+            self.assertIn(f"-e RDNA4_VRAM_RESERVE_MIB={900 + max(2048, held)} ", calls)
+            hooks = re.search(r"-v (\S+):/opt/rdna4:ro", calls)[1]
+            self.assertIn("def reserve_vram", (Path(hooks) / "sitecustomize.py").read_text())
+            self.assertIn("-e EXL3_DESKTOP=1", calls)
+        # With nothing chosen, the launcher starts the app's Desktop preset.
+        self.assertIn("RDNA4_VRAM_RESERVE_MIB", self.launch(model="", IMAGE="test"))
+        for model, env in (("glimmer", {}), ("", {"CTX": "256k"}), ("", {"EXL3_DESKTOP": "0"})):
+            self.assertNotIn("RDNA4_VRAM_RESERVE_MIB", self.launch(model=model, IMAGE="test", **env))
+        self.assertNotIn("podman rm", self.launch(model="glimmer", EXL3_DESKTOP="2", ok=False))
+        self.assertNotIn("podman rm", self.launch(EXL3_DESKTOP="1", ok=False))
+        self.expected["glimmer35"] = ""
+        self.assertNotIn("podman rm", self.launch(model="glimmer35", EXL3_DESKTOP="1", ok=False))
+
     def test_control_vector_is_explicit_and_qwen_only(self):
         self.assertNotIn("podman rm", self.launch(RADIANCE_CONTROL_VECTOR="1", ok=False))
         base = self.root / "models/ablation"
@@ -101,7 +150,11 @@ class RadianceTest(unittest.TestCase):
         (base / "qwen4-35b-a3b.json").write_text("{}")
         for model in ("radiance-iq4r", "radiance-iq3r"):
             self.assertNotIn("/models/profile.", self.launch(model=model))
-            calls = self.launch(model=model, RADIANCE_CONTROL_VECTOR="1")
+            self.assertIn("gpu-headroom-mib: 128", self.mounted_config(self.launch(model=model, RADIANCE_CONTROL_VECTOR="1")))
+            calls = self.launch(model=model, RADIANCE_CONTROL_VECTOR="1", RADIANCE_DESKTOP="1")
+            config = self.mounted_config(calls)
+            self.assertIn("control-vector-variant: edited", config)
+            self.assertIn("gpu-headroom-mib: 384", config)
             self.assertIn("/models/profile.gguf:ro", calls)
             self.assertIn("/models/profile.json:ro", calls)
         self.assertNotIn("podman rm", self.launch(model="radiance-glimmer", RADIANCE_CONTROL_VECTOR="1", ok=False))
@@ -162,6 +215,26 @@ class RadianceTest(unittest.TestCase):
         calls = self.launch(model="radiance-breadchonk-wave3", PULLED_TREE="other", ok=False)
         for op in ("podman run", "podman rm", "huggingface.co"):
             self.assertNotIn(op, calls)
+
+    def test_desktop_cache(self):
+        self.assertNotIn("podman rm", self.launch(RADIANCE_DESKTOP="2", ok=False))
+        for model in self.files:
+            with self.subTest(model=model):
+                limit = {"radiance-glimmer": 98304, "radiance-glimmer-wave3": 131072, "radiance-breadchonk": 131072}.get(model, 262144)
+                calls = self.launch(model=model, RADIANCE_DESKTOP="1", CACHE=str(limit))
+                self.assertIn("-e RADIANCE_DESKTOP=1", calls)
+                config = self.mounted_config(calls)
+                margin = {"radiance-glimmer": 96, "radiance-glimmer-wave3": 80}.get(model, 384)
+                self.assertIn(f"gpu-headroom-mib: {margin}\n", config)
+                if "glimmer" in model:
+                    self.assertIn("max-num-batched-tokens: 256", config)
+                if model == "radiance-breadchonk-wave3":
+                    self.assertIn("host-pool-mib: 21504", config)
+                self.assertIn(f"max-model-len: {limit}", config)
+                self.assertIn("127.0.0.1:18296/metrics", calls)
+        for cache in ("98303", "invalid"):
+            calls = self.launch(model="radiance-glimmer", RADIANCE_DESKTOP="1", CACHE=cache, ok=False)
+            self.assertIn(f"podman rm -f {2:064d}", calls)
 
     def test_wave3_rejects_short_cache(self):
         calls = self.launch(model="radiance-glimmer-wave3", CACHE="516752", ok=False)
