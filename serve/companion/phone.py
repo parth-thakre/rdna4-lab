@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import getpass
 import os
 import re
 import select
+import shlex
 import socket
 import subprocess
 import threading
@@ -14,6 +16,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from . import ApiError
+from .app_adapters.base import port_free
 from .jobs import JobFailed
 from .proc import clean_env
 
@@ -105,7 +108,7 @@ class PhoneAccess:
             used, _ = chat._shared(host)
         except JobFailed as exc:
             raise ApiError("unavailable", str(exc)) from exc
-        port = next((p for p in range(8098, 65536) if p not in used), None)
+        port = next((p for p in range(8098, 65536) if p not in used and port_free(p)), None)
         if not port:
             raise ApiError("conflict", "No Tailscale port is free for the dashboard.")
         return host, port, login
@@ -114,21 +117,27 @@ class PhoneAccess:
         # The foreground command prints its URL once the daemon accepts the configuration.
         deadline = time.monotonic() + 15
         output = b""
-        while proc.poll() is None and time.monotonic() < deadline:
+        while not self.state.stop_event.is_set() and time.monotonic() < deadline:
             if not select.select([proc.stdout], [], [], 0.2)[0]:
                 continue
             chunk = os.read(proc.stdout.fileno(), 4096)
-            if not chunk:
-                break
-            output += chunk
-            if url.encode() in output.splitlines():
+            output += chunk or b"\n"  # EOF also ends a final line without a newline
+            if url.encode() in output.splitlines() and proc.poll() is None:
                 return True
-            visit = re.search(rb"https://login\.tailscale\.com/\S+", output)
+            visit = re.search(rb"https://login\.tailscale\.com/\S+(?=\s)", output)
             if visit:
                 self.error = ApiError("unavailable", "Enable Serve, then try again.", "Open this link", visit[0].decode())
                 break
-            if b"access denied" in output.lower():
-                self.error = ApiError("unavailable", "Ask the PC administrator to allow your account to use Tailscale Serve.")
+            if re.search(rb"access denied|operator|permission", output, re.I):
+                self.error = ApiError(
+                    "unavailable", "To let your Linux account manage Tailscale on this PC, run this once and try again.",
+                    "Run this in a terminal", f"sudo tailscale set --operator={shlex.quote(getpass.getuser())}",
+                )
+                break
+            if not chunk:
+                if output.strip():
+                    reason = output.decode(errors="replace").strip().splitlines()[-1][:200]
+                    self.error = ApiError("unavailable", f"Tailscale couldn't share the dashboard: {reason}")
                 break
         return False
 

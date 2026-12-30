@@ -540,7 +540,8 @@ esac
         toggle = "/api/system/phone"
         self.assertEqual(self.request("POST", toggle, {"enabled": True}, token=False)[0], 401)
         self.assertFalse((self.bin / "serve-calls").exists())
-        url = self.post(toggle, {"enabled": True}, 200)["url"]
+        with mock.patch("companion.phone.port_free", return_value=True):
+            url = self.post(toggle, {"enabled": True}, 200)["url"]
         self.assertEqual(url, "https://pc.example:8101/")
         self.assertEqual(self.get("/api/system/auth")["phone_url"], url)
         port = int((self.bin / "target").read_text().split(":")[-1])

@@ -142,7 +142,7 @@ function controls() {
     const action = el.dataset.action || '';
     const downloads = action === 'start' && s.models.some(m => m.id === el.dataset.id && !m.downloaded);
     const kinds = action.startsWith('app-') || el.dataset.config || el.dataset.connect ? appJobs : downloads ? modelJobs : waits[action];
-    el.disabled = !canWrite() || s.sending || (action !== 'cancel' && hasActiveJob(kinds));
+    el.disabled = !canWrite() || s.sending || (action !== 'cancel' && action !== 'phone' && hasActiveJob(kinds));
   });
 }
 function render(focus = false) {
