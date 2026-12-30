@@ -87,7 +87,8 @@ and signs it. To check where the pinned image came from, run
 
 ```bash
 source container/wave3/version.sh
-gh attestation verify "oci://$WAVE3_REPO@$WAVE3_DIGEST" --repo parth-thakre/rdna4-lab --source-digest "$WAVE3_COMMIT"
+gh attestation verify "oci://$WAVE3_REPO@$WAVE3_DIGEST" --repo parth-thakre/rdna4-lab \
+    --signer-workflow parth-thakre/rdna4-lab/.github/workflows/container.yml --source-digest "$WAVE3_COMMIT"
 ```
 
 It holds the engine, the two model architectures these recipes use, and their runtime libraries.
