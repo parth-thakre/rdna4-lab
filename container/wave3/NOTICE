@@ -14,8 +14,9 @@ stay under Radiance's Apache License 2.0. patches/README.md in that repository l
 of each file. The author agreed to prebuilt binaries in
 https://github.com/bernardolsp/rx-9070-xt-local-ai/issues/3#issuecomment-8190886917.
 container/wave3/source.sh in https://github.com/parth-thakre/rdna4-lab reproduces the exact source.
-RDNA4 Lab's own change, in core/engine_load.cpp, refuses an image when there is too little RAM for the encoder
-and lowers the RAM used while loading.
+RDNA4 Lab's own changes, in core/engine_load.cpp and core/engine_mm.cpp, lower the RAM used while loading,
+refuse an image when there is too little RAM for the encoder, and send fixed error text instead of a freed
+message when loading the encoder fails.
 
   bernardolsp      Glimmer turbo and rotated KV patches, checkpoint aging, NemoChonk rotated KV,
                    decode fusions, prefill work, Quest V2.1, NoPE scaling, dotted LoRA targets and the rebases

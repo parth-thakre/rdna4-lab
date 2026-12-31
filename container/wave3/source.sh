@@ -29,7 +29,7 @@ sed -i -e 's/0xcfe5f702e43d4da3ull/0x42035d6c4aca882bull/' \
     -e 's/0x1dc2617972b972feull, 0xc515480735e8a524ull/0xaf660ccf672f7b96ull, 0xfc2691e2e21bd98aull/' src/tests/arch_test.cpp
 git -C src add tests/arch_test.cpp
 # Our own change. Refuse an image when the host lacks the RAM to read the encoder, instead of running the PC out of
-# memory, and use less RAM while loading.
+# memory, send the client a message that is not freed first, and use less RAM while loading.
 git -C src apply --index - <<'FIX'
 diff --git a/core/engine_load.cpp b/core/engine_load.cpp
 index 4a648d3..0b0e0be 100644
@@ -59,5 +59,25 @@ index 4a648d3..0b0e0be 100644
      if (!tower_buf_.reserve(align_up(want, (int64_t)RAD_ALIGN_UNIT))) {
          if (why) *why = fmt("%s of pinned host memory could not be locked", humanb(want).c_str());
          return RAD_E_NOMEM;
+diff --git a/core/engine_mm.cpp b/core/engine_mm.cpp
+index 83e4952..c3a0473 100644
+--- a/core/engine_mm.cpp
++++ b/core/engine_mm.cpp
+@@ -269,8 +269,14 @@ int Engine::run_encodes() {
+                 it.aux_embd.clear();
+                 it.align.clear();
+                 it.bound.clear();
++                /* RDNA4 Lab: the request's sink keeps this pointer (Sink::fail wants a literal), and
++                 * `msg` is gone before the reply is written. The log line above has the details. */
+                 sched_.fail_media_item(&it, lrc == RAD_E_NOMEM ? RAD_E_NOMEM : RAD_E_INVAL,
+-                                       msg.c_str());
++                                       lrc == RAD_E_NOMEM
++                                           ? "not enough free system RAM for this image; close "
++                                             "other programs and try again"
++                                           : "could not read the vision encoder from the model "
++                                             "file; check the server log for details");
+             }
+             return RAD_OK;
+         }
 FIX
 [[ $(git -C src write-tree) == "$WAVE3_TREE" ]] || { echo 'Unexpected Radiance source tree' >&2; exit 1; }
