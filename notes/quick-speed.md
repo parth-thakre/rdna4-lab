@@ -193,7 +193,7 @@ Radiance Desktop reserves a total of **2 GiB for the desktop**, including apps a
 | Glimmer Coder393 · Wave 3 | 128k / 2 | 148.2 | 252.2 | 140.3–192.6 | 3/3 | 1,680 | 98.7 | 201.6 |
 | Breadchonk v3 · Wave 3 | 256k / 1 | 92.4 | 95.1 | 82.3–96.7 | 0/3 | 1,573 | 63.8 | — |
 
-The launcher measures VRAM before starting Radiance. It reserves the unused part of the desktop budget plus a margin of 96 MiB for stock Glimmer, 80 MiB for Glimmer Wave 3 and 384 MiB for Qwen4 and Breadchonk. Both Glimmer recipes use 256-token prefill batches. Breadchonk Wave 3 uses a 21 GiB expert pool in system RAM to keep 256k available.
+The launcher measures VRAM before starting Radiance. It reserves the unused part of the desktop budget plus a margin of 96 MiB for stock Glimmer, 80 MiB for Glimmer Wave 3 (64 MiB with the [Wave 5 patches](measurements.md#radiance-patches-through-wave-5-2026-12-31)) and 384 MiB for Qwen4 and Breadchonk. Both Glimmer recipes use 256-token prefill batches. Breadchonk Wave 3 uses a 21 GiB expert pool in system RAM to keep 256k available.
 
 We sampled card usage every 50 ms. **Free at peak** uses the short workload starting from 57 MiB on an otherwise idle card. **Spare at peak** uses the highest sampled usage across short and long tests with 2,050 MiB occupied before launch. Both values subtract total usage from 16,304 MiB. The long prompts were uncached, with verification codes at 10%, 50% and 90% of the text.
 

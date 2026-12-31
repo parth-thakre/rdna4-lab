@@ -68,6 +68,28 @@ check_radiance_cache() {
     die "Radiance allocated $capacity of $limit tokens. Free GPU memory and retry."
 }
 
+# OpenUncensored's Glimmer edit, the file EXL3 uses, as a rank-1 LoRA (7.8 MB, Apache-2.0). Prints its folder.
+radiance_adapter() (
+    dir=$MODELS/ablation/glimmer-1.5-30b-lora-4479d318
+    url=https://huggingface.co/grumd0/Muse-Glimmer-1.5-30B-NVFP4-OpenUncensored-LoRA/resolve/4479d318f7950b5dd4d5233c4840a7b7fd1aef34
+    mkdir -p "$dir" || exit 1
+    while read -r sha file; do
+        if [[ ! -e $dir/$file && ! -L $dir/$file ]]; then
+            tmp=$(mktemp "$dir/.$file.XXXXXXXX") || exit 1
+            trap 'rm -f "$tmp"' EXIT
+            curl -q -fsSL --proto '=https' --retry 2 --max-time 120 "$url/$file" -o "$tmp" || exit 1
+            [ "$(sha256sum < "$tmp")" = "$sha  -" ] || { echo "Glimmer adapter checksum mismatch: $file" >&2; exit 1; }
+            chmod 644 "$tmp" && mv -T "$tmp" "$dir/$file" || exit 1
+        fi
+        [[ -f $dir/$file && ! -L $dir/$file && $(sha256sum < "$dir/$file") == "$sha  -" ]] ||
+            { echo "Invalid Glimmer adapter at $dir/$file. Move it aside before retrying." >&2; exit 1; }
+    done <<'FILES'
+b701d9abf7bcd54c2a83c849f9ea89bed21428196bb89f62c9ef4e902bbb63eb adapter_config.json
+2d2f3761dd0d28c0532ddc925390cab998a985851fbc390d1baa0e038818c1e0 adapter_model.safetensors
+FILES
+    realpath "$dir"
+)
+
 # Lock just this quant. The companion cancels curl with the launcher process group.
 radiance_weights() {
     local marker=$rad_dir/.download-complete stamp="$repo@$revision $sha" part=$rad_file.part candidate=$rad_file path
@@ -119,7 +141,7 @@ prepare_radiance() {
     local config=$ROOT/container/$rad_config vector=$MODELS/ablation/qwen4-35b-a3b
     # Always recorded, so the app can tell which mode a running server uses
     model_args=(--cap-drop=all --security-opt=no-new-privileges -e RADIANCE_DESKTOP="${RADIANCE_DESKTOP:-0}")
-    if [[ ${RADIANCE_DESKTOP:-0} == 1 || ${RADIANCE_CONTROL_VECTOR:-0} == 1 ]]; then
+    if [[ ${RADIANCE_DESKTOP:-0} == 1 || ${RADIANCE_CONTROL_VECTOR:-0} == 1 || ${RADIANCE_ABLATION:-0} == 1 ]]; then
         config_dir=$(mktemp -d) || die "Can't create a temporary Radiance config"
         trap 'rm -rf -- "$config_dir"' EXIT
     fi
@@ -128,14 +150,18 @@ prepare_radiance() {
         rad_margin=384
         case $MODEL in
             radiance-glimmer) desktop_ctx=98304; rad_margin=96 ;;
-            radiance-glimmer-wave3) desktop_ctx=131072; rad_margin=80 ;;
+            radiance-glimmer-wave3) desktop_ctx=131072; rad_margin=64 ;;
             radiance-breadchonk) desktop_ctx=131072 ;;
         esac
         local edits=(-e "s/^    max-model-len: .*/    max-model-len: $desktop_ctx/")
         if [[ $rad_weights == radiance-glimmer ]]; then
             edits+=(-e 's/^    max-num-batched-tokens: .*/    max-num-batched-tokens: 256/')
         elif [[ $MODEL == radiance-breadchonk-wave3 ]]; then
-            edits+=(-e 's/^    host-pool-mib: .*/    host-pool-mib: 21504/')
+            # An image needs its 3.11 GiB encoder plus this much free RAM, or Radiance refuses it.
+            edits+=(-e 's/^  host-headroom-mib: .*/  host-headroom-mib: 640/'
+                    -e 's/^    host-pool-mib: .*/    host-pool-mib: 21504/'
+                    -e 's/^    max-num-batched-tokens: .*/    max-num-batched-tokens: 2048/'
+                    -e 's/^    placement: expert_tiered$/&\n    copyless-residents: true\n    heat-decay: 0.90/')
         fi
         sed "${edits[@]}" "$config" > "$config_dir/desktop.yaml" || die "Cannot prepare the desktop config"
         config=$config_dir/desktop.yaml
@@ -157,6 +183,18 @@ prepare_radiance() {
     control-vector-variant: edited' "$config" > "$vector_config" || die "Cannot prepare the vector config"
         grep -q 'control-vector-variant: edited' "$vector_config" || die "Missing vector settings"
         config=$vector_config
+    fi
+    if [[ ${RADIANCE_ABLATION:-0} == 1 ]]; then
+        local adapter
+        adapter=$(radiance_adapter) || die "couldn't prepare the Glimmer edit"
+        model_args+=(-v "$adapter:/models/edited:ro" -e RADIANCE_ABLATION=1)
+        # With an adapter loaded, Radiance refuses a model's aliases. It still resolves a virtual id that routes to it.
+        { sed -e '/^    aliases: /d' -e '/^    preload: true$/a\
+    max-lora-rank: 1\
+    lora: ["edited=/models/edited"]' "$config" &&
+          printf '  exl3-local:\n    aliases: [x]\n    pool: [%s]\n' "$rad_id"
+        } > "$config_dir/edited.yaml" || die "Cannot prepare the edited config"
+        config=$config_dir/edited.yaml
     fi
     local staged
     staged=$(stage_runtime "$config") || die "cannot stage the Radiance configuration"

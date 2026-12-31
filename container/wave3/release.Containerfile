@@ -61,7 +61,7 @@ RUN cmake -S src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PR
       -DCMAKE_PREFIX_PATH=/opt/ffmpeg \
  && cmake --build build -j "$JOBS"
 RUN ctest --test-dir build --output-on-failure \
-      -R '^(mem|museglimmer|mistrallarge5(_moe|_sdsa|_vision)?|arch)_test$'
+      -R '^(mem|museglimmer|mistrallarge5(_moe|_sdsa|_vision)?|arch|config|sched|lora|chat|chatparse)_test$'
 
 # The engine, its kernel libraries and the two architectures the recipes load, with everything they link to.
 FROM build AS rootfs

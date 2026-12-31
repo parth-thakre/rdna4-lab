@@ -17,6 +17,7 @@ The detail behind the main [`README.md`](../README.md): how each profile and pat
 - [Results](#results)
   - [NemoChonk-Nano-95B-A7B v1.7.6+ prefill & vision (2026-12-25)](#nemochonk-nano-95b-a7b-v176-prefill--vision-2026-12-25)
   - [Matched 95B prefill (2026-12-26)](#matched-95b-prefill-2026-12-26)
+  - [Radiance patches through Wave 5 (2026-12-31)](#radiance-patches-through-wave-5-2026-12-31)
   - [Radiance Wave 3 (2026-12-26)](#radiance-wave-3-2026-12-26)
   - [Radiance 2.13.0 on Glimmer and Breadchonk (2026-12-26)](#radiance-2130-on-glimmer-and-breadchonk-2026-12-26)
   - [Radiance 2.13.0 on Qwen4 (2026-12-26)](#radiance-2130-on-qwen4-2026-12-26)
@@ -426,6 +427,57 @@ patch in recipe revision `0c0b69d`. The EXL3 test used the host build.
 The patched control is a measurement only. It swaps the container image under
 the stock configuration, so differences include the local build environment and runtime
 libraries as well as the Wave 3 source changes.
+
+### Radiance patches through Wave 5 (2026-12-31)
+
+Breadchonk v3 with the Desktop preset (256k i6r, one slot, 21 GiB expert pool) on the published Wave 3 image and
+on a local build of [`release.Containerfile`](../container/wave3/release.Containerfile) with
+[bernardolsp's newer patches](https://github.com/bernardolsp/rx-9070-xt-local-ai/tree/6d0880f99a069c176cd03522fb6fced9c300dd45/patches).
+RX 9070 XT, Ryzen 7 9700X, 32 GB DDR5, Fedora 45, rootless Podman, temperature zero. The desktop held about 1 GiB of
+VRAM and the launcher's 2 GiB budget applied. Rates are tokens per second.
+
+| Image | Batch | Loads | Low | Direct | Prose | 35k prompt | Decode after it |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Published Wave 3 | 1,024 | 2 | 124 | 141–144 | 91 | 2,817 | 80–82 |
+| Published Wave 3 | 2,048 | 1 | 122 | 144 | 90 | 4,068 | 82–85 |
+| Through Wave 5 | 1,024 | 2 | 134 | 151 | 95–96 | 2,816 | 95–109 |
+| Through Wave 5 | 2,048 | 2 | 134 | 150–151 | 96–97 | 4,080 | 99–112 |
+| Through Wave 5, `copyless-residents` and `heat-decay: 0.90` | 2,048 | 2 | 137–138 | 159–160 | 101–104 | 4,086 | 99–110 |
+
+- **The patches raised decode** by about 8% on Low, 5–7% on Direct and 5% on prose, and by 18–32% after the long prompt.
+  The four answer hashes compared per load were identical across every row.
+- **The larger batch raised prefill by 44%** on both images. Decode barely moved. Two loads left about 0.6 GB less RAM free at the lowest point.
+- **`copyless-residents` with `heat-decay: 0.90`** added about 6% on Direct and 4–7% on prose. `heat-decay` alone gave 3% on prose in one load. We did not test `copyless-residents` alone. Desktop now uses the pair; the table row above was measured from a configuration file at 32 GT/s, and the published image later started with it through the launcher with matching answer hashes and 3/3 recall on a 194,814-token prompt.
+- Batches of 3,072 and the automatic size ran out of memory here.
+- **Pause the KDE file indexer first.** In one discarded run it held 1.8 GiB of RAM. The same preset took 131 s to load instead of 10 s and decoded at about 50 tok/s.
+- Restarting Breadchonk two seconds after stopping it once ran the 32 GB host out of memory. Waiting for the RAM to be released avoided it.
+- **Image requests on Breadchonk Desktop are refused when free RAM is short instead of exhausting a 32 GB PC.** Before this fix, each image pinned the 3.11 GiB vision encoder with only a startup warning; RDNA4 Lab's patch now checks free RAM first, caps loading buffers in flight at 1 GiB instead of 4, and returns HTTP 500 with a fixed message (fixing an upstream freed-pointer bug that sent garbage bytes) while text chat keeps working. Desktop needs about 3.75 GiB free after loading to accept an image (3.11 GiB plus `host-headroom-mib: 640`, down from 1,024; Full GPU keeps 1,024, untested), and a 256k start is safest with about 26.5 GB of available RAM (one start at 25.8 GB with the KDE file indexer running fell to 367 MB free and was stopped by the test watchdog). Across starts on the 32 GB test PC, 256k left 3.4 to 4.1 GiB free, so images are accepted on some starts and refused on others rather than guaranteed; on the final image (`56f61169`, run 52976140157), 256k loaded in 13 s with matching answer hashes, refused images at 3.3 GiB free, and answered text afterwards (3/3 codes from 5,025 tokens). On a test-only 128k / 20.5 GiB pool variant (4.3 GiB free), one image was refused while a helper process held RAM and two succeeded after it was released (2.6 s and 1.9 s, lowest free RAM about 0.9 GiB, text correct afterwards), and an earlier build of the same patch at 256k with a 300 MiB reserve accepted 3 of 3 images, with no out-of-memory kills in any run with the patch.
+
+**Glimmer Wave 3** (Desktop, 128k, two loads each) gave the same Low and prose answers and gained 4–5%: 165 to 172 on Low, 98 to 102 on prose, 1,575 to 1,660 on
+the 35k prompt. The patches change `reasoning_effort: none` from the xhigh prompt to the low one, so Direct rates with that setting (243 to 193) measure different answers.
+With the low prompt on both images it went from 181–248 to 189–259 per prompt. The new image caches about 2,700 fewer tokens, so the launcher keeps 64 MiB spare instead of 80.
+
+**Breadchonk v5** ([DownBoost 37G](https://huggingface.co/eumesmobernas/Breadchonk-Nano-95B-v5-DownBoost-37G-Radiance/tree/683bbfae27154c7dc44ec11e86353158eb2d50e2)) has the same
+size as v3 to the byte and needs the same memory. With the new patches and 2,048-token batches it ran 127 / 144 / 93 on Low / Direct / prose against 134 / 150 / 97 for v3.
+We sent the T5 and T6 prompts from the [OpenCode suite](opencode-eval.md) straight to each model, with temperature 0.6, top-p 0.95 and a 32,768-token cap. The recipes and the author use temperature 1.0, top-p 1.0 and min-p 0.005, and the author recommends high effort for v5.
+
+| Test | v3 | v5 |
+|---|---|---|
+| T5, low effort, 9 runs, of 26 | 25, 26, 25, 21, 24, 25, 25, 23, 24 (mean 24.2) | 24, 23, 26, 17, 24, 0, 16, 24, 24 (mean 19.8) |
+| T6, low effort, 9 runs, of 17 | 17 in every run | 17 in every run |
+| T5, high effort, no thinking limit, 4 runs | 0, 0, 0, 0 | 0, 0, 26, 24 |
+
+Every 0 is an answer that hit the token cap. Without that run, v5 averages 22.3 on T5 at low effort. The medians are 25 and 24. Two tasks are too few to rank the models in general.
+
+**LoRA ablation.** With Glimmer's adapter loaded, stock Low and prose answers on Wave 3 matched and we saw no slowdown in one pass. On eight mildly borderline prompts, checked for refusal phrases,
+stock refused one and the edit none. Both got five of six short facts right. Both Glimmer recipes ran through the launcher. Wave 3 also passed an image, a 122k-token recall test and two requests at once.
+Breadchonk's rank-3 adapter, built from the v5 file with the [author's guide](https://github.com/bernardolsp/rx-9070-xt-local-ai/blob/6d0880f99a069c176cd03522fb6fced9c300dd45/LORA-GUIDE.md),
+also loaded, but stock requests fell to 95 / 97 / 65 and the 35k prompt to 2,578, against 127 / 144 / 93 and 4,110 with the same settings and no adapter. The guide uses 3,072-token batches, which did not fit here. Stock v5 refused none of the eight prompts. We did not add this adapter.
+
+**Published image check.** An earlier CI build (from `92dfcd13`, 12 of 12 Radiance host test suites passing) ran through the launcher on Desktop for both models. Glimmer Wave 3 started without and with `RADIANCE_ABLATION=1`, described an image and returned 3/3 codes from a 41,589-token prompt; `:edited` also returned 3/3 codes from a 16,141-token prompt. Breadchonk v3 started with the final settings, matched all four answer hashes and returned 3/3 codes from a 194,814-token prompt. Its speed there (101 / 112 / 72 on Low / Direct / prose and 2,503 on the 35k prompt) is not comparable with the table above because the PCIe link was running at 16 GT/s instead of 32 GT/s, and we did not run the previous image at 16 GT/s. The final image (from `56f61169`) repeated the Glimmer checks with the same results.
+
+Low and Direct use the [quick-speed prompts](quick-speed.md#method), two passes per load and one with an adapter. The long prompt (35,386 tokens on Breadchonk, 35,055 on Glimmer) combines code and
+documentation from this repository. Breadchonk also described an image and found 3/3 codes in a 194,814-token prompt through the launcher, before we added the pair above. We did not test Full GPU at 512k. See the [raw runs](radiance/wave5-desktop.jsonl) and [coding runs](radiance/wave5-coding.jsonl).
 
 ### Radiance Wave 3 (2026-12-26)
 
