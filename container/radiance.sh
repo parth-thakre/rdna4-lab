@@ -156,7 +156,8 @@ prepare_radiance() {
         if [[ $rad_weights == radiance-glimmer ]]; then
             edits+=(-e 's/^    max-num-batched-tokens: .*/    max-num-batched-tokens: 256/')
         elif [[ $MODEL == radiance-breadchonk-wave3 ]]; then
-            edits+=(-e 's/^    host-pool-mib: .*/    host-pool-mib: 21504/')
+            edits+=(-e 's/^    host-pool-mib: .*/    host-pool-mib: 21504/'
+                    -e 's/^    max-num-batched-tokens: .*/    max-num-batched-tokens: 2048/')
         fi
         sed "${edits[@]}" "$config" > "$config_dir/desktop.yaml" || die "Cannot prepare the desktop config"
         config=$config_dir/desktop.yaml

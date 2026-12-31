@@ -272,6 +272,7 @@ class RadianceTest(unittest.TestCase):
                     self.assertIn("max-num-batched-tokens: 256", config)
                 if model == "radiance-breadchonk-wave3":
                     self.assertIn("host-pool-mib: 21504", config)
+                    self.assertIn("max-num-batched-tokens: 2048", config)
                 self.assertIn(f"max-model-len: {limit}", config)
                 self.assertIn("127.0.0.1:18296/metrics", calls)
         for cache in ("98303", "invalid"):
