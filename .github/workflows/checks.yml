@@ -102,7 +102,7 @@ jobs:
           source container/wave3/version.sh
           # GFX came later, and its default builds what images before it were built for
           recipe() {
-            git show "$1:container/wave3/release.Containerfile" | sed '/^# gfx1201 is the RX 9070/d; /^ARG GFX=gfx1201$/d; s/\$GFX/gfx1201/g'
+            git show "$1:container/wave3/release.Containerfile" | sed '/^# gfx1201 is the RX 9070/d; /^ARG GFX=gfx1201$/d; /^# Wave 3 allows Glimmer/d; /glimmer_selector\.h/d; s/\$GFX/gfx1201/g'
             git show "$1:container/wave3/source.sh" "$1:container/wave3/NOTICE"
           }
           run_of() {

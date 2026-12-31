@@ -54,6 +54,8 @@ RUN /recipe/source.sh
 ARG JOBS=4
 # gfx1201 is the RX 9070 / 9070 XT, gfx1200 the RX 9060 XT
 ARG GFX=gfx1201
+# Wave 3 allows Glimmer's drafter codebooks in system RAM on gfx1201 only. Without that, 128k doesn't fit on an RX 9060 XT.
+RUN sed -i "s/strcmp(card.arch, \"gfx1201\")/strcmp(card.arch, \"$GFX\")/" src/core/place/glimmer_selector.h && grep -q "strcmp(card.arch, \"$GFX\")" src/core/place/glimmer_selector.h
 # No build paths in the binaries (CMAKE_SKIP_RPATH). The loader finds the libraries in its default directory.
 RUN cmake -S src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/radiance \
       -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DCMAKE_SKIP_RPATH=ON -DRAD_HIP_RPATH=OFF \
