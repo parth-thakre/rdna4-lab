@@ -120,6 +120,16 @@ class RadianceTest(unittest.TestCase):
         self.assertRegex(self.launch(), "podman run -d .*stilldeadcode/radiance@")
         total.write_text(f"{8176 << 20}\n")
         self.assertNotIn("podman run", self.launch(ok=False))
+        # Next to a 16 GB RX 9070 XT, that card is the one to use
+        other = node.parents[1] / "2/properties"
+        other.parent.mkdir()
+        other.write_text("gfx_target_version 120001\ndrm_render_minor 130\nunique_id 255\n")
+        big = self.root / "sys/class/drm/renderD130/device/mem_info_vram_total"
+        big.parent.mkdir(parents=True)
+        big.write_text(f"{16304 << 20}\n")
+        calls = self.launch(model="radiance-glimmer-wave3")
+        self.assertRegex(calls, f"ROCR_VISIBLE_DEVICES=GPU-00000000000000ff .*@{WAVE3['WAVE3_DIGEST']} ")
+        self.assertNotIn("podman run", self.launch(ok=False, RDNA4_GFX="gfx1200"))
 
     def test_desktop_counts_occupied_memory_once(self):
         for held in (0, 57, 1024, 2048, 2300):

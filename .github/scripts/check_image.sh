@@ -7,6 +7,11 @@ cd "$(dirname "$0")/../.."
 source container/image.sh
 # An argument checks another pin, such as IMAGE_COMMIT_GFX1200
 IMAGE_COMMIT=${1:-$IMAGE_COMMIT}
+# This image predates GFX, whose default builds the same thing. Later images are compared as they are.
+before_gfx=$([ "$IMAGE_COMMIT" != 294c1c9897953b784dc94b5def0d4f86cd03ff10 ] || echo '
+    /^ARG GFX=gfx1201$/d
+    /^LABEL exl3\.gpu-targets="\$GFX"$/d
+    s/ PYTORCH_ROCM_ARCH=\$GFX / /')
 git cat-file -e "$IMAGE_COMMIT^{commit}" || { echo "IMAGE_COMMIT $IMAGE_COMMIT isn't in this clone" >&2; exit 1; }
 # What the image is built from or runs, minus the scripts only a host install uses
 paths=(container/Dockerfile container/entrypoint.sh 'container/config*.yml' 'serve/run_tabby*.sh' serve/templates
@@ -40,14 +45,10 @@ code() {
     case $2 in
         container/Dockerfile)
             # CI passes RECIPE_URL explicitly. Only the default clone URL changed with the rename.
-            # GFX came later, and its default builds what images before it were built for.
             git show "$1:$2" | sed -E '
                 /^[[:space:]]*#/d
-                /^ARG GFX=gfx1201$/d
-                /^LABEL exl3\.gpu-targets="\$GFX"$/d
-                s/ PYTORCH_ROCM_ARCH=\$GFX / /
                 s|^ARG RECIPE_URL=https://github\.com/parth-thakre/exl3-rdna4-recipes$|ARG RECIPE_URL=https://github.com/parth-thakre/rdna4-lab|
-            ' ;;
+            '"$before_gfx" ;;
         *.sh | *.yml | *.txt) git show "$1:$2" 2>/dev/null | grep -vE '^[[:space:]]*#([^!]|$)' || true ;;
         *) git show "$1:$2" 2>/dev/null || true ;;
     esac

@@ -70,6 +70,8 @@ RUN ctest --test-dir build --output-on-failure \
 # The engine, its kernel libraries and the two architectures the recipes load, with everything they link to.
 FROM build AS rootfs
 COPY NOTICE /recipe/
+ARG GFX=gfx1201
+RUN [ "$GFX" = gfx1201 ] || printf '\n%s\n' "This $GFX build has one more change, made in container/wave3/release.Containerfile: src/core/place/glimmer_selector.h checks for $GFX instead of gfx1201." >> /recipe/NOTICE
 ARG REPOSITORY=ghcr.io/parth-thakre/radiance-wave3
 ARG TAG=local
 ARG TREE

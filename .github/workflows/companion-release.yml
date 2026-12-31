@@ -28,6 +28,10 @@ jobs:
           source container/image.sh
           git fetch --depth=1 origin "$IMAGE_COMMIT"
           .github/scripts/check_image.sh
+          if [ -n "$IMAGE_COMMIT_GFX1200" ]; then
+            git fetch --depth=1 origin "$IMAGE_COMMIT_GFX1200"
+            .github/scripts/check_image.sh "$IMAGE_COMMIT_GFX1200"
+          fi
       - name: Tools
         run: |
           sudo apt-get update -q && sudo apt-get install -y --no-install-recommends rpm  # to look into the .rpm below

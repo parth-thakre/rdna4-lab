@@ -168,7 +168,7 @@ raw=$(mktemp)
 {
 cat <<EOF
 I'm trying to run RDNA4 Lab (Qwen4-35B-A3B, Qwen3.8-27B, Inkling 2 Mini or Muse-Glimmer-1.5-30B with ExLlamaV3 +
-TabbyAPI on an AMD RX 9070 / 9070 XT) and something isn't working. You're in the recipe's directory. Please help me get it running.
+TabbyAPI on an AMD RX 9070 / 9070 XT / 9060 XT) and something isn't working. You're in the recipe's directory. Please help me get it running.
 
 What went wrong, in my words: ${problem:-"(not given; work it out from the details below)"}
 

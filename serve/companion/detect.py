@@ -120,8 +120,9 @@ class System:
         gfx = self._gfx(device)
         total = round(r.vram_total_mib) if r.vram_total_mib else None
         used = self.vram_used_mib()
+        small = gfx == "gfx1200" and total is not None and total < 15 * 1024  # the 8 GB RX 9060 XT holds none of the models
         return {
-            "found": True, "name": r.name, "gfx": gfx, "supported": gfx in SUPPORTED_GFX, "vram_total_mib": total,
+            "found": True, "name": r.name, "gfx": gfx, "supported": gfx in SUPPORTED_GFX and not small, "vram_total_mib": total,
             "vram_used_mib": used, "vram_free_mib": total - used if total is not None and used is not None else None,
             "not_stock": self._not_stock(device),
         }

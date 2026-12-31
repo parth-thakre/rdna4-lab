@@ -427,8 +427,6 @@ class Models:
         gpu, ram, cpu, storage, engine = s.gpu(), s.ram(), s.cpu(), s.storage(self.models_dir), self.engine(refresh)
         m = self.measure(gpu, ram, cpu, storage)
         recommendation = self.catalog.recommend(m)
-        if gpu["gfx"] == "gfx1200" and recommendation["profile_id"]:
-            recommendation["reasons"].append("The speeds shown are from an RX 9070 XT. An RX 9060 XT is slower")
         blockers = []
 
         def block(code: str, title: str, detail: str, label: str | None = None, command: str | None = None) -> None:

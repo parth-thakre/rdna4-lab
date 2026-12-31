@@ -149,6 +149,8 @@ If startup fails, `run.sh` offers to launch `./triage.sh` with Claude Code, Code
 
 ## Running Docker or Podman directly
 
+`latest` is for the RX 9070 and 9070 XT. On an RX 9060 XT, use `container/run.sh`, or the image pinned by `IMAGE_DIGEST_GFX1200` in [`image.sh`](image.sh).
+
 ```bash
 docker pull ghcr.io/parth-thakre/exl3-rdna4:latest
 docker run -d --name exl3-rdna4 -e MODEL=glimmer -e CTX=128k --device /dev/kfd --device /dev/dri \
@@ -187,6 +189,8 @@ Choose the default branch or a commit that is already available on GitHub.
 podman build -f container/Dockerfile -t exl3-rdna4 container                    # from GitHub (main)
 podman build -f container/Dockerfile --build-arg RECIPE_COMMIT="$(git rev-parse HEAD)" -t exl3-rdna4 container
 ```
+
+For an RX 9060 XT, add `--build-arg GFX=gfx1200`.
 
 The build stage runs this repo's `setup/` scripts on AMD's ROCm 7.2.4 Ubuntu 24.04 image, so it compiles the extension the same way a host install does. The runtime stage is plain Ubuntu 24.04 with Python 3.12, `gcc`, and `python3.12-dev` (needed by Triton at runtime); the extension's ROCm shared libraries come from the PyTorch ROCm wheel. The finished image is about 17 GB, mostly from that wheel. A build takes 30 to 60 minutes and needs no GPU.
 

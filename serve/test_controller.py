@@ -115,12 +115,9 @@ class DetectAndRecommendTest(TempCase):
     }
 
     def test_9060_xt_needs_16_gb(self) -> None:
-        for n, (vram, fits) in enumerate(((16304, True), (8176, False))):
-            gpu = FakeMachine(self.tmp / str(n), device="0x7590", gfx=120000, vram_mib=vram).system().gpu()
-            self.assertEqual((gpu["name"], gpu["gfx"], gpu["supported"]), ("Radeon RX 9060 XT", "gfx1200", True))
-            pick = Catalog().recommend({**self.BASE, "gpu_ok": gpu["supported"], "vram_total_mib": gpu["vram_total_mib"]})
-            self.assertEqual(pick["profile_id"] is not None, fits)
-            self.assertEqual("Needs a 16 GB card" in pick["reasons"], not fits)
+        for vram, supported in ((16304, True), (8176, False)):
+            gpu = FakeMachine(self.tmp / str(vram), device="0x7590", gfx=120000, vram_mib=vram).system().gpu()
+            self.assertEqual((gpu["name"], gpu["gfx"], gpu["supported"]), ("Radeon RX 9060 XT", "gfx1200", supported))
 
     def test_detect_gpu_ram_cpu_and_folders(self) -> None:
         system = FakeMachine(self.tmp, held_mib=1200).system()

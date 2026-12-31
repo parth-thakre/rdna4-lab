@@ -73,7 +73,8 @@ jobs:
           source container/image.sh
           git fetch -q --depth 1 origin "$IMAGE_COMMIT"
           .github/scripts/check_image.sh
-          if [ -n "$IMAGE_COMMIT_GFX1200" ]; then
+          if [ -n "$IMAGE_COMMIT_GFX1200$IMAGE_DIGEST_GFX1200" ]; then
+            : "${IMAGE_COMMIT_GFX1200:?}" "${IMAGE_DIGEST_GFX1200:?}"
             git fetch -q --depth 1 origin "$IMAGE_COMMIT_GFX1200"
             .github/scripts/check_image.sh "$IMAGE_COMMIT_GFX1200"
           fi
@@ -100,9 +101,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           source container/wave3/version.sh
-          # GFX came later, and its default builds what images before it were built for
-          recipe() {
-            git show "$1:container/wave3/release.Containerfile" | sed '/^# gfx1201 is the RX 9070/d; /^ARG GFX=gfx1201$/d; /^# Wave 3 allows Glimmer/d; /glimmer_selector\.h/d; s/\$GFX/gfx1201/g'
+          recipe() {  # commit, pinned commit
+            # This image predates GFX, whose default builds the same thing. Later images are compared as they are.
+            if [ "$2" = dc0b17a63f8d90d1e9035be98a06f18942d4493a ]; then
+              git show "$1:container/wave3/release.Containerfile" | sed '/^# gfx1201 is the RX 9070/d; /^ARG GFX=gfx1201$/d; /^# Wave 3 allows Glimmer/d; /^RUN sed .*glimmer_selector\.h/d; /^RUN \[ "\$GFX" = gfx1201 \]/d; s/\$GFX/gfx1201/g'
+            else
+              git show "$1:container/wave3/release.Containerfile"
+            fi
             git show "$1:container/wave3/source.sh" "$1:container/wave3/NOTICE"
           }
           run_of() {
@@ -113,7 +118,7 @@ jobs:
           labels() { skopeo inspect --config "docker://$WAVE3_REPO@$1" | jq '.config.Labels'; }
           check() {  # gfx image sources commit
             git fetch -q --depth 1 origin "$4"
-            diff <(recipe "$4") <(recipe HEAD)
+            diff <(recipe "$4" "$4") <(recipe HEAD "$4")
             [ "$(git show "$4:container/wave3/version.sh" | grep ^WAVE3_TREE=)" = "WAVE3_TREE=$WAVE3_TREE" ]
             # The sources must come from the run that built the image. A rebuild can hold other package versions.
             run=$(run_of "$2" "$4")
@@ -126,7 +131,8 @@ jobs:
             labels "$3" | jq -e '.["org.opencontainers.image.title"] | startswith("Library sources")'
           }
           check gfx1201 "$WAVE3_DIGEST" "$WAVE3_SOURCES" "$WAVE3_COMMIT"
-          if [ -n "$WAVE3_DIGEST_GFX1200" ]; then
+          if [ -n "$WAVE3_DIGEST_GFX1200$WAVE3_SOURCES_GFX1200$WAVE3_COMMIT_GFX1200" ]; then
+            : "${WAVE3_DIGEST_GFX1200:?}" "${WAVE3_SOURCES_GFX1200:?}" "${WAVE3_COMMIT_GFX1200:?}"
             check gfx1200 "$WAVE3_DIGEST_GFX1200" "$WAVE3_SOURCES_GFX1200" "$WAVE3_COMMIT_GFX1200"
           fi
   latest:

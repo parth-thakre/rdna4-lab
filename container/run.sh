@@ -51,17 +51,24 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 source "$ROOT/container/image.sh"
-# The chip of the RDNA4 card, from the kernel: gfx1201 (RX 9070 / 9070 XT) or gfx1200 (RX 9060 XT). Each has its own
-# image. Set RDNA4_GFX to download for another machine.
-GFX=${RDNA4_GFX:-}
-if [ -z "$GFX" ]; then
+# The RDNA4 card with the most VRAM, as in the companion, and its chip: gfx1201 (RX 9070 / 9070 XT) or gfx1200
+# (RX 9060 XT). Each chip has its own image. RDNA4_GFX picks between two cards, or downloads for another machine.
+GFX=${RDNA4_GFX:-} gpu_node= gpu_vram=-1
+for p in /sys/class/kfd/kfd/topology/nodes/*/properties; do
+    case $(awk '$1 == "gfx_target_version" {print $2}' "$p" 2>/dev/null) in
+        120000) chip=gfx1200 ;;
+        120001) chip=gfx1201 ;;
+        *) continue ;;
+    esac
+    [ "${RDNA4_GFX:-$chip}" = "$chip" ] || continue
+    vram=$(cat "/sys/class/drm/renderD$(awk '$1 == "drm_render_minor" {print $2}' "$p")/device/mem_info_vram_total" 2>/dev/null) || vram=
+    [[ $vram =~ ^[0-9]+$ ]] || vram=0
+    if (( vram > gpu_vram )); then GFX=$chip gpu_node=$p gpu_vram=$vram; fi
+done
+if [ -z "$GFX" ]; then  # a download works before the compute driver does, so go by the PCI ID
     GFX=gfx1201
-    for p in /sys/class/kfd/kfd/topology/nodes/*/properties; do
-        case $(awk '$1 == "gfx_target_version" {print $2}' "$p" 2>/dev/null) in
-            120000) GFX=gfx1200; break ;;
-            120001) break ;;
-        esac
-    done
+    ids=$(cat /sys/class/drm/card*/device/device 2>/dev/null) || true
+    if grep -qx 0x7590 <<<"$ids" && ! grep -qx '0x755[01]' <<<"$ids"; then GFX=gfx1200; fi
 fi
 case $GFX in
     gfx1201) ;;
@@ -323,7 +330,7 @@ if $serving; then
     command -v curl >/dev/null || die "needs curl (to check when the server is up)"
 
     # The GPU: /dev/kfd (ROCm compute) and the render nodes, from the amdgpu kernel driver
-    [ -e /dev/kfd ] || die "/dev/kfd is missing: the amdgpu driver isn't loaded (is the RX 9070 XT installed and the kernel recent enough?)"
+    [ -e /dev/kfd ] || die "/dev/kfd is missing: the amdgpu driver isn't loaded (is the graphics card installed and the kernel recent enough?)"
     render=$(ls /dev/dri/renderD* 2>/dev/null | head -1) || true
     [ -n "$render" ] || die "no /dev/dri/renderD* node"
     source "$ROOT/setup/gpu_check.sh"
@@ -348,16 +355,16 @@ gpu_args=(--device /dev/kfd --device /dev/dri)
 # at all when one in the topology has none.
 if $serving; then  # a download needs no GPU, and without the driver there is nothing to read here
     rdna_minor=
-    for p in /sys/class/kfd/kfd/topology/nodes/*/properties; do
-        [[ $(awk '$1 == "gfx_target_version" {print $2}' "$p") =~ ^12000[01]$ ]] || continue
-        rdna_minor=$(awk '$1 == "drm_render_minor" {print $2}' "$p")
+    if [ -n "$gpu_node" ]; then
         # The RX 9060 XT also comes with 8 GB, which holds none of these models
-        vram=$(cat "/sys/class/drm/renderD$rdna_minor/device/mem_info_vram_total" 2>/dev/null) || vram=
-        [[ ! $vram =~ ^[0-9]+$ ]] || (( vram >= 15 << 30 )) || die "this card has $((vram >> 20)) MiB of VRAM; these models need a 16 GB card"
-        u=$(awk '$1 == "unique_id" {print $2}' "$p")
+        [ "$GFX" != gfx1200 ] || (( gpu_vram == 0 || gpu_vram >= 15 << 30 )) ||
+            die "this RX 9060 XT has $((gpu_vram >> 20)) MiB of VRAM; these models need the 16 GB version"
+        rdna_minor=$(awk '$1 == "drm_render_minor" {print $2}' "$gpu_node")
+        u=$(awk '$1 == "unique_id" {print $2}' "$gpu_node")
         [[ $u =~ ^[0-9]+$ && $u != 0 ]] && gpu_args+=(-e "ROCR_VISIBLE_DEVICES=$(printf 'GPU-%016x' "$u")")
-        break
-    done
+    elif [ -n "${RDNA4_GFX:-}" ]; then
+        die "RDNA4_GFX is $RDNA4_GFX, but there is no such card here"
+    fi
 fi
 user_args=()
 if [ "$CT" = podman ]; then
