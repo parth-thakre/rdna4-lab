@@ -1,4 +1,4 @@
-import { badge, button, commandBlock, dialog, esc, feedback, icon } from '../elements.js';
+import { $, badge, button, commandBlock, dialog, esc, feedback, icon } from '../elements.js';
 import { modelLogo } from './models.js';
 
 const catalog = [
@@ -16,7 +16,7 @@ const examples = [
     passage:'Pause the model to free its VRAM and RAM. RDNA4 Lab keeps the API address available until you resume.'},
   {label:'Phone access', query:'Can I switch models from the couch?', title:'Open the dashboard on your phone',
     passage:'Turn on phone access in Health, then open the private link on your phone with Tailscale connected.'},
-  {label:'Coding tools', query:'How do I use the model in my editor?', title:'Connect a client',
+  {label:'Coding tools', query:'How do I use the model in my editor?', title:'Connect your apps',
     passage:'Copy the base URL and model ID from Local API. The same ID works when you switch chat models.'}
 ];
 
@@ -53,14 +53,14 @@ function searchExample(example, active, baseURL) {
       ${examples.map((item,i) => `<button type="button" class="mini" data-action="embed-example" data-id="${i}"
         aria-pressed="${example === item}">${item.label}</button>`).join('')}
     </div>
-    <div aria-live="polite" aria-atomic="true">
+    <div>
       <p class="embedding-query">${icon('search')}${example.query}</p>
       <div class="embedding-result"><small>Matching section</small><strong>${example.title}</strong>
         <p>${example.passage}</p></div>
     </div>
     ${active ? `<details id="embedding-request"><summary>${icon('chevron')}Example API request</summary>
       ${commandBlock({label:'POST ' + baseURL + '/embeddings', command:request})}
-      <p class="hint">The API returns a vector. A search app compares it with indexed documents to find the closest match.</p>
+      <p class="hint">Preview only. This endpoint isn’t available yet. A search app would compare the returned vector with indexed documents.</p>
     </details>` : ''}
   </section>`;
 }
@@ -79,12 +79,13 @@ export function createEmbeddingPreview(baseURL) {
   function tools(s) {
     return `<div class="segments" role="group" aria-label="Embedding device" aria-describedby="embedding-device-note">
       ${['CPU', 'GPU'].map(name => `<button type="button" data-action="embed-device" data-id="${name}"
-        aria-pressed="${device(s) === name}" ${name === 'GPU' && fullGPU(s) ? 'disabled' : ''}>
+        aria-pressed="${device(s) === name}" ${fullGPU(s) ? 'disabled' : ''}>
         ${icon(name === 'CPU' ? 'chip' : 'gpu')}${name}</button>`).join('')}
     </div>`;
   }
 
   function view(s) {
+    const changed = downloaded.size || preferred !== 'CPU' || example !== examples[0];
     const featured = active ? null : catalog.find(m => downloaded.has(m)) || catalog[0];
     const group = (title, models) => models.length ? `<section class="library">
       <h2>${title}</h2>${models.map(m => row(m, downloaded.has(m), active, featured)).join('')}
@@ -92,9 +93,9 @@ export function createEmbeddingPreview(baseURL) {
     return `<div class="embeddings">
       <div class="embedding-intro">
         <div class="line"><h2 class="identity">Embedding models ${badge('Preview')}</h2>
-          ${downloaded.size ? button('embed-reset','Reset preview','','quiet mini') : ''}</div>
-        <p class="spec">Search by meaning. Downloads and search results are simulated.</p>
-        <p class="spec" id="embedding-device-note" role="status">${fullGPU(s)
+          ${changed ? button('embed-reset','Reset preview','','quiet mini') : ''}</div>
+        <p class="spec">Search by meaning. Downloads, model hosting and search results are simulated.</p>
+        <p class="spec" id="embedding-device-note">${fullGPU(s)
           ? 'Embeddings use the CPU while chat is in Full GPU mode.' + (preferred === 'GPU' ? ' GPU will resume automatically.' : '')
           : 'Embeddings switch to CPU automatically when chat uses Full GPU.'}</p>
       </div>
@@ -114,7 +115,10 @@ export function createEmbeddingPreview(baseURL) {
     } else if (action === 'embed-device') {
       preferred = id;
     } else if (action === 'embed-example') {
-      example = examples[Number(id)];
+      const next = examples[Number(id)];
+      if (!next || next === example) return false;
+      example = next;
+      $('#announcement').textContent = example.title + '. ' + example.passage;
     } else {
       const model = catalog.find(m => m.id === id);
       if (!model) return false;

@@ -452,7 +452,7 @@ pre {white-space:pre-wrap;max-height:52vh;overflow:auto;background:var(--rail);b
   #subnav:has([href="#embeddings"]) {gap:0 12px;flex-wrap:wrap}
   #subnav:has([href="#embeddings"]) a {font-size:12px}
   .embedding-intro,.embedding-example {margin-inline:2px}
-  .embeddings .model .actions button {min-width:0}
+  .embeddings .model .actions button {min-width:0;font-size:12px}
   .model .actions {flex-direction:column-reverse;gap:3px;align-items:end;justify-content:center}
   .model .actions button:not(.primary,.quiet),.model .actions :is(a,button) {min-width:0;font-size:12px;padding-inline:7px}
   .model .actions svg {display:none}
