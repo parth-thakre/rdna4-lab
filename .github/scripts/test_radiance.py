@@ -87,6 +87,9 @@ class RadianceTest(unittest.TestCase):
             digest = hashlib.sha256(weights.encode()).hexdigest()
             source = source.replace(str(artifact["bytes"]), str(len(weights))).replace(sha, digest)
             self.files[name] = (self.root / "models" / artifact["dir"] / artifact["needs"][0], pin, digest)
+        # The Glimmer adapter files also arrive as the fake curl's payload.
+        for sha in re.findall(r"^([0-9a-f]{64}) adapter_", source, re.M):
+            source = source.replace(sha, hashlib.sha256(b"radiance-glimmer").hexdigest())
         script.write_text(source)
 
     def launch(self, action="serve", model="radiance-iq4r", *, ok=True, **env):
@@ -182,6 +185,22 @@ class RadianceTest(unittest.TestCase):
             self.assertIn("/models/profile.json:ro", calls)
         self.assertNotIn("podman rm", self.launch(model="radiance-glimmer", RADIANCE_CONTROL_VECTOR="1", ok=False))
         self.assertIn(f"podman rm -f {2:064d}", self.launch(RADIANCE_CONTROL_VECTOR="1", VARIANT="other", ok=False))
+
+    def test_glimmer_ablation_is_explicit(self):
+        for model in ("radiance-glimmer", "radiance-glimmer-wave3"):
+            calls = self.launch(model=model)
+            self.assertNotIn("/models/edited", calls)
+            self.assertNotIn("lora", self.mounted_config(calls))
+            calls = self.launch(model=model, RADIANCE_ABLATION="1", RADIANCE_DESKTOP="1")
+            self.assertRegex(calls, r"podman run -d .*/ablation/glimmer-1\.5-30b-lora-\w+:/models/edited:ro")
+            config = self.mounted_config(calls)
+            self.assertIn('    lora: ["edited=/models/edited"]\n', config)
+            self.assertIn("max-num-batched-tokens: 256", config)
+        self.assertIn(f"podman rm -f {2:064d}", self.launch(model=model, RADIANCE_ABLATION="1", VARIANT="other", ok=False))
+        adapter, = (self.root / "models/ablation").glob("*/adapter_model.safetensors")
+        adapter.write_text("damaged")
+        for model, value in (("radiance-glimmer", "1"), ("radiance-breadchonk", "1"), ("radiance-iq4r", "1"), ("radiance-glimmer", "2")):
+            self.assertNotIn("podman rm", self.launch(model=model, RADIANCE_ABLATION=value, ok=False))
 
     def test_download_and_cached_launch(self):
         for model in self.files:
