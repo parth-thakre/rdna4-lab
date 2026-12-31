@@ -28,7 +28,8 @@ jobs:
           source container/image.sh
           git fetch --depth=1 origin "$IMAGE_COMMIT"
           .github/scripts/check_image.sh
-          if [ -n "$IMAGE_COMMIT_GFX1200" ]; then
+          if [ -n "$IMAGE_COMMIT_GFX1200$IMAGE_DIGEST_GFX1200" ]; then
+            : "${IMAGE_COMMIT_GFX1200:?}" "${IMAGE_DIGEST_GFX1200:?}"
             git fetch --depth=1 origin "$IMAGE_COMMIT_GFX1200"
             .github/scripts/check_image.sh "$IMAGE_COMMIT_GFX1200"
           fi

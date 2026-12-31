@@ -81,7 +81,8 @@ class Diagnostics:
             add("gpu_present", "fail", "No AMD graphics card found", "RDNA4 Lab needs an RX 9070, RX 9070 XT or 16 GB RX 9060 XT.")
         if gpu["found"]:
             ok = gpu["supported"]
-            add("gpu_supported", "pass" if ok else "fail", "Graphics card is supported" if ok else "Graphics card isn't supported", gpu["gfx"] or "Unknown type")
+            add("gpu_supported", "pass" if ok else "fail", "Graphics card is supported" if ok else "Graphics card isn't supported",
+                (gpu["gfx"] or "Unknown type") + ("" if ok or gpu["gfx"] != "gfx1200" else ", needs 16 GB of VRAM"))
 
         kfd, dri = models.system.dev / "kfd", models.system.dev / "dri"
         have = kfd.exists() and any(dri.glob("renderD*"))
