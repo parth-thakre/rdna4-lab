@@ -17,6 +17,7 @@ The detail behind the main [`README.md`](../README.md): how each profile and pat
 - [Results](#results)
   - [NemoChonk-Nano-95B-A7B v1.7.6+ prefill & vision (2026-12-25)](#nemochonk-nano-95b-a7b-v176-prefill--vision-2026-12-25)
   - [Matched 95B prefill (2026-12-26)](#matched-95b-prefill-2026-12-26)
+  - [Radiance patches through Wave 5 (2026-12-31)](#radiance-patches-through-wave-5-2026-12-31)
   - [Radiance Wave 3 (2026-12-26)](#radiance-wave-3-2026-12-26)
   - [Radiance 2.13.0 on Glimmer and Breadchonk (2026-12-26)](#radiance-2130-on-glimmer-and-breadchonk-2026-12-26)
   - [Radiance 2.13.0 on Qwen4 (2026-12-26)](#radiance-2130-on-qwen4-2026-12-26)
@@ -426,6 +427,31 @@ patch in recipe revision `0c0b69d`. The EXL3 test used the host build.
 The patched control is a measurement only. It swaps the container image under
 the stock configuration, so differences include the local build environment and runtime
 libraries as well as the Wave 3 source changes.
+
+### Radiance patches through Wave 5 (2026-12-31)
+
+Breadchonk v3 with the Desktop preset (256k i6r, one slot, 21 GiB expert pool) on the published Wave 3 image and
+on a local build of [`release.Containerfile`](../container/wave3/release.Containerfile) with
+[bernardolsp's newer patches](https://github.com/bernardolsp/rx-9070-xt-local-ai/tree/6d0880f99a069c176cd03522fb6fced9c300dd45/patches).
+RX 9070 XT, Ryzen 7 9700X, 32 GB DDR5, Fedora 45, rootless Podman, temperature zero. The desktop held about 1.1 GiB of
+VRAM and the launcher's 2 GiB budget applied. Rates are tokens per second.
+
+| Image | Batch | Loads | Low | Direct | Prose | 35k prompt | Decode after it |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Published Wave 3 | 1,024 | 2 | 124 | 141–144 | 91 | 2,817 | 80–82 |
+| Published Wave 3 | 2,048 | 1 | 122 | 144 | 90 | 4,068 | 82–85 |
+| Through Wave 5 | 1,024 | 2 | 134 | 151 | 95–96 | 2,816 | 95–109 |
+| Through Wave 5 | 2,048 | 1 | 134 | 151 | 96 | 4,073 | 99–112 |
+
+- **The patches raised decode** by about 8% on Low, 5–7% on Direct and 5% on prose, and by 18–32% after the long prompt.
+  The four answer hashes compared per load were identical across every row.
+- **The larger batch raised prefill by 44%** on both images. Decode and the VRAM peak barely moved.
+- `heat-decay: 0.90` made no clear difference. Adding `copyless-residents` measured 159 on Direct and 101 on prose in one load.
+- Batches of 3,072 and the automatic size ran out of memory here.
+- **Pause the KDE file indexer first.** With it holding 1.8 GiB of RAM, the same preset took 131 s to load instead of 10 s and decoded at about 50 tok/s.
+
+Low and Direct use the [quick-speed prompts](quick-speed.md#method), two passes per load. The 35,386-token prompt combines code and
+documentation from this repository. We did not test Full GPU at 512k, vision, Glimmer or answer quality. See the [raw runs](radiance/wave5-desktop.jsonl).
 
 ### Radiance Wave 3 (2026-12-26)
 
