@@ -572,7 +572,7 @@ def write_private(path: Path, text: str, mode: int) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(prog="exl3-companion", description="Run local models on an RX 9070 or RX 9070 XT.")
+    p = argparse.ArgumentParser(prog="exl3-companion", description="Run local models on an RX 9070, RX 9070 XT or 16 GB RX 9060 XT.")
     p.add_argument("--version", action="version", version=own_version())
     sub = p.add_subparsers(dest="command", required=True, metavar="COMMAND")
     c = sub.add_parser("open", help="start RDNA4 Lab if needed and open its page")

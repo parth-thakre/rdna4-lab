@@ -1,6 +1,6 @@
 #!/bin/bash
 # Serve NemoChonk-Nano-95B-A7B, Qwen4-35B-A3B, Qwen3.8-27B, Inkling 2 Mini or Muse-Glimmer-1.5-30B with
-# this recipe's container on any Linux with an RX 9070 / 9070 XT.
+# this recipe's container on any Linux with an RX 9070 / 9070 XT or a 16 GB RX 9060 XT.
 # Needs Docker or Podman and the amdgpu kernel driver (in every current distro kernel), not ROCm or Python.
 #
 #   container/run.sh                  Muse-Glimmer 1.5 30B Desktop headroom (3.0 bpw, 128k, 2 slots).
@@ -51,6 +51,23 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 source "$ROOT/container/image.sh"
+# The chip of the RDNA4 card, from the kernel: gfx1201 (RX 9070 / 9070 XT) or gfx1200 (RX 9060 XT). Each has its own
+# image. Set RDNA4_GFX to download for another machine.
+GFX=${RDNA4_GFX:-}
+if [ -z "$GFX" ]; then
+    GFX=gfx1201
+    for p in /sys/class/kfd/kfd/topology/nodes/*/properties; do
+        case $(awk '$1 == "gfx_target_version" {print $2}' "$p" 2>/dev/null) in
+            120000) GFX=gfx1200; break ;;
+            120001) break ;;
+        esac
+    done
+fi
+case $GFX in
+    gfx1201) ;;
+    gfx1200) IMAGE_DIGEST=$IMAGE_DIGEST_GFX1200 ;;
+    *) echo "run.sh: RDNA4_GFX should be gfx1201 (RX 9070 / 9070 XT) or gfx1200 (RX 9060 XT), not $GFX" >&2; exit 2 ;;
+esac
 MODELS=${MODELS:-${XDG_CACHE_HOME:-$HOME/.cache}/exl3-rdna4/models}
 PORT=${PORT:-8096}
 # With no model selected, use the Library's Desktop headroom preset.
@@ -169,6 +186,7 @@ if $radiance; then
     CTX=
     source "$ROOT/container/radiance.sh"
 else
+    [ -n "${IMAGE:-$IMAGE_DIGEST}" ] || bad "there is no published $GFX image yet; set IMAGE to a local build (container/README.md)"
     IMAGE=${IMAGE:-$IMAGE_REPO@$IMAGE_DIGEST}
 fi
 if [ "$MODEL" != qwen4 ]; then
@@ -326,13 +344,16 @@ need_own_access() {
 
 gpu_args=(--device /dev/kfd --device /dev/dri)
 # ROCm numbers the GPUs in the kernel's KFD order, which can put an AMD CPU's integrated GPU first; pin the container to
-# the RDNA4 card (gfx1200 / gfx1201; the image is built for gfx1201) by its UUID. The container still needs every render node: ROCm finds no GPU
+# the RDNA4 card (gfx1200 / gfx1201) by its UUID. The container still needs every render node: ROCm finds no GPU
 # at all when one in the topology has none.
 if $serving; then  # a download needs no GPU, and without the driver there is nothing to read here
     rdna_minor=
     for p in /sys/class/kfd/kfd/topology/nodes/*/properties; do
         [[ $(awk '$1 == "gfx_target_version" {print $2}' "$p") =~ ^12000[01]$ ]] || continue
         rdna_minor=$(awk '$1 == "drm_render_minor" {print $2}' "$p")
+        # The RX 9060 XT also comes with 8 GB, which holds none of these models
+        vram=$(cat "/sys/class/drm/renderD$rdna_minor/device/mem_info_vram_total" 2>/dev/null) || vram=
+        [[ ! $vram =~ ^[0-9]+$ ]] || (( vram >= 15 << 30 )) || die "this card has $((vram >> 20)) MiB of VRAM; these models need a 16 GB card"
         u=$(awk '$1 == "unique_id" {print $2}' "$p")
         [[ $u =~ ^[0-9]+$ && $u != 0 ]] && gpu_args+=(-e "ROCR_VISIBLE_DEVICES=$(printf 'GPU-%016x' "$u")")
         break

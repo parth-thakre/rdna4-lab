@@ -653,6 +653,7 @@ GPU_NAMES: Dict[Tuple[str, Optional[str]], str] = {
     ("0x7550", "0xc2"): "Radeon RX 9070 GRE",
     ("0x7550", "0xc3"): "Radeon RX 9070",
     ("0x7550", None): "Radeon RX 9070 XT",
+    ("0x7590", None): "Radeon RX 9060 XT",
 }
 
 

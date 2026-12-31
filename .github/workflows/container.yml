@@ -10,6 +10,11 @@ on:
         type: choice
         options: [exl3-rdna4, radiance-wave3]
         default: exl3-rdna4
+      gfx:
+        description: gfx1201 is the RX 9070 / 9070 XT, gfx1200 the RX 9060 XT
+        type: choice
+        options: [gfx1201, gfx1200]
+        default: gfx1201
 permissions:
   contents: read
   packages: write
@@ -42,9 +47,10 @@ jobs:
             RECIPE_URL=https://github.com/${{ github.repository }}
             RECIPE_COMMIT=${{ github.sha }}
             MAX_JOBS=2
+            GFX=${{ inputs.gfx }}
           push: true
           provenance: mode=max
-          tags: ghcr.io/${{ github.repository_owner }}/exl3-rdna4:${{ github.sha }}
+          tags: ghcr.io/${{ github.repository_owner }}/exl3-rdna4:${{ github.sha }}${{ inputs.gfx != 'gfx1201' && format('-{0}', inputs.gfx) || '' }}
       - uses: actions/attest-build-provenance@v2
         with:
           subject-name: ghcr.io/${{ github.repository_owner }}/exl3-rdna4
@@ -62,7 +68,7 @@ jobs:
     env:
       IMAGE: ghcr.io/${{ github.repository_owner }}/radiance-wave3
       # Unique to this run: a rebuild may hold other package versions and must not replace the sources of an older image
-      TAG: ${{ github.sha }}-${{ github.run_id }}.${{ github.run_attempt }}
+      TAG: ${{ github.sha }}-${{ inputs.gfx }}-${{ github.run_id }}.${{ github.run_attempt }}
     steps:
       - name: Free runner disk
         run: |
@@ -93,6 +99,7 @@ jobs:
             REPOSITORY=${{ env.IMAGE }}
             TAG=${{ env.TAG }}
             JOBS=3
+            GFX=${{ inputs.gfx }}
           push: true
           tags: ${{ env.IMAGE }}:${{ env.TAG }}-sources
       - id: build

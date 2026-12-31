@@ -78,7 +78,7 @@ class Diagnostics:
         if gpu["found"]:
             add("gpu_present", "pass", "Graphics card found", gpu["name"])
         else:
-            add("gpu_present", "fail", "No AMD graphics card found", "RDNA4 Lab needs an RX 9070 or RX 9070 XT.")
+            add("gpu_present", "fail", "No AMD graphics card found", "RDNA4 Lab needs an RX 9070, RX 9070 XT or 16 GB RX 9060 XT.")
         if gpu["found"]:
             ok = gpu["supported"]
             add("gpu_supported", "pass" if ok else "fail", "Graphics card is supported" if ok else "Graphics card isn't supported", gpu["gfx"] or "Unknown type")
