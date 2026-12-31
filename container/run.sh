@@ -20,6 +20,7 @@
 #   MODEL=glimmer CTX=full container/run.sh      dedicated GPU (320k, or 256k with MODEL=glimmer35)
 #   MODEL=glimmer CTX=headroom container/run.sh  leave VRAM free (192k, or 96k with MODEL=glimmer35)
 #   MODEL=glimmer EXL3_ABLATION=1 container/run.sh  apply the shared 7 MB edit (also glimmer35)
+#   MODEL=radiance-glimmer RADIANCE_ABLATION=1 container/run.sh  add the same edit as a second model name, :edited
 #   container/run.sh download         only download the image and the selected model; nothing is started or replaced
 #   container/run.sh logs             follow the server log
 #   container/run.sh stop
@@ -171,6 +172,12 @@ case ${RADIANCE_CONTROL_VECTOR:-0} in
     1) [[ $MODEL == radiance-iq4r || $MODEL == radiance-iq3r ]] ||
         bad "RADIANCE_CONTROL_VECTOR requires Radiance Qwen4 IQ4R or IQ3R" ;;
     *) bad "RADIANCE_CONTROL_VECTOR should be 0 or 1" ;;
+esac
+case ${RADIANCE_ABLATION:-0} in
+    0) ;;
+    1) [[ $MODEL == radiance-glimmer || $MODEL == radiance-glimmer-wave3 ]] ||
+        bad "RADIANCE_ABLATION requires Radiance Glimmer" ;;
+    *) bad "RADIANCE_ABLATION should be 0 or 1" ;;
 esac
 live=false
 for setting in EXL3_ABLATION EXL3_LIVE_ABLATION; do
@@ -672,7 +679,7 @@ for _ in $(seq 1 "$polls"); do
             cards=$(curl -sf -m 5 "http://127.0.0.1:$PORT/v1/models") || die "couldn't query Radiance models"
             grep -Eq "\"id\"[[:space:]]*:[[:space:]]*\"$want\"" <<<"$cards" ||
                 die "Radiance did not load $want; see: $0 logs"
-            if [[ ${RADIANCE_CONTROL_VECTOR:-0} == 1 ]]; then
+            if [[ ${RADIANCE_CONTROL_VECTOR:-0} == 1 || ${RADIANCE_ABLATION:-0} == 1 ]]; then
                 if ! grep -Eq "\"id\"[[:space:]]*:[[:space:]]*\"$want:edited\"" <<<"$cards"; then
                     [[ $server_id =~ ^[0-9a-f]{64}$ ]] && "$CT" rm -f "$server_id" >/dev/null
                     die "Radiance did not register $want:edited"

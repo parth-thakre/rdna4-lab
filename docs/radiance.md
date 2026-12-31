@@ -70,7 +70,15 @@ Both IQ4R and IQ3R can load a local Qwen4 control vector. Put a compatible `cont
 MODEL=radiance-iq4r RADIANCE_CONTROL_VECTOR=1 container/run.sh
 ```
 
-In RDNA4 Lab, choose **Start with vector**. Connected clients can select `exl3-local` for stock or `qwen4-35b-a3b:edited` for projection. Choose **Restart without vector** to unload the profile. Keep using `qwen4-35b-a3b` for stock requests. Select `qwen4-35b-a3b:edited` or send `"control_vector": true` on an individual chat request to project the residuals. No reload is needed between requests. Omit the launch flag to start without loading a vector. Only these two Radiance recipes expose the option. Glimmer's EXL3 edit targets different layers and cannot be loaded here.
+In RDNA4 Lab, choose **Start with vector**. Connected clients can select `exl3-local` for stock or `qwen4-35b-a3b:edited` for projection. Choose **Restart without vector** to unload the profile. Keep using `qwen4-35b-a3b` for stock requests. Select `qwen4-35b-a3b:edited` or send `"control_vector": true` on an individual chat request to project the residuals. No reload is needed between requests. Omit the launch flag to start without loading a vector. Only these two Radiance recipes expose the option.
+
+## Glimmer ablation
+
+```bash
+MODEL=radiance-glimmer RADIANCE_ABLATION=1 container/run.sh
+```
+
+This works for both Radiance Glimmer recipes. The first launch downloads a [7.8 MB LoRA](https://huggingface.co/grumd0/Muse-Glimmer-1.5-30B-NVFP4-OpenUncensored-LoRA/tree/4479d318f7950b5dd4d5233c4840a7b7fd1aef34) by grumd0 and checks its SHA-256. It applies the same [OpenUncensored edit](glimmer.md#runtime-ablation) as EXL3. Select the model name ending in `:edited` for the edit, or the usual name for stock. Switching needs no reload. On Glimmer Wave 3 Desktop, stock requests ran as fast as without it. The LoRA was made from Meta's NVFP4 weights and these recipes use the Coder393 fine-tune, so results can differ slightly. The app has no button for it yet.
 
 ## Wave 3
 
@@ -91,8 +99,7 @@ To switch back, drop `-wave3` from the selector. The original image remains avai
 - [Glimmer](../container/wave3/glimmer.yaml) has two slots sharing one cache. Use one request
   for the full context. Full GPU uses 512-token batches. Desktop uses 256 for both Glimmer recipes.
 - [Breadchonk](../container/wave3/breadchonk.yaml) has one slot, adaptive MTP and an expert
-  pool of 19.5 GiB in system RAM (21 GiB on Desktop). Close memory-heavy apps before launching on 32 GB RAM. Each image encode
-  reads the 3.11 GiB Pixtral encoder from disk, then releases its RAM. Expect some swapping.
+  pool of 19.5 GiB in system RAM (21 GiB on Desktop). Close memory-heavy apps (and pause the KDE file indexer) before launching on 32 GB RAM; a 256k Desktop start is safest with about 26.5 GB of available RAM. Each image reads the 3.11 GiB vision encoder into RAM, so Desktop needs about 3.75 GiB free after loading to accept an image and cannot guarantee images on 32 GB. If RAM is short, Radiance refuses that image request with an error instead of exhausting system memory while text chat keeps working; close other programs and try again.
 
 ### What the image includes
 
@@ -106,17 +113,17 @@ gh attestation verify "oci://$WAVE3_REPO@$WAVE3_DIGEST" --repo parth-thakre/rdna
 ```
 
 It holds the engine, the two model architectures these recipes use, and their runtime libraries.
-Model files and vectors stay separate. The [source script](../container/wave3/source.sh) checks the
-public Radiance v2.13.0 commit, the SHA-256 of bernardolsp's turbo, rotated KV and
-[combined Wave 3 patch](https://github.com/bernardolsp/rx-9070-xt-local-ai/tree/03840be3f9251ea748aa7364571e002e75490744/patches/radiance-wave3),
-and the final Git tree. That project's base also used Radiance PRs #1552, #1561 and #1685.
-They are absent from the public tag used here. The script adjusts two patch contexts
-and skips the CPU-tail trellis test because its API is missing. Breadchonk runs with
-`RADIANCE_CPU_TAIL=0` and omits the unavailable `checkpoint-inside` option.
+Model files and vectors stay separate. The [source script](../container/wave3/source.sh) starts from the
+public Radiance v2.13.0 commit and applies bernardolsp's
+[patches through Wave 5](https://github.com/bernardolsp/rx-9070-xt-local-ai/tree/6d0880f99a069c176cd03522fb6fced9c300dd45/patches)
+in the author's order. It checks each file's SHA-256 and the final Git tree. The recipes keep their Wave 3
+names. The script also updates the stored Qwen4 graph hashes in one test, which Radiance PR #1866 changes on
+a single card. Breadchonk runs with `RADIANCE_CPU_TAIL=0`.
+See [what the newer patches changed](../notes/measurements.md#radiance-patches-through-wave-5-2026-12-31).
 
 **Licenses.** Radiance and the bundled pull requests are Apache-2.0. bernardolsp
 [licensed the patches](https://github.com/bernardolsp/rx-9070-xt-local-ai/issues/3#issuecomment-8190886917)
-under MIT-0 or Apache-2.0, including the commit we pin, and agreed to prebuilt binaries. FFmpeg is
+under MIT-0 or Apache-2.0 and agreed to prebuilt binaries. The [file list](https://github.com/bernardolsp/rx-9070-xt-local-ai/blob/6d0880f99a069c176cd03522fb6fced9c300dd45/patches/README.md#3-license-and-provenance) gives the origin of each patch. FFmpeg is
 built without its GPL parts, under LGPL 2.1 or later. `/usr/share/doc/THIRD-PARTY` in the image lists
 every component with its license and credits. The FFmpeg and Ubuntu library sources are published beside
 the image, at the digest `WAVE3_SOURCES` in [`version.sh`](../container/wave3/version.sh). Radiance's server also contains prompt text from
@@ -135,7 +142,7 @@ development tools, Clang, GCC, CMake, Ninja, Git, curl, pkg-config and FFmpeg de
 files. If only RPM Fusion's `ffmpeg-libs` is installed, the script downloads the matching
 `ffmpeg-devel` RPM with DNF and extracts it with rpm2cpio and cpio into a temporary directory.
 It installs no packages. Set `JOBS` to change the default eight build jobs. The build runs
-seven host test suites. Set `GPU_TEST=1` to also run four kernel checks with a free RX 9070 XT
+twelve host test suites. Set `GPU_TEST=1` to also run four kernel checks with a free RX 9070 XT
 selected via `HIP_VISIBLE_DEVICES`.
 
 ```bash

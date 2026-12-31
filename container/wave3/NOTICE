@@ -8,24 +8,32 @@ notices and bundled components' licenses are in /opt/radiance/share/doc/radiance
 there lists every file changed since commit fdf733d9307ee462d1ac270973b7b7c18fde8609.
 
 The changes come from https://github.com/bernardolsp/rx-9070-xt-local-ai at commit
-03840be3f9251ea748aa7364571e002e75490744. The author's own work is offered under MIT-0 or Apache-2.0
-and is used here under Apache-2.0, as confirmed for this commit and for prebuilt binaries in
+6d0880f99a069c176cd03522fb6fced9c300dd45, the patches it calls Waves 1 to 5. The author's own work is
+offered under MIT-0 or Apache-2.0 and is used here under Apache-2.0. The upstream pull requests it bundles
+stay under Radiance's Apache License 2.0. patches/README.md in that repository lists the origin and license
+of each file. The author agreed to prebuilt binaries in
 https://github.com/bernardolsp/rx-9070-xt-local-ai/issues/3#issuecomment-8190886917.
-The upstream pull requests it bundles stay under Radiance's Apache License 2.0. RDNA4 Lab adjusted
-context lines in the patch and left out one test. container/wave3/source.sh in
-https://github.com/parth-thakre/rdna4-lab reproduces the exact source.
+container/wave3/source.sh in https://github.com/parth-thakre/rdna4-lab reproduces the exact source.
+RDNA4 Lab's own changes, in core/engine_load.cpp and core/engine_mm.cpp, lower the RAM used while loading,
+refuse an image when there is too little RAM for the encoder, and send fixed error text instead of a freed
+message when loading the encoder fails.
 
   bernardolsp      Glimmer turbo and rotated KV patches, checkpoint aging, NemoChonk rotated KV,
-                   decode fusions, prefill work and Quest V2.1
-  ErikBAndersen    Radiance pull requests 1657, 1743, 1745, 1767, 1781 and 1782
+                   decode fusions, prefill work, Quest V2.1, NoPE scaling, dotted LoRA targets and the rebases
+  ErikBAndersen    Radiance pull requests 1561, 1657, 1743, 1745 (replaced by 1804), 1767, 1781, 1782,
+                   1783, 1790, 1804, 1821, 1823, 1847, 1852, 1859, 1866, 1892 and 1914
   gostar, TP4-Lab  1796, 1798 and 1799
-  rescbr           1749
-  meeow            1752
+  Hermsi1337       1730, 1868 and 1902, and the report behind 1902 (1901)
+  rescbr           1749 and 1807
+  meeow            1685 and 1752
+  davetha          1900
   demilenos        1675
+  eniga            1881
   gregnetau        1673
-  Hermsi1337       1730
-  Sergey7210       1751
   Hero422          1761
+  NeuralNotwerk    1699
+  Sergey7210       1751
+  KilluaHatake     the block_sum fix for LLVM 24
   rexnode          the report behind the checkpoint aging fix (1656)
 
 One part has a commercial-use limit. Radiance's server contains prompt text from Liquid AI's d1 under the
