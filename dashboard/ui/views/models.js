@@ -208,7 +208,7 @@ export function models(s) {
       <div class="actions">${mutate('stop','Stop')}${mutate('resume','Resume ' + modelName(held),'','primary')}</div></section>` : ''}
     ${s.active?.error ? '<p class="notice">' + esc(s.active.error.message || s.active.error) + '</p>' : ''}
     ${changed ? `<p class="mode-change">Previewing ${esc(modes[s.mode])}. ${esc(modelName(running[0]))} is still running in ${esc(modes[s.active.mode])}.</p>` : ''}
-    ${s.system.gpu.gfx === 'gfx1200' ? '<p class="spec">Speeds are from an RX 9070 XT. Yours will be slower.</p>' : ''}
+    ${s.system.gpu.gfx === 'gfx1200' ? '<p class="mode-change">Speeds are from an RX 9070 XT. Yours will be slower.</p>' : ''}
     ${section('Running', running, false)}
     ${section('Downloaded', other.filter(m => m.downloaded))}
     ${section('Available to download', other.filter(m => !m.downloaded))}`;

@@ -1,6 +1,6 @@
 # Run your first model with RDNA4 Lab
 
-You'll need x86-64 Linux, Docker or Podman, and a working AMD GPU driver. We tested the RX 9070 XT. The RX 9070 shares its architecture. Check the [hardware requirements](../container/README.md#host-requirements) for driver support and system memory.
+You'll need x86-64 Linux, Docker or Podman, and a working AMD GPU driver. We tested the RX 9070 XT. The RX 9070 shares its architecture. The 16 GB RX 9060 XT works the same way in the app, which picks the images built for it, but nobody has reported results from a real one yet. It’s slower than the speeds shown. The 8 GB version is too small. Check the [hardware requirements](../container/README.md#host-requirements) for driver support and system memory.
 
 ## Install the app
 
