@@ -99,8 +99,7 @@ To switch back, drop `-wave3` from the selector. The original image remains avai
 - [Glimmer](../container/wave3/glimmer.yaml) has two slots sharing one cache. Use one request
   for the full context. Full GPU uses 512-token batches. Desktop uses 256 for both Glimmer recipes.
 - [Breadchonk](../container/wave3/breadchonk.yaml) has one slot, adaptive MTP and an expert
-  pool of 19.5 GiB in system RAM (21 GiB on Desktop). Close memory-heavy apps before launching on 32 GB RAM. Each image encode
-  reads the 3.11 GiB Pixtral encoder from disk, then releases its RAM. Expect some swapping.
+  pool of 19.5 GiB in system RAM (21 GiB on Desktop). Close memory-heavy apps (and pause the KDE file indexer) before launching on 32 GB RAM; a 256k Desktop start is safest with about 26.5 GB of available RAM. Each image reads the 3.11 GiB vision encoder into RAM, so Desktop needs about 3.75 GiB free after loading to accept an image and cannot guarantee images on 32 GB. If RAM is short, Radiance refuses that image request with an error instead of exhausting system memory while text chat keeps working; close other programs and try again.
 
 ### What the image includes
 

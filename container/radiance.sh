@@ -157,7 +157,9 @@ prepare_radiance() {
         if [[ $rad_weights == radiance-glimmer ]]; then
             edits+=(-e 's/^    max-num-batched-tokens: .*/    max-num-batched-tokens: 256/')
         elif [[ $MODEL == radiance-breadchonk-wave3 ]]; then
-            edits+=(-e 's/^    host-pool-mib: .*/    host-pool-mib: 21504/'
+            # An image needs its 3.11 GiB encoder plus this much free RAM, or Radiance refuses it.
+            edits+=(-e 's/^  host-headroom-mib: .*/  host-headroom-mib: 640/'
+                    -e 's/^    host-pool-mib: .*/    host-pool-mib: 21504/'
                     -e 's/^    max-num-batched-tokens: .*/    max-num-batched-tokens: 2048/'
                     -e 's/^    placement: expert_tiered$/&\n    copyless-residents: true\n    heat-decay: 0.90/')
         fi

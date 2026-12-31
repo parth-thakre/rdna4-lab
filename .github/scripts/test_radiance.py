@@ -274,6 +274,7 @@ class RadianceTest(unittest.TestCase):
                     self.assertIn("max-num-batched-tokens: 256", config)
                 if model == "radiance-breadchonk-wave3":
                     self.assertIn("host-pool-mib: 21504", config)
+                    self.assertIn("  host-headroom-mib: 640\n", config)
                     self.assertIn("max-num-batched-tokens: 2048", config)
                     self.assertIn("    copyless-residents: true\n    heat-decay: 0.90\n", config)
                 self.assertIn(f"max-model-len: {limit}", config)
