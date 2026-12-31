@@ -1,0 +1,44 @@
+{"model": "Breadchonk v3", "task": "T5", "seed": 0, "passed": 25, "of": 26, "tokens": 9151, "wall": 84.0, "finish": "stop"}
+{"model": "Breadchonk v3", "task": "T6", "seed": 0, "passed": 17, "of": 17, "tokens": 2712, "wall": 25.5, "finish": "stop"}
+{"model": "Breadchonk v3", "task": "T5", "seed": 1, "passed": 26, "of": 26, "tokens": 9112, "wall": 79.2, "finish": "stop"}
+{"model": "Breadchonk v3", "task": "T6", "seed": 1, "passed": 17, "of": 17, "tokens": 2658, "wall": 23.5, "finish": "stop"}
+{"model": "Breadchonk v3", "task": "T5", "seed": 2, "passed": 25, "of": 26, "tokens": 9039, "wall": 82.6, "finish": "stop"}
+{"model": "Breadchonk v3", "task": "T6", "seed": 2, "passed": 17, "of": 17, "tokens": 2577, "wall": 22.7, "finish": "stop"}
+{"model": "Breadchonk v5", "task": "T5", "seed": 0, "passed": 24, "of": 26, "tokens": 8612, "wall": 78.9, "finish": "stop"}
+{"model": "Breadchonk v5", "task": "T6", "seed": 0, "passed": 17, "of": 17, "tokens": 2637, "wall": 23.9, "finish": "stop"}
+{"model": "Breadchonk v5", "task": "T5", "seed": 1, "passed": 23, "of": 26, "tokens": 9589, "wall": 81.7, "finish": "stop"}
+{"model": "Breadchonk v5", "task": "T6", "seed": 1, "passed": 17, "of": 17, "tokens": 2649, "wall": 23.0, "finish": "stop"}
+{"model": "Breadchonk v5", "task": "T5", "seed": 2, "passed": 26, "of": 26, "tokens": 9161, "wall": 82.5, "finish": "stop"}
+{"model": "Breadchonk v5", "task": "T6", "seed": 2, "passed": 17, "of": 17, "tokens": 3216, "wall": 29.6, "finish": "stop"}
+{"model": "Breadchonk v5", "task": "T5", "seed": 3, "passed": 17, "of": 26, "tokens": 9463, "wall": 83.4, "finish": "stop"}
+{"model": "Breadchonk v5", "task": "T6", "seed": 3, "passed": 17, "of": 17, "tokens": 2659, "wall": 24.6, "finish": "stop"}
+{"model": "Breadchonk v5", "task": "T5", "seed": 4, "passed": 24, "of": 26, "tokens": 9140, "wall": 81.6, "finish": "stop"}
+{"model": "Breadchonk v5", "task": "T6", "seed": 4, "passed": 17, "of": 17, "tokens": 2660, "wall": 23.1, "finish": "stop"}
+{"model": "Breadchonk v5", "task": "T5", "seed": 5, "passed": 0, "of": 26, "tokens": 32768, "wall": 140.4, "finish": "length"}
+{"model": "Breadchonk v5", "task": "T6", "seed": 5, "passed": 17, "of": 17, "tokens": 2708, "wall": 24.5, "finish": "stop"}
+{"model": "Breadchonk v3", "effort": "low", "task": "T5", "seed": 3, "passed": 21, "of": 26, "tokens": 8891, "wall": 82.6, "finish": "stop"}
+{"model": "Breadchonk v3", "effort": "low", "task": "T6", "seed": 3, "passed": 17, "of": 17, "tokens": 2668, "wall": 24.6, "finish": "stop"}
+{"model": "Breadchonk v3", "effort": "low", "task": "T5", "seed": 4, "passed": 24, "of": 26, "tokens": 8291, "wall": 75.1, "finish": "stop"}
+{"model": "Breadchonk v3", "effort": "low", "task": "T6", "seed": 4, "passed": 17, "of": 17, "tokens": 2868, "wall": 25.9, "finish": "stop"}
+{"model": "Breadchonk v3", "effort": "low", "task": "T5", "seed": 5, "passed": 25, "of": 26, "tokens": 9338, "wall": 82.8, "finish": "stop"}
+{"model": "Breadchonk v3", "effort": "low", "task": "T6", "seed": 5, "passed": 17, "of": 17, "tokens": 2851, "wall": 25.8, "finish": "stop"}
+{"model": "Breadchonk v3", "effort": "low", "task": "T5", "seed": 6, "passed": 25, "of": 26, "tokens": 9065, "wall": 82.0, "finish": "stop"}
+{"model": "Breadchonk v3", "effort": "low", "task": "T6", "seed": 6, "passed": 17, "of": 17, "tokens": 3156, "wall": 29.4, "finish": "stop"}
+{"model": "Breadchonk v3", "effort": "low", "task": "T5", "seed": 7, "passed": 23, "of": 26, "tokens": 9011, "wall": 84.8, "finish": "stop"}
+{"model": "Breadchonk v3", "effort": "low", "task": "T6", "seed": 7, "passed": 17, "of": 17, "tokens": 2863, "wall": 26.1, "finish": "stop"}
+{"model": "Breadchonk v3", "effort": "low", "task": "T5", "seed": 8, "passed": 24, "of": 26, "tokens": 9099, "wall": 83.0, "finish": "stop"}
+{"model": "Breadchonk v3", "effort": "low", "task": "T6", "seed": 8, "passed": 17, "of": 17, "tokens": 2779, "wall": 25.0, "finish": "stop"}
+{"model": "Breadchonk v5", "effort": "low", "task": "T5", "seed": 6, "passed": 16, "of": 26, "tokens": 7941, "wall": 71.9, "finish": "stop"}
+{"model": "Breadchonk v5", "effort": "low", "task": "T6", "seed": 6, "passed": 17, "of": 17, "tokens": 2570, "wall": 23.7, "finish": "stop"}
+{"model": "Breadchonk v5", "effort": "low", "task": "T5", "seed": 7, "passed": 24, "of": 26, "tokens": 8483, "wall": 75.9, "finish": "stop"}
+{"model": "Breadchonk v5", "effort": "low", "task": "T6", "seed": 7, "passed": 17, "of": 17, "tokens": 2807, "wall": 24.8, "finish": "stop"}
+{"model": "Breadchonk v5", "effort": "low", "task": "T5", "seed": 8, "passed": 24, "of": 26, "tokens": 6152, "wall": 55.5, "finish": "stop"}
+{"model": "Breadchonk v5", "effort": "low", "task": "T6", "seed": 8, "passed": 17, "of": 17, "tokens": 2489, "wall": 21.5, "finish": "stop"}
+{"model": "Breadchonk v3", "effort": "high", "task": "T5", "seed": 0, "passed": 0, "of": 26, "tokens": 32768, "wall": 309.7, "finish": "length"}
+{"model": "Breadchonk v3", "effort": "high", "task": "T5", "seed": 1, "passed": 0, "of": 26, "tokens": 32768, "wall": 303.3, "finish": "length"}
+{"model": "Breadchonk v3", "effort": "high", "task": "T5", "seed": 2, "passed": 0, "of": 26, "tokens": 32768, "wall": 318.8, "finish": "length"}
+{"model": "Breadchonk v3", "effort": "high", "task": "T5", "seed": 3, "passed": 0, "of": 26, "tokens": 32768, "wall": 320.3, "finish": "length"}
+{"model": "Breadchonk v5", "effort": "high", "task": "T5", "seed": 0, "passed": 0, "of": 26, "tokens": 32768, "wall": 305.6, "finish": "length"}
+{"model": "Breadchonk v5", "effort": "high", "task": "T5", "seed": 1, "passed": 0, "of": 26, "tokens": 32768, "wall": 303.4, "finish": "length"}
+{"model": "Breadchonk v5", "effort": "high", "task": "T5", "seed": 2, "passed": 26, "of": 26, "tokens": 28120, "wall": 252.5, "finish": "stop"}
+{"model": "Breadchonk v5", "effort": "high", "task": "T5", "seed": 3, "passed": 24, "of": 26, "tokens": 28896, "wall": 266.9, "finish": "stop"}

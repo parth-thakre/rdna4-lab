@@ -441,17 +441,40 @@ VRAM and the launcher's 2 GiB budget applied. Rates are tokens per second.
 | Published Wave 3 | 1,024 | 2 | 124 | 141–144 | 91 | 2,817 | 80–82 |
 | Published Wave 3 | 2,048 | 1 | 122 | 144 | 90 | 4,068 | 82–85 |
 | Through Wave 5 | 1,024 | 2 | 134 | 151 | 95–96 | 2,816 | 95–109 |
-| Through Wave 5 | 2,048 | 1 | 134 | 151 | 96 | 4,073 | 99–112 |
+| Through Wave 5 | 2,048 | 2 | 134 | 150–151 | 96–97 | 4,080 | 99–112 |
+| Through Wave 5, `copyless-residents` and `heat-decay: 0.90` | 2,048 | 2 | 137–138 | 159–160 | 101–104 | 4,086 | 99–110 |
 
 - **The patches raised decode** by about 8% on Low, 5–7% on Direct and 5% on prose, and by 18–32% after the long prompt.
   The four answer hashes compared per load were identical across every row.
 - **The larger batch raised prefill by 44%** on both images. Decode and the VRAM peak barely moved.
-- `heat-decay: 0.90` made no clear difference. Adding `copyless-residents` measured 159 on Direct and 101 on prose in one load.
+- **`copyless-residents`** added about 6% on Direct (160) and prose (101–104) in both loads. `heat-decay: 0.90` alone made no clear difference. Desktop now uses the tested pair.
 - Batches of 3,072 and the automatic size ran out of memory here.
 - **Pause the KDE file indexer first.** With it holding 1.8 GiB of RAM, the same preset took 131 s to load instead of 10 s and decoded at about 50 tok/s.
+- Restarting Breadchonk two seconds after stopping it once ran the 32 GB host out of memory. Waiting for the RAM to be released avoided it.
+
+**Glimmer Wave 3** (Desktop, 128k, two loads each) gave identical answers and gained 4–5%: 165 to 172 on Low, 98 to 102 on prose, 1,577 to 1,660 on
+the 35k prompt. The patches change `reasoning_effort: none` from the xhigh prompt to the low one, so Direct rates with that setting (243 to 193) measure different answers.
+With the low prompt on both images it went from 181–248 to 189–259 per prompt. The new image caches about 2,700 fewer tokens, so the launcher keeps 64 MiB spare instead of 80.
+
+**Breadchonk v5** ([DownBoost 37G](https://huggingface.co/eumesmobernas/Breadchonk-Nano-95B-v5-DownBoost-37G-Radiance/tree/683bbfae27154c7dc44ec11e86353158eb2d50e2)) has the same
+size as v3 to the byte and needs the same memory. With the new patches and 2,048-token batches it ran 127 / 144 / 93 on Low / Direct / prose against 134 / 150 / 97 for v3.
+We sent the T5 and T6 prompts from the [OpenCode suite](opencode-eval.md) straight to each model, with temperature 0.6, top-p 0.95 and a 32,768-token cap.
+
+| Test | v3 | v5 |
+|---|---|---|
+| T5, low effort, 9 runs, of 26 | 25, 26, 25, 21, 24, 25, 25, 23, 24 (mean 24.2) | 24, 23, 26, 17, 24, 0, 16, 24, 24 (mean 19.8) |
+| T6, low effort, 9 runs, of 17 | 17 in every run | 17 in every run |
+| T5, high effort, no thinking limit, 4 runs | 0, 0, 0, 0 | 0, 0, 26, 24 |
+
+Every 0 is an answer that hit the token cap. Two tasks are too few to rank the models in general.
+
+**LoRA ablation.** Glimmer's adapter left stock answers and speed unchanged. On eight mildly borderline prompts stock refused one and the edit refused none. Both got the same
+five of six short facts right. Both Glimmer recipes ran through the launcher. Wave 3 also passed an image, a 122k-token recall test and two requests at once.
+Breadchonk's rank-3 adapter, built from the v5 file with the [author's script](https://github.com/bernardolsp/rx-9070-xt-local-ai/blob/6d0880f99a069c176cd03522fb6fced9c300dd45/LORA-GUIDE.md),
+also loaded, but stock requests fell to 95 / 97 / 65 and the 35k prompt to 2,578. We left out the guide's `checkpoint-inside: on`. Stock v5 refused none of the eight prompts. We did not add this adapter.
 
 Low and Direct use the [quick-speed prompts](quick-speed.md#method), two passes per load. The 35,386-token prompt combines code and
-documentation from this repository. We did not test Full GPU at 512k, vision, Glimmer or answer quality. See the [raw runs](radiance/wave5-desktop.jsonl).
+documentation from this repository. Breadchonk also described an image and found 3/3 codes in a 194,814-token prompt through the launcher. We did not test Full GPU at 512k. See the [raw runs](radiance/wave5-desktop.jsonl) and [coding runs](radiance/wave5-coding.jsonl).
 
 ### Radiance Wave 3 (2026-12-26)
 

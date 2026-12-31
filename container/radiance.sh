@@ -149,7 +149,7 @@ prepare_radiance() {
         rad_margin=384
         case $MODEL in
             radiance-glimmer) desktop_ctx=98304; rad_margin=96 ;;
-            radiance-glimmer-wave3) desktop_ctx=131072; rad_margin=80 ;;
+            radiance-glimmer-wave3) desktop_ctx=131072; rad_margin=64 ;;
             radiance-breadchonk) desktop_ctx=131072 ;;
         esac
         local edits=(-e "s/^    max-model-len: .*/    max-model-len: $desktop_ctx/")
@@ -157,7 +157,8 @@ prepare_radiance() {
             edits+=(-e 's/^    max-num-batched-tokens: .*/    max-num-batched-tokens: 256/')
         elif [[ $MODEL == radiance-breadchonk-wave3 ]]; then
             edits+=(-e 's/^    host-pool-mib: .*/    host-pool-mib: 21504/'
-                    -e 's/^    max-num-batched-tokens: .*/    max-num-batched-tokens: 2048/')
+                    -e 's/^    max-num-batched-tokens: .*/    max-num-batched-tokens: 2048/'
+                    -e 's/^    placement: expert_tiered$/&\n    copyless-residents: true\n    heat-decay: 0.90/')
         fi
         sed "${edits[@]}" "$config" > "$config_dir/desktop.yaml" || die "Cannot prepare the desktop config"
         config=$config_dir/desktop.yaml
@@ -184,9 +185,12 @@ prepare_radiance() {
         local adapter
         adapter=$(radiance_adapter) || die "couldn't prepare the Glimmer edit"
         model_args+=(-v "$adapter:/models/edited:ro" -e RADIANCE_ABLATION=1)
-        sed '/^    preload: true$/a\
+        # With an adapter loaded, Radiance refuses a model's aliases. It still resolves a virtual id that routes to it.
+        { sed -e '/^    aliases: /d' -e '/^    preload: true$/a\
     max-lora-rank: 1\
-    lora: ["edited=/models/edited"]' "$config" > "$config_dir/edited.yaml" || die "Cannot prepare the edited config"
+    lora: ["edited=/models/edited"]' "$config"
+          printf '  exl3-local:\n    aliases: [x]\n    pool: [%s]\n' "$rad_id"
+        } > "$config_dir/edited.yaml" || die "Cannot prepare the edited config"
         config=$config_dir/edited.yaml
     fi
     local staged

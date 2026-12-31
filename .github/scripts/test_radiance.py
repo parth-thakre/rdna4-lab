@@ -195,6 +195,9 @@ class RadianceTest(unittest.TestCase):
             self.assertRegex(calls, r"podman run -d .*/ablation/glimmer-1\.5-30b-lora-\w+:/models/edited:ro")
             config = self.mounted_config(calls)
             self.assertIn('    lora: ["edited=/models/edited"]\n', config)
+            # Radiance refuses aliases next to an adapter, so apps reach the model through a virtual id.
+            self.assertNotIn("aliases: [exl3-local", config)
+            self.assertTrue(config.endswith(f"  exl3-local:\n    aliases: [x]\n    pool: [{self.expected[model]}]\n"))
             self.assertIn("max-num-batched-tokens: 256", config)
         self.assertIn(f"podman rm -f {2:064d}", self.launch(model=model, RADIANCE_ABLATION="1", VARIANT="other", ok=False))
         adapter, = (self.root / "models/ablation").glob("*/adapter_model.safetensors")
@@ -266,13 +269,14 @@ class RadianceTest(unittest.TestCase):
                 calls = self.launch(model=model, RADIANCE_DESKTOP="1", CACHE=str(limit))
                 self.assertIn("-e RADIANCE_DESKTOP=1", calls)
                 config = self.mounted_config(calls)
-                margin = {"radiance-glimmer": 96, "radiance-glimmer-wave3": 80}.get(model, 384)
+                margin = {"radiance-glimmer": 96, "radiance-glimmer-wave3": 64}.get(model, 384)
                 self.assertIn(f"gpu-headroom-mib: {margin}\n", config)
                 if "glimmer" in model:
                     self.assertIn("max-num-batched-tokens: 256", config)
                 if model == "radiance-breadchonk-wave3":
                     self.assertIn("host-pool-mib: 21504", config)
                     self.assertIn("max-num-batched-tokens: 2048", config)
+                    self.assertIn("    copyless-residents: true\n    heat-decay: 0.90\n", config)
                 self.assertIn(f"max-model-len: {limit}", config)
                 self.assertIn("127.0.0.1:18296/metrics", calls)
         for cache in ("98303", "invalid"):
