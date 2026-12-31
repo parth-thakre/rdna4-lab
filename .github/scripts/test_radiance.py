@@ -87,6 +87,9 @@ class RadianceTest(unittest.TestCase):
             digest = hashlib.sha256(weights.encode()).hexdigest()
             source = source.replace(str(artifact["bytes"]), str(len(weights))).replace(sha, digest)
             self.files[name] = (self.root / "models" / artifact["dir"] / artifact["needs"][0], pin, digest)
+        # The Glimmer adapter files also arrive as the fake curl's payload.
+        for sha in re.findall(r"^([0-9a-f]{64}) adapter_", source, re.M):
+            source = source.replace(sha, hashlib.sha256(b"radiance-glimmer").hexdigest())
         script.write_text(source)
 
     def launch(self, action="serve", model="radiance-iq4r", *, ok=True, **env):
@@ -208,6 +211,24 @@ class RadianceTest(unittest.TestCase):
         self.assertNotIn("podman rm", self.launch(model="radiance-glimmer", RADIANCE_CONTROL_VECTOR="1", ok=False))
         self.assertIn(f"podman rm -f {2:064d}", self.launch(RADIANCE_CONTROL_VECTOR="1", VARIANT="other", ok=False))
 
+    def test_glimmer_ablation_is_explicit(self):
+        for model in ("radiance-glimmer", "radiance-glimmer-wave3"):
+            calls = self.launch(model=model)
+            self.assertNotIn("/models/edited", calls)
+            self.assertNotIn("lora", self.mounted_config(calls))
+            calls = self.launch(model=model, RADIANCE_ABLATION="1", RADIANCE_DESKTOP="1")
+            self.assertRegex(calls, r"podman run -d .*/ablation/glimmer-1\.5-30b-lora-\w+:/models/edited:ro")
+            config = self.mounted_config(calls)
+            self.assertIn('    lora: ["edited=/models/edited"]\n', config)
+            # Radiance refuses aliases next to an adapter, so apps reach the model through a virtual id.
+            self.assertNotIn("aliases: [exl3-local", config)
+            self.assertTrue(config.endswith(f"  exl3-local:\n    aliases: [x]\n    pool: [{self.expected[model]}]\n"))
+        self.assertIn(f"podman rm -f {2:064d}", self.launch(model=model, RADIANCE_ABLATION="1", VARIANT="other", ok=False))
+        adapter, = (self.root / "models/ablation").glob("*/adapter_model.safetensors")
+        adapter.write_text("damaged")
+        for model, value in (("radiance-glimmer", "1"), ("radiance-breadchonk", "1"), ("radiance-glimmer", "2")):
+            self.assertNotIn("podman rm", self.launch(model=model, RADIANCE_ABLATION=value, ok=False))
+
     def test_download_and_cached_launch(self):
         for model in self.files:
             with self.subTest(model=model):
@@ -272,12 +293,15 @@ class RadianceTest(unittest.TestCase):
                 calls = self.launch(model=model, RADIANCE_DESKTOP="1", CACHE=str(limit))
                 self.assertIn("-e RADIANCE_DESKTOP=1", calls)
                 config = self.mounted_config(calls)
-                margin = {"radiance-glimmer": 96, "radiance-glimmer-wave3": 80}.get(model, 384)
+                margin = {"radiance-glimmer": 96, "radiance-glimmer-wave3": 64}.get(model, 384)
                 self.assertIn(f"gpu-headroom-mib: {margin}\n", config)
                 if "glimmer" in model:
                     self.assertIn("max-num-batched-tokens: 256", config)
                 if model == "radiance-breadchonk-wave3":
                     self.assertIn("host-pool-mib: 21504", config)
+                    self.assertIn("  host-headroom-mib: 640\n", config)
+                    self.assertIn("max-num-batched-tokens: 2048", config)
+                    self.assertIn("    copyless-residents: true\n    heat-decay: 0.90\n", config)
                 self.assertIn(f"max-model-len: {limit}", config)
                 self.assertIn("127.0.0.1:18296/metrics", calls)
         for cache in ("98303", "invalid"):

@@ -103,7 +103,7 @@ jobs:
           source container/wave3/version.sh
           recipe() {  # commit, pinned commit
             # This image predates GFX, whose default builds the same thing. Later images are compared as they are.
-            if [ "$2" = dc0b17a63f8d90d1e9035be98a06f18942d4493a ]; then
+            if [ "$2" = 56f611691d1f1ddba4dc9dcb64ad00fe93a75e30 ]; then
               git show "$1:container/wave3/release.Containerfile" | sed '/^# gfx1201 is the RX 9070/d; /^ARG GFX=gfx1201$/d; /^# Wave 3 allows Glimmer/d; /^RUN sed .*glimmer_selector\.h/d; /^RUN \[ "\$GFX" = gfx1201 \]/d; s/\$GFX/gfx1201/g'
             else
               git show "$1:container/wave3/release.Containerfile"
