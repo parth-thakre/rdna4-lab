@@ -5,4 +5,4 @@ WAVE3_SOURCES=sha256:8c2072cfa49e9c7626be5ae789bd215e77740ab0b99edf40926c4520fea
 WAVE3_COMMIT=dc0b17a63f8d90d1e9035be98a06f18942d4493a
 # The local build (build.sh) and the patched source tree both images must come from.
 WAVE3_IMAGE=localhost/radiance-wave3:2.13.0-gfx1201
-WAVE3_TREE=6079d3f0bf92f6de104b2d4e20ee44edcc9ae18a
+WAVE3_TREE=d601bd88fd3fbca5c3185f045be688c86e04a77f

@@ -39,7 +39,7 @@ cmake -S src -B build -GNinja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=
     -DCMAKE_HIP_ARCHITECTURES=gfx1201 -DRAD_WITH_HIP=ON -DRAD_GPU_TARGETS=gfx1201 \
     -DRAD_WITH_FFMPEG=ON -DRAD_BUILD_TESTS=ON
 cmake --build build -j "${JOBS:-8}"
-ctest --test-dir build --output-on-failure -R '^(mem|museglimmer|mistrallarge5(_moe|_sdsa|_vision)?|arch)_test$'
+ctest --test-dir build --output-on-failure -R '^(mem|museglimmer|mistrallarge5(_moe|_sdsa|_vision)?|arch|config|sched|lora|chat|chatparse)_test$'
 if [[ ${GPU_TEST:-0} == 1 ]]; then
     for test_case in attn_decode_h128_gqa16_i6r attn_decode_h128_gqa16_i4r mqa_attn_sparse_h256_i6r gemm_iqr_tiled; do
         build/bin/r4d_selftest build/radiance_home/kernels/libr4d.so --case "$test_case"
