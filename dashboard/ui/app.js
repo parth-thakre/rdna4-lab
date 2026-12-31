@@ -2,6 +2,7 @@ import { createTools } from '../app.js';
 import { consumeLaunchKey, demo, standalone, phone, baseURL, get, post, folders, subscribe, preference, openApp, copy } from './api.js';
 import { $, esc, dialog, feedback, button, icon, commandBlock } from './elements.js';
 import { models, modelTools, modelName, canUseFullGpu } from './views/models.js';
+import { createEmbeddingPreview } from './views/embeddings.js';
 import { createChat } from './views/chat.js';
 import { apps, defaults, connecting, preview, appName } from './views/apps.js';
 import { settings, folderList, healthTools, updateNotice } from './views/settings.js';
@@ -12,10 +13,11 @@ const s = {
   mode: null, jobs: new Map(), drafts: new Map(), connecting: new Map(), apps: [], models: [], bar: {},
   writable: false, offline: false, sending: false
 };
-const views = {models, apps, settings};
-const toolbars = {models:modelTools, apps:() => button('refresh','Refresh'), settings:healthTools};
+const embeddingPreview = createEmbeddingPreview(baseURL);
+const views = {models, embeddings:embeddingPreview.view, apps, settings};
+const toolbars = {models:modelTools, embeddings:embeddingPreview.tools, apps:() => button('refresh','Refresh'), settings:healthTools};
 const sections = {
-  models: [...(standalone ? [] : [['models','Library']]), ['leaderboard','Leaderboard'], ['picker','Recipes']],
+  models: [...(standalone ? [] : [['models','Library'], ['embeddings','Embeddings']]), ['leaderboard','Leaderboard'], ['picker','Recipes']],
   ...(!phone && !standalone && {chat:[['chat','Chat']]}),
   activity: [['activity','Activity']],
   benchmarks: [['benchmarks','Benchmarks']],
@@ -498,6 +500,9 @@ async function handle(action, id) {
       appearance();
       break;
     case 'mode': selectMode(id); render(); break;
+    case 'embed-model': case 'embed-example': case 'embed-reset': case 'embed-device':
+      if (await embeddingPreview.handle(action, id)) render();
+      break;
     case 'requirements': {
       const m = s.models.find(item => item.id === id);
       const offer = canUseFullGpu(m);
