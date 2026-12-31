@@ -3,6 +3,7 @@
 # RDNA4 Lab
 
 **Run language models locally with ExLlamaV3 or Radiance on a 16 GB AMD Radeon RX 9070 XT, RX 9070 or RX 9060 XT.**<br>
+RX 9060 XT support is experimental and Linux only.<br>
 For larger models, CPU offloading is tuned for [Intel and AMD processors](notes/measurements.md#avx2--avx-vnni-cpu-moe-optimizations-2026-12-28).
 
 [Download for Linux](https://github.com/parth-thakre/rdna4-lab/releases) · [Install guide](docs/companion.md) · [Try the demo](docs/companion.md#explore-without-downloading-weights) · [Compare models](#models)

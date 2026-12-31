@@ -112,6 +112,8 @@ gh attestation verify "oci://$WAVE3_REPO@$WAVE3_DIGEST" --repo parth-thakre/rdna
     --signer-workflow parth-thakre/rdna4-lab/.github/workflows/container.yml --source-digest "$WAVE3_COMMIT"
 ```
 
+For the RX 9060 XT image, use `WAVE3_DIGEST_GFX1200`, `WAVE3_COMMIT_GFX1200` and `WAVE3_SOURCES_GFX1200` instead.
+
 It holds the engine, the two model architectures these recipes use, and their runtime libraries.
 Model files and vectors stay separate. The [source script](../container/wave3/source.sh) starts from the
 public Radiance v2.13.0 commit and applies bernardolsp's
