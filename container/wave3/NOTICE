@@ -17,8 +17,8 @@ container/wave3/source.sh in https://github.com/parth-thakre/rdna4-lab reproduce
 
   bernardolsp      Glimmer turbo and rotated KV patches, checkpoint aging, NemoChonk rotated KV,
                    decode fusions, prefill work, Quest V2.1, NoPE scaling, dotted LoRA targets and the rebases
-  ErikBAndersen    Radiance pull requests 1561, 1657, 1743, 1767, 1781, 1782, 1783, 1790, 1804, 1821,
-                   1823, 1847, 1852, 1859, 1866, 1892 and 1914
+  ErikBAndersen    Radiance pull requests 1561, 1657, 1743, 1745 (replaced by 1804), 1767, 1781, 1782,
+                   1783, 1790, 1804, 1821, 1823, 1847, 1852, 1859, 1866, 1892 and 1914
   gostar, TP4-Lab  1796, 1798 and 1799
   Hermsi1337       1730, 1868 and 1902, and the report behind 1902 (1901)
   rescbr           1749 and 1807

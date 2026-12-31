@@ -78,7 +78,7 @@ In RDNA4 Lab, choose **Start with vector**. Connected clients can select `exl3-l
 MODEL=radiance-glimmer RADIANCE_ABLATION=1 container/run.sh
 ```
 
-This works for both Radiance Glimmer recipes. The first launch downloads a [7.8 MB LoRA](https://huggingface.co/grumd0/Muse-Glimmer-1.5-30B-NVFP4-OpenUncensored-LoRA/tree/4479d318f7950b5dd4d5233c4840a7b7fd1aef34) by grumd0 and checks its SHA-256. It applies the same [OpenUncensored edit](glimmer.md#runtime-ablation) as EXL3. Select the model name ending in `:edited` for the edit, or the usual name for stock. Switching needs no reload, and stock answers and speed stay the same. The LoRA was made from Meta's NVFP4 weights and these recipes use the Coder393 fine-tune, so results can differ slightly. The app has no button for it yet.
+This works for both Radiance Glimmer recipes. The first launch downloads a [7.8 MB LoRA](https://huggingface.co/grumd0/Muse-Glimmer-1.5-30B-NVFP4-OpenUncensored-LoRA/tree/4479d318f7950b5dd4d5233c4840a7b7fd1aef34) by grumd0 and checks its SHA-256. It applies the same [OpenUncensored edit](glimmer.md#runtime-ablation) as EXL3. Select the model name ending in `:edited` for the edit, or the usual name for stock. Switching needs no reload. On Glimmer Wave 3 Desktop, stock requests ran as fast as without it. The LoRA was made from Meta's NVFP4 weights and these recipes use the Coder393 fine-tune, so results can differ slightly. The app has no button for it yet.
 
 ## Wave 3
 

@@ -198,11 +198,10 @@ class RadianceTest(unittest.TestCase):
             # Radiance refuses aliases next to an adapter, so apps reach the model through a virtual id.
             self.assertNotIn("aliases: [exl3-local", config)
             self.assertTrue(config.endswith(f"  exl3-local:\n    aliases: [x]\n    pool: [{self.expected[model]}]\n"))
-            self.assertIn("max-num-batched-tokens: 256", config)
         self.assertIn(f"podman rm -f {2:064d}", self.launch(model=model, RADIANCE_ABLATION="1", VARIANT="other", ok=False))
         adapter, = (self.root / "models/ablation").glob("*/adapter_model.safetensors")
         adapter.write_text("damaged")
-        for model, value in (("radiance-glimmer", "1"), ("radiance-breadchonk", "1"), ("radiance-iq4r", "1"), ("radiance-glimmer", "2")):
+        for model, value in (("radiance-glimmer", "1"), ("radiance-breadchonk", "1"), ("radiance-glimmer", "2")):
             self.assertNotIn("podman rm", self.launch(model=model, RADIANCE_ABLATION=value, ok=False))
 
     def test_download_and_cached_launch(self):

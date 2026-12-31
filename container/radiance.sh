@@ -74,14 +74,15 @@ radiance_adapter() (
     url=https://huggingface.co/grumd0/Muse-Glimmer-1.5-30B-NVFP4-OpenUncensored-LoRA/resolve/4479d318f7950b5dd4d5233c4840a7b7fd1aef34
     mkdir -p "$dir" || exit 1
     while read -r sha file; do
-        if [ ! -f "$dir/$file" ]; then
+        if [[ ! -e $dir/$file && ! -L $dir/$file ]]; then
             tmp=$(mktemp "$dir/.$file.XXXXXXXX") || exit 1
             trap 'rm -f "$tmp"' EXIT
             curl -q -fsSL --proto '=https' --retry 2 --max-time 120 "$url/$file" -o "$tmp" || exit 1
             [ "$(sha256sum < "$tmp")" = "$sha  -" ] || { echo "Glimmer adapter checksum mismatch: $file" >&2; exit 1; }
             chmod 644 "$tmp" && mv -T "$tmp" "$dir/$file" || exit 1
         fi
-        [ "$(sha256sum < "$dir/$file")" = "$sha  -" ] || { echo "Invalid Glimmer adapter at $dir/$file" >&2; exit 1; }
+        [[ -f $dir/$file && ! -L $dir/$file && $(sha256sum < "$dir/$file") == "$sha  -" ]] ||
+            { echo "Invalid Glimmer adapter at $dir/$file. Move it aside before retrying." >&2; exit 1; }
     done <<'FILES'
 b701d9abf7bcd54c2a83c849f9ea89bed21428196bb89f62c9ef4e902bbb63eb adapter_config.json
 2d2f3761dd0d28c0532ddc925390cab998a985851fbc390d1baa0e038818c1e0 adapter_model.safetensors
@@ -188,7 +189,7 @@ prepare_radiance() {
         # With an adapter loaded, Radiance refuses a model's aliases. It still resolves a virtual id that routes to it.
         { sed -e '/^    aliases: /d' -e '/^    preload: true$/a\
     max-lora-rank: 1\
-    lora: ["edited=/models/edited"]' "$config"
+    lora: ["edited=/models/edited"]' "$config" &&
           printf '  exl3-local:\n    aliases: [x]\n    pool: [%s]\n' "$rad_id"
         } > "$config_dir/edited.yaml" || die "Cannot prepare the edited config"
         config=$config_dir/edited.yaml
