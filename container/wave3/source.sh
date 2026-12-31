@@ -28,4 +28,36 @@ PATCHES
 sed -i -e 's/0xcfe5f702e43d4da3ull/0x42035d6c4aca882bull/' \
     -e 's/0x1dc2617972b972feull, 0xc515480735e8a524ull/0xaf660ccf672f7b96ull, 0xfc2691e2e21bd98aull/' src/tests/arch_test.cpp
 git -C src add tests/arch_test.cpp
+# Our own change. Refuse an image when the host lacks the RAM to read the encoder, instead of running the PC out of
+# memory, and use less RAM while loading.
+git -C src apply --index - <<'FIX'
+diff --git a/core/engine_load.cpp b/core/engine_load.cpp
+index 4a648d3..0b0e0be 100644
+--- a/core/engine_load.cpp
++++ b/core/engine_load.cpp
+@@ -2141,7 +2141,8 @@ int Engine::load_weights() {
+     const unsigned hw = std::thread::hardware_concurrency();
+     /* Started even with nothing staged: the same workers fill host pool slots. */
+     const int workers = (int)std::max(2u, std::min(16u, hw > 2 ? hw - 2 : 2u));
+-    pool.start(workers, 4ll << 30);
++    /* RDNA4 Lab: 1 GiB of inputs in flight, not 4, on top of a host pool that nearly fills RAM. */
++    pool.start(workers, 1ll << 30);
+     const auto rt0 = std::chrono::steady_clock::now();
+     int sw_st = RAD_OK;
+     load_progress_.phase = LoadProgress::kReading;
+@@ -2454,6 +2455,13 @@ int Engine::load_towers(std::string* why) {
+     }
+     int64_t want = 0;
+     for (const DiskTower& t : disk_towers_) want = std::max(want, t.offset + t.bytes);
++    /* RDNA4 Lab: check the room bring-up only warns about. Pinning past it runs the host out of
++     * memory, and the kernel then kills this server or other programs. */
++    std::string room;
++    if (!lockable_room(want, 0, std::min(host_margin_bytes(), (int64_t)1 << 30), false, &room)) {
++        if (why) *why = room;
++        return RAD_E_NOMEM;
++    }
+     if (!tower_buf_.reserve(align_up(want, (int64_t)RAD_ALIGN_UNIT))) {
+         if (why) *why = fmt("%s of pinned host memory could not be locked", humanb(want).c_str());
+         return RAD_E_NOMEM;
+FIX
 [[ $(git -C src write-tree) == "$WAVE3_TREE" ]] || { echo 'Unexpected Radiance source tree' >&2; exit 1; }
