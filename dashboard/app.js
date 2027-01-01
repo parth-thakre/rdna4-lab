@@ -1414,10 +1414,10 @@ export function createTools(host, {demo, standalone, phone, baseURL, openModel})
     const count = (g) => ts.checks.filter((c) => c.groups.includes(g)).length;
     $('#view-troubleshoot').innerHTML = `
       <h1 class="sr-only">Fixes</h1>
-      <div class="runbar">
+      ${standalone ? `<div class="runbar">
         <p>Run the report first. It checks everything below on your machine and prints what it finds.</p>
         ${cmdInline(ts.triage_cmd)}
-      </div>
+      </div>` : ''}
       <div class="split">
         <nav class="split__nav" aria-label="Symptoms">
           <div class="field split__pick"><label class="label" for="fx-pick">What's wrong?</label><select class="input" id="fx-pick">${ts.groups.map((g) => `<option value="${esc(g.id)}">${esc(g.label)}</option>`).join('')}</select></div>
@@ -2832,6 +2832,7 @@ export function createTools(host, {demo, standalone, phone, baseURL, openModel})
     const colRoot = collectorRoot();
     const base = setup.target === 'collector' ? `${colRoot}/v1` : `${normalizeBase(setup.base) || normalizeBase(state.data.serving.api_base_default)}/v1`;
     const radiance = isRadiance(p);
+    const gpu = session.system?.gpu?.gfx === 'gfx1200' ? 'RX 9060 XT' : 'RX 9070 XT';
     const env = !radiance && setup.keyMode === 'env';
     return {
       p,
@@ -2840,7 +2841,8 @@ export function createTools(host, {demo, standalone, phone, baseURL, openModel})
       provider: radiance ? 'radiance-rdna4' : 'tabby-rdna4',
       engine: radiance ? 'Radiance' : 'TabbyAPI',
       model: (managed || radiance) && setup.target === 'collector' ? 'exl3-local' : fam.served_model,
-      label: `${p.model} ${p.context_label} · RX 9070 XT`,
+      gpu,
+      label: `${p.model} ${p.context_label} · ${gpu}`,
       ctx,
       maxOut,
       vision: managed && !setup.profileId && session.active?.state === 'ready'
@@ -2947,7 +2949,7 @@ export function createTools(host, {demo, standalone, phone, baseURL, openModel})
             model: `${c.provider}/${c.model}`,
             providers: {
               [c.provider]: {
-                name: `${c.engine} · RX 9070 XT`,
+                name: `${c.engine} · ${c.gpu}`,
                 package: '@opencode-ai/ai/providers/openai-compatible',
                 settings: { baseURL: c.base, apiKey: c.env ? `{env:${KEY_ENV}}` : 'none' },
                 models: {
@@ -3135,7 +3137,7 @@ export function createTools(host, {demo, standalone, phone, baseURL, openModel})
           `  -e OPENAI_API_BASE_URL='${c.base}' \\`,
           `  -e OPENAI_API_KEY=${c.env ? `"$${KEY_ENV}"` : 'none'} \\`,
           '  -e ENABLE_OLLAMA_API=false \\',
-          '  -e WEBUI_NAME="EXL3 on 9070 XT" \\',
+          '  -e WEBUI_NAME="RDNA4 Lab" \\',
           '  ghcr.io/open-webui/open-webui:main',
           '',
         ].join('\n'),

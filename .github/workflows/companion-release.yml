@@ -28,6 +28,11 @@ jobs:
           source container/image.sh
           git fetch --depth=1 origin "$IMAGE_COMMIT"
           .github/scripts/check_image.sh
+          if [ -n "$IMAGE_COMMIT_GFX1200$IMAGE_DIGEST_GFX1200" ]; then
+            : "${IMAGE_COMMIT_GFX1200:?}" "${IMAGE_DIGEST_GFX1200:?}"
+            git fetch --depth=1 origin "$IMAGE_COMMIT_GFX1200"
+            .github/scripts/check_image.sh "$IMAGE_COMMIT_GFX1200"
+          fi
       - name: Tools
         run: |
           sudo apt-get update -q && sudo apt-get install -y --no-install-recommends rpm  # to look into the .rpm below
@@ -88,5 +93,9 @@ jobs:
               companion-v*-*) kind=(--prerelease --latest=false) ;;
               *) kind=(--latest) ;;
           esac
+          title="RDNA4 Lab ${GITHUB_REF_NAME#companion-v}"
+          if [[ $GITHUB_REF_NAME == companion-v*-9060xt.* ]]; then
+              title+=" · RX 9060 XT 16 GB (experimental Linux release)"
+          fi
           gh release create "$GITHUB_REF_NAME" dist/RDNA4-Lab-* dist/SHA256SUMS --verify-tag --notes-file dist/RELEASE_NOTES.md "${kind[@]}" \
-              --title "RDNA4 Lab ${GITHUB_REF_NAME#companion-v}"
+              --title "$title"

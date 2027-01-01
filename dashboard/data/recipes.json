@@ -1589,7 +1589,7 @@
         "title": "Undervolts that pass games hang the GPU under prefill",
         "category": "gpu",
         "severity": "critical",
-        "symptom": "amdgpu ring timeout, GPU reset, or corrupted output mid-prefill on an RX 9070 XT that passes gaming stress tests.",
+        "symptom": "amdgpu ring timeout, GPU reset, or corrupted output mid-prefill on a card that passes gaming stress tests.",
         "cause": "Sustained RDNA4 WMMA + prefill loads hit transient current/voltage corners that games never exercise (confirmed in issue #2 with a -60 mV undervolt).",
         "fix": "Reset clocks and voltage offsets to stock in LACT / CoreCtrl and reboot. Test EXL3_TUNING=0 to isolate RDNA4 kernel overrides from stock upstream.",
         "command": "./triage.sh --print",
@@ -1604,14 +1604,14 @@
         "title": "Not enough VRAM next to the desktop",
         "category": "gpu",
         "severity": "warning",
-        "symptom": "Server exits on load with 'Insufficient VRAM in split for model and cache' when a desktop/browser is running on the RX 9070 XT.",
-        "cause": "Default profiles target a free card or light desktop (~1 GB). Heavy desktops (~1.9 GB) leave less than 14.3 GiB free.",
+        "symptom": "Server exits on load with 'Insufficient VRAM in split for model and cache' when a desktop or browser is using the same GPU.",
+        "cause": "The model, its context cache and desktop apps share the same 16 GB of video memory. Full GPU leaves little room for other apps.",
         "fix": "Choose Desktop headroom in the app, or add EXL3_DESKTOP=1 with SPLIT=160 for Qwen4 256k, CTX=56k for Qwen3.8-27B or CTX=32k DRAFT=mtp BATCH=1 for Inkling 2 Mini. Move display to the iGPU for CTX=1m.",
         "command": "for p in /sys/class/drm/card*/device/mem_info_vram_used; do d=$(dirname \"$p\"); echo \"$d: $(($(cat \"$p\")/1048576)) / $(($(cat \"$d/mem_info_vram_total\")/1048576)) MiB\"; done",
         "groups": [
           "load"
         ],
-        "expect": "Before the server starts, the RX 9070 XT shows about 1,000 MiB or less in use for the default profiles, or about 1,900 MiB for the desktop-coexistence ones.",
+        "expect": "Compare VRAM in use before starting with the desktop allowance in the model row. Most Desktop headroom profiles leave 2 GiB free for other apps.",
         "keywords": "oom out of memory insufficient vram hipErrorOutOfMemory cuda out of memory allocation failed desktop"
       },
       {

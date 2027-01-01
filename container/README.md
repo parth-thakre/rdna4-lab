@@ -34,7 +34,8 @@ For [Radiance Desktop headroom](../docs/radiance.md), add `RADIANCE_DESKTOP=1` t
 
 ## Host requirements
 
-- An RX 9070 or RX 9070 XT (`gfx1201`; only the **9070 XT** has been tested).
+- An RX 9070 or RX 9070 XT (`gfx1201`; only the **9070 XT** has been tested), or a **16 GB** RX 9060 XT (`gfx1200`).
+  - **RX 9060 XT:** experimental. `run.sh` picks images built for this chip. Nobody has run them on a real 9060 XT yet, and every speed in these docs is from a 9070 XT, which has twice the compute units and memory bandwidth. The 8 GB version is too small. With two RDNA4 cards, `run.sh` uses the one with more VRAM; to choose between a 9070 and a 9060 XT, set `RDNA4_GFX=gfx1201` or `gfx1200`.
   - **Radiance** needs a free card (or `RADIANCE_DESKTOP=1`), 32 GB RAM, a local SSD, curl, flock and sha256sum. See the [Qwen4 verification results](../notes/measurements.md#radiance-2130-on-qwen4-2026-12-26).
   - **Qwen4-35B-A3B (`MODEL=qwen4`):** at `SPLIT=128` (256k shared, 4 slots), it fits a free card or a light desktop (~1 GB): the server holds 13,738 MiB and the card peaked at 14,790 of 16,304 MiB over a 261k-token sweep, and with 1,000 MiB held it passed a 33k-token needle (`PINNED=1`, card peak 15,968 MiB; `PINNED=0` holds about the same, 13,738 vs 13,750 MiB). Next to a desktop using up to 2 GiB, use `SPLIT=160 EXL3_DESKTOP=1`; `SPLIT=128` doesn't load there. `CTX=1m` (native 1M, `SPLIT=240`, `BATCH=1`, `VISION=0`) peaked at 14,988 MiB (1.28 GiB free) and needs a free card.
   - **Qwen4 host RAM & SSD:** requires **32 GB of system RAM** and models on an **SSD / NVMe**, since the 20.8 GB 8-bit n-gram table streams from disk. On the 32 GB test machine `MemAvailable` fell 11.0–13.1 GB in `PINNED=0` API runs and 13.26 GB (12.35 GiB) over the 261k sweep (0 swap growth); the 1M climb left 6.01 GiB RAM free. `NGRAM_RAM=1` didn't load on 32 GB (48–64 GB estimated, untested).
@@ -148,6 +149,8 @@ If startup fails, `run.sh` offers to launch `./triage.sh` with Claude Code, Code
 
 ## Running Docker or Podman directly
 
+`latest` is for the RX 9070 and 9070 XT. On an RX 9060 XT, use `container/run.sh`, or the image pinned by `IMAGE_DIGEST_GFX1200` in [`image.sh`](image.sh).
+
 ```bash
 docker pull ghcr.io/parth-thakre/exl3-rdna4:latest
 docker run -d --name exl3-rdna4 -e MODEL=glimmer -e CTX=128k --device /dev/kfd --device /dev/dri \
@@ -187,6 +190,8 @@ podman build -f container/Dockerfile -t exl3-rdna4 container                    
 podman build -f container/Dockerfile --build-arg RECIPE_COMMIT="$(git rev-parse HEAD)" -t exl3-rdna4 container
 ```
 
+For an RX 9060 XT, add `--build-arg GFX=gfx1200`.
+
 The build stage runs this repo's `setup/` scripts on AMD's ROCm 7.2.4 Ubuntu 24.04 image, so it compiles the extension the same way a host install does. The runtime stage is plain Ubuntu 24.04 with Python 3.12, `gcc`, and `python3.12-dev` (needed by Triton at runtime); the extension's ROCm shared libraries come from the PyTorch ROCm wheel. The finished image is about 17 GB, mostly from that wheel. A build takes 30 to 60 minutes and needs no GPU.
 
 ### Publishing an image
@@ -196,6 +201,8 @@ The build stage runs this repo's `setup/` scripts on AMD's ROCm 7.2.4 Ubuntu 24.
 1. Push the change and run `gh workflow run container.yml --ref <branch>`. It publishes the image under the commit's hash as its tag, with a GitHub build attestation.
 2. Smoke-test it on a GPU: `IMAGE=ghcr.io/parth-thakre/exl3-rdna4@sha256:<digest> container/run.sh`.
 3. Put the digest and the commit it was built from in `image.sh`. Keep that commit reachable (its PR is enough), since CI compares against it. After the merge, CI points `latest` at that digest.
+
+For the RX 9060 XT images, add `-f gfx=gfx1200` to the same commands and use the pins that end in `_GFX1200`.
 
 The [Wave 3 image](../docs/radiance.md#wave-3) has its own pin in [`wave3/version.sh`](wave3/version.sh):
 

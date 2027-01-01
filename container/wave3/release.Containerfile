@@ -52,11 +52,15 @@ COPY source.sh version.sh /recipe/
 RUN /recipe/source.sh
 # Parallel compile jobs. One kernel file can take 2 to 3 GB of RAM.
 ARG JOBS=4
+# gfx1201 is the RX 9070 / 9070 XT, gfx1200 the RX 9060 XT
+ARG GFX=gfx1201
+# Wave 3 allows Glimmer's drafter codebooks in system RAM on gfx1201 only. Without that, 128k doesn't fit on an RX 9060 XT.
+RUN sed -i "s/strcmp(card.arch, \"gfx1201\")/strcmp(card.arch, \"$GFX\")/" src/core/place/glimmer_selector.h && grep -q "strcmp(card.arch, \"$GFX\")" src/core/place/glimmer_selector.h
 # No build paths in the binaries (CMAKE_SKIP_RPATH). The loader finds the libraries in its default directory.
 RUN cmake -S src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/radiance \
       -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DCMAKE_SKIP_RPATH=ON -DRAD_HIP_RPATH=OFF \
       -DCMAKE_HIP_COMPILER=/opt/rocm/llvm/bin/clang++ -DCMAKE_HIP_COMPILER_ROCM_ROOT=/opt/rocm \
-      -DCMAKE_HIP_ARCHITECTURES=gfx1201 -DRAD_WITH_HIP=ON -DRAD_GPU_TARGETS=gfx1201 \
+      -DCMAKE_HIP_ARCHITECTURES=$GFX -DRAD_WITH_HIP=ON -DRAD_GPU_TARGETS=$GFX \
       -DRAD_WITH_FFMPEG=ON -DRAD_BUILD_TESTS=ON \
       -DCMAKE_PREFIX_PATH=/opt/ffmpeg \
  && cmake --build build -j "$JOBS"
@@ -66,6 +70,8 @@ RUN ctest --test-dir build --output-on-failure \
 # The engine, its kernel libraries and the two architectures the recipes load, with everything they link to.
 FROM build AS rootfs
 COPY NOTICE /recipe/
+ARG GFX=gfx1201
+RUN [ "$GFX" = gfx1201 ] || printf '\n%s\n' "This $GFX build has one more change, made in container/wave3/release.Containerfile: src/core/place/glimmer_selector.h checks for $GFX instead of gfx1201." >> /recipe/NOTICE
 ARG REPOSITORY=ghcr.io/parth-thakre/radiance-wave3
 ARG TAG=local
 ARG TREE
@@ -113,20 +119,22 @@ RUN set -eu; sed -n 's/^  source:  \([^ ]*\) \([^ ]*\) (Ubuntu),.*/\1 \2/p' /THI
     cp /THIRD-PARTY . && sha256sum -- * > /SHA256SUMS && mv /SHA256SUMS .
 
 FROM scratch AS sources
-LABEL org.opencontainers.image.title="Library sources for Radiance Wave 3 (gfx1201)" \
+ARG GFX=gfx1201
+LABEL org.opencontainers.image.title="Library sources for Radiance Wave 3 ($GFX)" \
       org.opencontainers.image.source="https://github.com/parth-thakre/rdna4-lab"
 COPY --from=fetch-sources /sources /
 
 FROM scratch AS runtime
+ARG GFX=gfx1201
 ARG TREE
 ARG RECIPE_COMMIT=unknown
-LABEL org.opencontainers.image.title="Radiance 2.13.0 Wave 3 for RDNA4 Lab (gfx1201)" \
+LABEL org.opencontainers.image.title="Radiance 2.13.0 Wave 3 for RDNA4 Lab ($GFX)" \
       org.opencontainers.image.source="https://github.com/parth-thakre/rdna4-lab" \
       org.opencontainers.image.revision="$RECIPE_COMMIT" \
       org.opencontainers.image.licenses="Apache-2.0 AND LicenseRef-THIRD-PARTY" \
       radiance.revision="fdf733d9307ee462d1ac270973b7b7c18fde8609" \
       radiance.wave3.tree="$TREE" \
-      radiance.gpu-targets="gfx1201"
+      radiance.gpu-targets="$GFX"
 COPY --from=rootfs /rootfs/ /
 ENV PATH=/opt/radiance/bin XDG_CACHE_HOME=/tmp/.cache GPU_MAX_ALLOC_PERCENT=100 GPU_MAX_HEAP_SIZE=100
 WORKDIR /data

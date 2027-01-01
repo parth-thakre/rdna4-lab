@@ -109,6 +109,31 @@ class RadianceTest(unittest.TestCase):
         run = next(line for line in calls.splitlines() if line.startswith("podman run -d "))
         return Path(re.search(r"-v (\S+):/radiance.yaml:ro", run)[1]).read_text()
 
+    def test_9060_xt_gets_its_own_image(self):
+        node = self.root / "sys/class/kfd/kfd/topology/nodes/1/properties"
+        node.write_text("gfx_target_version 120000\ndrm_render_minor 129\n")
+        total = self.used.with_name("mem_info_vram_total")
+        total.write_text(f"{16304 << 20}\n")
+        wave3 = self.root / "container/wave3/version.sh"
+        wave3.write_text(re.sub("(?m)^WAVE3_DIGEST_GFX1200=.*", "WAVE3_DIGEST_GFX1200=sha256:9060", wave3.read_text()))
+        calls = self.launch(model="radiance-glimmer-wave3")
+        self.assertRegex(calls, "podman run -d .*@sha256:9060 ")
+        self.assertNotIn(WAVE3["WAVE3_DIGEST"], calls)
+        # Stock Radiance is one image for both chips
+        self.assertRegex(self.launch(), "podman run -d .*stilldeadcode/radiance@")
+        total.write_text(f"{8176 << 20}\n")
+        self.assertNotIn("podman run", self.launch(ok=False))
+        # Next to a 16 GB RX 9070 XT, that card is the one to use
+        other = node.parents[1] / "2/properties"
+        other.parent.mkdir()
+        other.write_text("gfx_target_version 120001\ndrm_render_minor 130\nunique_id 255\n")
+        big = self.root / "sys/class/drm/renderD130/device/mem_info_vram_total"
+        big.parent.mkdir(parents=True)
+        big.write_text(f"{16304 << 20}\n")
+        calls = self.launch(model="radiance-glimmer-wave3")
+        self.assertRegex(calls, f"ROCR_VISIBLE_DEVICES=GPU-00000000000000ff .*@{WAVE3['WAVE3_DIGEST']} ")
+        self.assertNotIn("podman run", self.launch(ok=False, RDNA4_GFX="gfx1200"))
+
     def test_desktop_counts_occupied_memory_once(self):
         for held in (0, 57, 1024, 2048, 2300):
             with self.subTest(held=held):
@@ -129,6 +154,13 @@ class RadianceTest(unittest.TestCase):
             folder.mkdir(parents=True)
             (folder / "config.json").write_text("{}")
             (folder / ".download-complete").write_text(f["marker"] + "\n")
+        pins = dict(line.split("=", 1) for line in (self.root / "container/image.sh").read_text().splitlines()
+                    if line.startswith("IMAGE_"))
+        node = self.root / "sys/class/kfd/kfd/topology/nodes/1/properties"
+        self.used.with_name("mem_info_vram_total").write_text(f"{16304 << 20}\n")
+        for gfx, digest in ((120000, "IMAGE_DIGEST_GFX1200"), (120001, "IMAGE_DIGEST")):
+            node.write_text(f"gfx_target_version {gfx}\ndrm_render_minor 129\n")
+            self.assertIn(f"@{pins[digest]} ", self.launch(model=""))
         for held in (57, 2048, 2300):
             self.used.write_text(f"{held << 20}\n")
             calls = self.launch(model="glimmer", EXL3_DESKTOP="1", IMAGE="test")

@@ -84,7 +84,7 @@ This works for both Radiance Glimmer recipes. The first launch downloads a [7.8 
 
 Wave 3 is Radiance 2.13.0 with [bernardolsp's RX 9070 XT patches](https://github.com/bernardolsp/rx-9070-xt-local-ai).
 It needs the same system as the stock recipes. No compiler or host ROCm is needed. The first
-launch downloads our prebuilt gfx1201 image (about 180 MB) and reuses the matching stock weights.
+launch downloads our prebuilt image for your card (about 180 MB) and reuses the matching stock weights.
 
 ```bash
 MODEL=radiance-glimmer-wave3 container/run.sh
@@ -111,6 +111,8 @@ source container/wave3/version.sh
 gh attestation verify "oci://$WAVE3_REPO@$WAVE3_DIGEST" --repo parth-thakre/rdna4-lab \
     --signer-workflow parth-thakre/rdna4-lab/.github/workflows/container.yml --source-digest "$WAVE3_COMMIT"
 ```
+
+For the RX 9060 XT image, use `WAVE3_DIGEST_GFX1200`, `WAVE3_COMMIT_GFX1200` and `WAVE3_SOURCES_GFX1200` instead.
 
 It holds the engine, the two model architectures these recipes use, and their runtime libraries.
 Model files and vectors stay separate. The [source script](../container/wave3/source.sh) starts from the

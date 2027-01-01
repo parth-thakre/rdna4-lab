@@ -426,6 +426,7 @@ class Models:
         s = self.system
         gpu, ram, cpu, storage, engine = s.gpu(), s.ram(), s.cpu(), s.storage(self.models_dir), self.engine(refresh)
         m = self.measure(gpu, ram, cpu, storage)
+        recommendation = self.catalog.recommend(m)
         blockers = []
 
         def block(code: str, title: str, detail: str, label: str | None = None, command: str | None = None) -> None:
@@ -433,9 +434,12 @@ class Models:
             blockers.append({"code": code, "title": title, "detail": detail, "status": "fail", "action": action})
 
         if not gpu["found"]:
-            block("gpu_present", "No AMD graphics card found", "RDNA4 Lab needs an RX 9070 or RX 9070 XT.")
+            block("gpu_present", "No AMD graphics card found", "RDNA4 Lab needs an RX 9070, RX 9070 XT or 16 GB RX 9060 XT.")
         elif not gpu["supported"]:
-            block("gpu_supported", f"{gpu['name']} isn't supported", "RDNA4 Lab needs an RX 9070 or RX 9070 XT.")
+            if gpu["gfx"] == "gfx1200":
+                block("gpu_supported", "These models need the 16 GB RX 9060 XT", "The 8 GB version has too little video memory.")
+            else:
+                block("gpu_supported", f"{gpu['name']} isn't supported", "RDNA4 Lab needs an RX 9070, RX 9070 XT or 16 GB RX 9060 XT.")
         if not engine["ready"]:
             block("engine", engine["issue"], "Models run in a container.", "Show the command" if engine["fix"] else None, engine["fix"])
         if not storage["writable"]:
@@ -443,7 +447,7 @@ class Models:
         return {
             "gpu": {**gpu, "held_mib": m["held_mib"], "held_source": m["held_source"]},
             "ram": ram, "cpu": cpu, "storage": storage, "engine": engine,
-            "recommendation": self.catalog.recommend(m),
+            "recommendation": recommendation,
             "blockers": blockers,
             "onboarding_complete": bool(self.store.get("onboarding_complete")),
             "gpu_optimizations": bool(self.store.get("gpu_optimizations")),
@@ -989,7 +993,7 @@ class Models:
         """Whether container/run.sh would pick it by itself."""
         try:
             pins = dict(re.findall(r"^(IMAGE_\w+)=(\S+)", (self.recipe / "container/image.sh").read_text(), re.M))
-            return image == f"{pins['IMAGE_REPO']}@{pins['IMAGE_DIGEST']}"
+            return image in {f"{pins['IMAGE_REPO']}@{pins[k]}" for k in ("IMAGE_DIGEST", "IMAGE_DIGEST_GFX1200") if k in pins}
         except (OSError, KeyError):
             return True
 

@@ -91,8 +91,11 @@ def own_version() -> str:
     return found[1]
 
 
-def version_key(version: str) -> tuple[int, ...]:
-    return tuple(int(n) for n in re.findall(r"\d+", version.split("-")[0].split("+")[0]))
+def version_key(version: str) -> tuple[tuple[int, ...], bool, tuple]:
+    # A stable release replaces its previews. Compare numbered previews numerically.
+    core, separator, preview = version.split("+", 1)[0].partition("-")
+    parts = tuple((0, int(n)) if n.isdecimal() else (1, n) for n in preview.split("."))
+    return tuple(map(int, re.findall(r"\d+", core))), not separator, parts
 
 
 def tray_binary() -> Path | None:
@@ -572,7 +575,7 @@ def write_private(path: Path, text: str, mode: int) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(prog="exl3-companion", description="Run local models on an RX 9070 or RX 9070 XT.")
+    p = argparse.ArgumentParser(prog="exl3-companion", description="Run local models on an RX 9070, RX 9070 XT or 16 GB RX 9060 XT.")
     p.add_argument("--version", action="version", version=own_version())
     sub = p.add_subparsers(dest="command", required=True, metavar="COMMAND")
     c = sub.add_parser("open", help="start RDNA4 Lab if needed and open its page")

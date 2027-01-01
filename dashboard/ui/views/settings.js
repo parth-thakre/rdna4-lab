@@ -104,7 +104,7 @@ export function settings(s) {
     ${protection(s.protection, s.limitDraft)}
     <section class="health">
       <div class="line"><h2>System health ${overall ? badge(overall[0]) : ''}</h2>
-        ${s.report?.report_id ? button('report','Copy report') : button('refresh','Refresh hardware','','quiet')}</div>
+        ${s.report?.report_id ? mutate('report','View report') : button('refresh','Refresh hardware','','quiet')}</div>
       <p class="diagnostic-help">Deep check also sends a coding request and a tool call to the running model.</p>
       <ul class="report">${[...issues,...(rows.length ? rows : hardware(s.system))].map(check).join('')}</ul>
     </section>

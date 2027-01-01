@@ -205,7 +205,7 @@ class Profile:
 
         req = self["requires"]
         if not m["gpu_ok"]:
-            return no("Needs an RX 9070 or RX 9070 XT")
+            return no("Needs an RX 9070, RX 9070 XT or 16 GB RX 9060 XT")
         # A card that reports a little less than the tested one is fine; a 12 GB one isn't
         if (m["vram_total_mib"] or 0) < card_mib - 400:
             return no("Needs a 16 GB card")

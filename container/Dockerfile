@@ -20,6 +20,8 @@ FROM docker.io/rocm/dev-ubuntu-24.04@sha256:bdc8e61026cbb844ede93d44d2c50055f51e
 ARG RECIPE_URL=https://github.com/parth-thakre/rdna4-lab
 ARG RECIPE_COMMIT=main
 ARG MAX_JOBS=4
+# gfx1201 is the RX 9070 / 9070 XT, gfx1200 the RX 9060 XT
+ARG GFX=gfx1201
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
     && apt-get install -y --no-install-recommends gcc g++ python3.12-venv python3.12-dev git curl ca-certificates \
@@ -33,7 +35,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 RUN setup/fetch_deps.sh \
     && setup/make_venv.sh \
-    && MAX_JOBS=$MAX_JOBS setup/build_exllamav3.sh \
+    && MAX_JOBS=$MAX_JOBS PYTORCH_ROCM_ARCH=$GFX setup/build_exllamav3.sh \
     && setup/install_tabby.sh \
     && cp container/config.yml tabbyAPI/config.yml \
     && rm -rf exllamav3/build logs /root/.cache \
@@ -46,6 +48,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /opt/recipe /opt/recipe
 WORKDIR /opt/recipe
+ARG GFX=gfx1201
+LABEL exl3.gpu-targets="$GFX"
 # Any uid can run it (the plugin may not run it as root): the log directories and Triton's kernel cache must be
 # writable. TabbyAPI writes logs/{time}.log relative to its own working directory (tabbyAPI/), not /opt/recipe/logs,
 # so that directory has to exist too - the API server exits at startup without it.

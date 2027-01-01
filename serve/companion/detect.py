@@ -20,7 +20,7 @@ MIB = 1024 * 1024
 RAM_CLASSES_GB = (4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 512)
 NETWORK_FS = {"nfs", "nfs4", "cifs", "smb3", "smbfs", "9p", "ceph", "glusterfs", "afs", "fuse.sshfs", "fuse.rclone", "fuse.glusterfs"}
 GFX_BY_PCI_ID = {"0x7550": "gfx1201", "0x7551": "gfx1201", "0x7590": "gfx1200"}
-SUPPORTED_GFX = "gfx1201"  # what the container image is built for
+SUPPORTED_GFX = ("gfx1201", "gfx1200")  # what the container images are built for (container/image.sh)
 ENGINE_TTL_S = 60.0
 
 
@@ -120,8 +120,9 @@ class System:
         gfx = self._gfx(device)
         total = round(r.vram_total_mib) if r.vram_total_mib else None
         used = self.vram_used_mib()
+        small = gfx == "gfx1200" and total is not None and total < 15 * 1024  # the 8 GB RX 9060 XT holds none of the models
         return {
-            "found": True, "name": r.name, "gfx": gfx, "supported": gfx == SUPPORTED_GFX, "vram_total_mib": total,
+            "found": True, "name": r.name, "gfx": gfx, "supported": gfx in SUPPORTED_GFX and not small, "vram_total_mib": total,
             "vram_used_mib": used, "vram_free_mib": total - used if total is not None and used is not None else None,
             "not_stock": self._not_stock(device),
         }

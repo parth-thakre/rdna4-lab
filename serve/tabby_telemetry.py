@@ -147,7 +147,7 @@ else:
     from loop_protection import Stopped
 
 
-VERSION = "1.1.0"
+VERSION = "1.2.0-9060xt.1"
 DEFAULT_LISTEN = "127.0.0.1:8097"
 DEFAULT_UPSTREAM = "http://127.0.0.1:8096"
 DEFAULT_LOG_DIR = os.path.expanduser("~/.local/state/exl3-rdna4")
@@ -653,6 +653,7 @@ GPU_NAMES: Dict[Tuple[str, Optional[str]], str] = {
     ("0x7550", "0xc2"): "Radeon RX 9070 GRE",
     ("0x7550", "0xc3"): "Radeon RX 9070",
     ("0x7550", None): "Radeon RX 9070 XT",
+    ("0x7590", None): "Radeon RX 9060 XT",
 }
 
 

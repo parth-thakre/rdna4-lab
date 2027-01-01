@@ -60,11 +60,12 @@ def link(path: Path, target: Path) -> None:
 class FakeMachine:
     """/sys, /proc and /dev of a 9700X with an RX 9070 XT and an iGPU."""
 
-    def __init__(self, root: Path, held_mib: int = 57, total_kib: int = 31_684_334, avail_kib: int = 21_810_000) -> None:
+    def __init__(self, root: Path, held_mib: int = 57, total_kib: int = 31_684_334, avail_kib: int = 21_810_000,
+                 device: str = "0x7550", gfx: int = 120001, vram_mib: int = 16304) -> None:
         self.root = root
         pci = root / "sys/devices/pci0000:00"
         self.card, igpu = pci / "0000:03:00.0", pci / "0000:13:00.0"
-        for dev, device_id, total, used in ((self.card, "0x7550", 16304, held_mib), (igpu, "0x13c0", 512, 20)):
+        for dev, device_id, total, used in ((self.card, device, vram_mib, held_mib), (igpu, "0x13c0", 512, 20)):
             write(dev / "vendor", "0x1002\n")
             write(dev / "device", device_id + "\n")
             write(dev / "mem_info_vram_total", str(total * MIB))
@@ -74,7 +75,7 @@ class FakeMachine:
         write(self.card / "hwmon/hwmon4/power1_cap_default", "304000000")
         link(root / "sys/class/drm/card1/device", self.card)
         link(root / "sys/class/drm/card2/device", igpu)
-        for n, (version, location) in enumerate(((0, 0), (100306, 0x1300), (120001, 0x300))):
+        for n, (version, location) in enumerate(((0, 0), (100306, 0x1300), (gfx, 0x300))):
             write(root / f"sys/class/kfd/kfd/topology/nodes/{n}/properties", f"gfx_target_version {version}\nlocation_id {location}\ndomain 0\n")
         disk = root / "sys/devices/nvme/nvme1n1"
         write(disk / "queue/rotational", "0\n")
@@ -112,6 +113,11 @@ class DetectAndRecommendTest(TempCase):
         "gpu_ok": True, "vram_total_mib": 16304, "held_mib": 57, "ram_gib": 30.2, "ram_class_gb": 32,
         "available_gib": 20.8, "storage": "ssd", "simd": "avx512-vbmi",
     }
+
+    def test_9060_xt_needs_16_gb(self) -> None:
+        for vram, supported in ((16304, True), (8176, False)):
+            gpu = FakeMachine(self.tmp / str(vram), device="0x7590", gfx=120000, vram_mib=vram).system().gpu()
+            self.assertEqual((gpu["name"], gpu["gfx"], gpu["supported"]), ("Radeon RX 9060 XT", "gfx1200", supported))
 
     def test_detect_gpu_ram_cpu_and_folders(self) -> None:
         system = FakeMachine(self.tmp, held_mib=1200).system()
@@ -986,6 +992,17 @@ radiance:decode_tokens_per_second{model_name="qwen4-35b-a3b",engine="0"} 131.7
             live = models.active()
             self.assertEqual((live["mode"], live["context"], live["slots"]), (None, 64 * 1024 - 256, 1))
 
+    def test_9060_xt_first_launch(self) -> None:
+        for size in (16304, 8176):
+            gpu = FakeMachine(self.tmp / str(size), device="0x7590", gfx=120000, vram_mib=size).system().gpu()
+            with mock.patch.object(self.state.system, "gpu", return_value=gpu):
+                detected = self.get("/api/system/detect")
+                if size == 16304:
+                    self.assertFalse(detected["blockers"])
+                    self.assertEqual(detected["recommendation"]["profile_id"], "glimmer-256k")
+                else:
+                    self.assertIn("16 GB RX 9060 XT", detected["blockers"][0]["title"])
+
     def test_detect_storage_space_and_diagnostics(self) -> None:
         d = self.get("/api/system/detect")
         self.assertEqual((d["gpu"]["held_mib"], d["engine"]["selected"], d["recommendation"]["profile_id"]), (57, "podman", "glimmer-256k"))
@@ -998,6 +1015,7 @@ radiance:decode_tokens_per_second{model_name="qwen4-35b-a3b",engine="0"} 131.7
         with mock.patch.object(self.state.apps.executor, "secrets", return_value=["executors-own-key"]):
             code, _, text = self.request("GET", f"/api/diagnostics/{report['report_id']}")
         self.assertEqual(code, 200)
+        self.assertIn(controller.tabby_telemetry.VERSION.encode(), text)
         self.assertIn(b"### System", text)
         self.assertNotIn(b"letmein123", text)
         self.assertNotIn(b"executors-own-key", text)

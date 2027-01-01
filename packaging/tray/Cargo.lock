@@ -274,7 +274,7 @@ dependencies = [
 
 [[package]]
 name = "exl3-tray"
-version = "1.1.0"
+version = "1.2.0-9060xt.1"
 dependencies = [
  "ksni",
  "serde_json",
