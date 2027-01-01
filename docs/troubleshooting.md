@@ -2,7 +2,9 @@
 
 [Host packages](#host-packages) · [Startup failures](#startup-failures) · [GPU hangs](#gpu-hangs-and-wrong-output) · [Report a problem](#report-a-problem)
 
-Run this from the repository root to collect the driver and server logs in one place.
+In RDNA4 Lab, open **Health → Run triage**. This checks your setup and opens a local report with recent driver and server logs. Review it for private information, then select **Copy report**. Nothing is uploaded automatically.
+
+From a source checkout, run this in the repository root.
 
 ```bash
 ./triage.sh --print
@@ -109,7 +111,7 @@ For a container, set the same variables on `container/run.sh` and read the outpu
 ## Report a problem
 
 Include the model, exact launch command and what happened at stock clocks and with `EXL3_TUNING=0`.
-Attach the report from `./triage.sh --print` after reviewing it. If the GPU hung and you had to reboot,
+Attach the report from **Run triage** or `./triage.sh --print` after reviewing it. If the GPU hung and you had to reboot,
 include the driver messages from the previous boot as well.
 
 ```bash

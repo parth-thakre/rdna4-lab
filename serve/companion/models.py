@@ -436,7 +436,10 @@ class Models:
         if not gpu["found"]:
             block("gpu_present", "No AMD graphics card found", "RDNA4 Lab needs an RX 9070, RX 9070 XT or 16 GB RX 9060 XT.")
         elif not gpu["supported"]:
-            block("gpu_supported", f"{gpu['name']} isn't supported", "RDNA4 Lab needs an RX 9070, RX 9070 XT or 16 GB RX 9060 XT.")
+            if gpu["gfx"] == "gfx1200":
+                block("gpu_supported", "These models need the 16 GB RX 9060 XT", "The 8 GB version has too little video memory.")
+            else:
+                block("gpu_supported", f"{gpu['name']} isn't supported", "RDNA4 Lab needs an RX 9070, RX 9070 XT or 16 GB RX 9060 XT.")
         if not engine["ready"]:
             block("engine", engine["issue"], "Models run in a container.", "Show the command" if engine["fix"] else None, engine["fix"])
         if not storage["writable"]:

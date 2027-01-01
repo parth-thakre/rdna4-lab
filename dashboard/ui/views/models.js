@@ -166,6 +166,7 @@ function onboarding(s) {
     <h2>${ready ? 'Your first model' : 'Check your setup'}</h2>
     <ul class="checks">${hardware.map(([ok, text]) => `<li>
       <span class="sr">${ok ? 'Ready' : 'Check'}</span>${icon(ok ? 'check' : 'close')}${esc(text)}</li>`).join('')}</ul>
+    ${gpu.gfx === 'gfx1200' && gpu.supported ? '<p class="fit-note">RX 9060 XT support is experimental. If setup fails, open <a href="#settings"><strong>Health</strong></a> and run triage.</p>' : ''}
     <div class="recommendation">
       ${ready ? `${modelLogo(m.id)}<div><strong>${esc(modelName(m))}</strong>
         <div class="spec">${esc([uses(s, m), specs(m), size(m)].filter(Boolean).join(' · '))}</div>
@@ -208,7 +209,7 @@ export function models(s) {
       <div class="actions">${mutate('stop','Stop')}${mutate('resume','Resume ' + modelName(held),'','primary')}</div></section>` : ''}
     ${s.active?.error ? '<p class="notice">' + esc(s.active.error.message || s.active.error) + '</p>' : ''}
     ${changed ? `<p class="mode-change">Previewing ${esc(modes[s.mode])}. ${esc(modelName(running[0]))} is still running in ${esc(modes[s.active.mode])}.</p>` : ''}
-    ${s.system.gpu.gfx === 'gfx1200' ? '<p class="mode-change">Speeds are from an RX 9070 XT. Yours will be slower.</p>' : ''}
+    ${s.system.gpu.gfx === 'gfx1200' && s.system.gpu.supported ? `<p class="mode-change">RX 9060 XT support is experimental. Speeds shown were measured on an RX 9070 XT.${s.phone ? '' : ' <a href="#settings"><strong>Run triage in Health</strong></a>'}</p>` : ''}
     ${section('Running', running, false)}
     ${section('Downloaded', other.filter(m => m.downloaded))}
     ${section('Available to download', other.filter(m => !m.downloaded))}`;

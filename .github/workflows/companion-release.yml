@@ -93,5 +93,9 @@ jobs:
               companion-v*-*) kind=(--prerelease --latest=false) ;;
               *) kind=(--latest) ;;
           esac
+          title="RDNA4 Lab ${GITHUB_REF_NAME#companion-v}"
+          if [[ $GITHUB_REF_NAME == companion-v*-9060xt.* ]]; then
+              title+=" · RX 9060 XT 16 GB (experimental Linux release)"
+          fi
           gh release create "$GITHUB_REF_NAME" dist/RDNA4-Lab-* dist/SHA256SUMS --verify-tag --notes-file dist/RELEASE_NOTES.md "${kind[@]}" \
-              --title "RDNA4 Lab ${GITHUB_REF_NAME#companion-v}"
+              --title "$title"

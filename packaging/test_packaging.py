@@ -209,11 +209,22 @@ class GameHook(CommandCase):
         self.assertFalse(hook.exists() or (self.state / "hook.token").exists())
 
 
-class WhoHasThePort(unittest.TestCase):
-    def test_the_token_stays_here_if_the_port_is_someone_elses(self) -> None:
+class LauncherTest(unittest.TestCase):
+    def setUp(self) -> None:
         spec = importlib.util.spec_from_file_location("exl3_launcher", PACKAGING / "launcher.py")
         launcher = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(launcher)
+        self.launcher = launcher
+
+    def test_preview_upgrade_order(self) -> None:
+        key = self.launcher.version_key
+        versions = ["1.1.0", "1.2.0-9060xt.1", "1.2.0-9060xt.2", "1.2.0-9060xt.10", "1.2.0"]
+        for older, newer in zip(versions, versions[1:]):
+            self.assertLess(key(older), key(newer))
+        self.assertEqual(key("1.2.0+build"), key("1.2.0"))
+
+    def test_the_token_stays_here_if_the_port_is_someone_elses(self) -> None:
+        launcher = self.launcher
         with tempfile.TemporaryDirectory() as folder:
             launcher.PROC = proc = Path(folder)
             (proc / "11/fd").mkdir(parents=True)

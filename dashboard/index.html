@@ -65,6 +65,14 @@
         <div id="update" role="status"></div>
         <div id="alerts" role="alert"></div>
         <div id="subnav" role="navigation" aria-label="Section"></div>
+        <section id="triage" hidden aria-label="Triage">
+          <div class="line">
+            <div><h2>Having trouble?</h2>
+              <small id="triage-help">Check your setup and review recent GPU and server logs. Nothing is uploaded.</small>
+            </div>
+            <button class="primary" data-action="triage" aria-describedby="triage-help" data-write disabled><span data-icon="health"></span><span role="status">Run triage</span></button>
+          </div>
+        </section>
         <section id="conversation" aria-label="Local chat" hidden>
           <div class="line">
             <h2 class="identity" id="chat-model"></h2>

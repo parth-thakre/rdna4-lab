@@ -992,6 +992,17 @@ radiance:decode_tokens_per_second{model_name="qwen4-35b-a3b",engine="0"} 131.7
             live = models.active()
             self.assertEqual((live["mode"], live["context"], live["slots"]), (None, 64 * 1024 - 256, 1))
 
+    def test_9060_xt_first_launch(self) -> None:
+        for size in (16304, 8176):
+            gpu = FakeMachine(self.tmp / str(size), device="0x7590", gfx=120000, vram_mib=size).system().gpu()
+            with mock.patch.object(self.state.system, "gpu", return_value=gpu):
+                detected = self.get("/api/system/detect")
+                if size == 16304:
+                    self.assertFalse(detected["blockers"])
+                    self.assertEqual(detected["recommendation"]["profile_id"], "glimmer-256k")
+                else:
+                    self.assertIn("16 GB RX 9060 XT", detected["blockers"][0]["title"])
+
     def test_detect_storage_space_and_diagnostics(self) -> None:
         d = self.get("/api/system/detect")
         self.assertEqual((d["gpu"]["held_mib"], d["engine"]["selected"], d["recommendation"]["profile_id"]), (57, "podman", "glimmer-256k"))
@@ -1004,6 +1015,7 @@ radiance:decode_tokens_per_second{model_name="qwen4-35b-a3b",engine="0"} 131.7
         with mock.patch.object(self.state.apps.executor, "secrets", return_value=["executors-own-key"]):
             code, _, text = self.request("GET", f"/api/diagnostics/{report['report_id']}")
         self.assertEqual(code, 200)
+        self.assertIn(controller.tabby_telemetry.VERSION.encode(), text)
         self.assertIn(b"### System", text)
         self.assertNotIn(b"letmein123", text)
         self.assertNotIn(b"executors-own-key", text)

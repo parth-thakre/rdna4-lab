@@ -238,7 +238,7 @@ class Diagnostics:
             raise ApiError("not_found", "That report is gone. Run the checks again.")
         with self._writing:  # two requests for one report share one run of triage.sh
             if report["text"] is None:
-                lines = ["RDNA4 Lab health report", f"Created {report['created_at']}", ""]
+                lines = [f"RDNA4 Lab {tabby_telemetry.VERSION} health report", f"Created {report['created_at']}", ""]
                 for c in report["checks"]:
                     lines.append(f"[{c['status']}] {c['title']}" + (f": {c['detail']}" if c["detail"] else ""))
                 report["text"] = anonymous(redact("\n".join(lines + ["", self._triage()]), self.models.state._secret_values()))

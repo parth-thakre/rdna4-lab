@@ -69,7 +69,7 @@ const jobPath = id => 'jobs/' + segment(id);
 const getApp = id => s.apps.find(app => app.id === id);
 // Which tasks each button has to wait for. An app can install, and a model download, while another model starts or stops.
 const appJobs = ['_app'], modelJobs = ['_model'], runJobs = ['storage_model', 'start_model', 'stop_model', 'pause_model'];
-const waits = {preference:[], updates:[], pause:runJobs, resume:runJobs, 'pause-now':[], ablation:modelJobs, start:runJobs, restart:runJobs, stop:runJobs, download:modelJobs, folder:modelJobs, move:modelJobs, delete:modelJobs, configure:appJobs, connect:appJobs, saved:appJobs, 'gpu-optimizations':[], protection:[], 'stop-request':[]};
+const waits = {triage:[], report:[], preference:[], updates:[], pause:runJobs, resume:runJobs, 'pause-now':[], ablation:modelJobs, start:runJobs, restart:runJobs, stop:runJobs, download:modelJobs, folder:modelJobs, move:modelJobs, delete:modelJobs, configure:appJobs, connect:appJobs, saved:appJobs, 'gpu-optimizations':[], protection:[], 'stop-request':[]};
 const hasActiveJob = (kinds = ['']) => [...s.jobs.values()].some(j => !finished(j) && (!j.kind || kinds.some(k => j.kind.endsWith(k))));
 const canWrite = () => s.writable && !s.offline;
 const media = matchMedia('(prefers-color-scheme: dark)');
@@ -165,6 +165,7 @@ function render(focus = false) {
   const restore = !focus && $('#canvas').contains(prior);
   const expanded = new Set(focus ? [] : [...main.querySelectorAll('details[open]')].map(d => d.id || d.className));
   updateTitle();
+  $('#triage').hidden = standalone || section !== 'settings';
   $('#toolbar').innerHTML = toolbars[view]?.(s) || '';
   $('#subnav').innerHTML = pages.length < 2 || (standalone && section !== 'models') ? '' : pages.map(([hash,label]) =>
     `<a href="#${hash}" ${hash === view ? 'aria-current="page"' : ''}>${label}</a>`).join('');
@@ -565,17 +566,23 @@ async function handle(action, id) {
     case 'preference': return send('system/desktop', {name:id, enabled:!s.system.desktop[id]});
     case 'updates': return send('system/updates');
     case 'diagnostics': return send('diagnostics/run', {deep:id === 'deep'});
+    case 'triage':
     case 'report': {
-      const control = $('[data-action="report"]');
-      control.disabled = true;
+      const control = $('#triage [role="status"]');
       control.textContent = 'Preparing report…';
       try {
-        const report = await get('diagnostics/' + segment(s.report.report_id));
-        return clipboard(report.text || report.report || (typeof report === 'string' ? report : JSON.stringify(report, null, 2)));
+        const report = action === 'triage' ? await post('diagnostics/run', {deep:false}) : s.report;
+        s.report = report;
+        render();
+        const text = await get('diagnostics/' + segment(report.report_id));
+        if (await dialog('Triage report', '<p>Check for private details before sharing. Nothing has been sent.</p>' +
+          '<pre class="triage-text" tabindex="0">' + esc(text) + '</pre>', 'Copy report', 'Close')) {
+          await clipboard(text);
+        }
       } finally {
-        control.disabled = false;
-        control.textContent = 'Copy report';
+        control.textContent = 'Run triage';
       }
+      break;
     }
     case 'fix': {
       const item = [...s.system.blockers || [], ...s.report?.checks || []].find(row => (row.id || row.code) === id);

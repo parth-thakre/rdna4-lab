@@ -154,6 +154,13 @@ class RadianceTest(unittest.TestCase):
             folder.mkdir(parents=True)
             (folder / "config.json").write_text("{}")
             (folder / ".download-complete").write_text(f["marker"] + "\n")
+        pins = dict(line.split("=", 1) for line in (self.root / "container/image.sh").read_text().splitlines()
+                    if line.startswith("IMAGE_"))
+        node = self.root / "sys/class/kfd/kfd/topology/nodes/1/properties"
+        self.used.with_name("mem_info_vram_total").write_text(f"{16304 << 20}\n")
+        for gfx, digest in ((120000, "IMAGE_DIGEST_GFX1200"), (120001, "IMAGE_DIGEST")):
+            node.write_text(f"gfx_target_version {gfx}\ndrm_render_minor 129\n")
+            self.assertIn(f"@{pins[digest]} ", self.launch(model=""))
         for held in (57, 2048, 2300):
             self.used.write_text(f"{held << 20}\n")
             calls = self.launch(model="glimmer", EXL3_DESKTOP="1", IMAGE="test")

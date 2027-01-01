@@ -298,6 +298,13 @@ input[role=switch]:checked::after {transform:translateX(13px)}
 .coding dd {color:var(--muted)}
 
 /* Health */
+#triage {max-width:840px;margin:0 auto 24px;padding-bottom:18px;border-bottom:1px solid var(--line)}
+main:has(#tools:not([hidden])) #triage {max-width:1060px}
+#triage small {margin-top:3px}
+#triage button {height:46px;min-width:158px;padding-inline:20px;font-size:15px;gap:9px}
+#triage button svg {width:18px;height:18px}
+#modal:has(.triage-text) {width:760px}
+.triage-text {overflow-wrap:anywhere}
 .health {margin:8px 0 24px}
 .health h2 {display:flex;align-items:center;gap:8px;min-height:30px}
 .health .row,.logs .row {min-height:44px;padding:7px 8px}
@@ -415,6 +422,7 @@ pre {white-space:pre-wrap;max-height:52vh;overflow:auto;background:var(--rail);b
   .health li .actions {margin-left:auto}
 }
 @container (max-width:440px) {
+  #triage .line {flex-direction:column;align-items:stretch}
   .app-row {grid-template-columns:1fr;gap:5px}
   .app-row .role,.app-row .tags,.app-row .actions {grid-area:auto;justify-self:start;padding-left:15px}
   .app-row .actions {margin-top:4px}

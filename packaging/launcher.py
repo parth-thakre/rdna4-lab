@@ -91,8 +91,11 @@ def own_version() -> str:
     return found[1]
 
 
-def version_key(version: str) -> tuple[int, ...]:
-    return tuple(int(n) for n in re.findall(r"\d+", version.split("-")[0].split("+")[0]))
+def version_key(version: str) -> tuple[tuple[int, ...], bool, tuple]:
+    # A stable release replaces its previews. Compare numbered previews numerically.
+    core, separator, preview = version.split("+", 1)[0].partition("-")
+    parts = tuple((0, int(n)) if n.isdecimal() else (1, n) for n in preview.split("."))
+    return tuple(map(int, re.findall(r"\d+", core))), not separator, parts
 
 
 def tray_binary() -> Path | None:
