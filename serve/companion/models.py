@@ -380,6 +380,8 @@ class Models:
         # A capped Full GPU launch can look identical to the 64k Desktop preset.
         if c.get("launch") and c["launch"] == last.get("job") and last.get("profile_id") == profile.id:
             return last.get("mode")
+        if c.get("launch_mode") in MODES:
+            return c["launch_mode"]
         mode = profile.mode_of(c["env"])
         if mode is None and last.get("profile_id") == profile.id:
             # The user changed one of the mode's own settings when starting it here
