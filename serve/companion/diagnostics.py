@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from .models import Models
 
 KEEP_REPORTS = 10
-# The filter triage.sh uses on the kernel log
+# triage.sh also includes details printed after a page fault. Only count error lines here.
 KERNEL_SOURCE = re.compile(r"amdgpu|kfd|\[drm", re.I)
 KERNEL_ERROR = re.compile(r"\b(error|fail\w*|fault|reset|hang|timeout|timed out|wedged|lost|corrupt\w*)\b", re.I)
 
@@ -62,7 +62,10 @@ class Diagnostics:
         if not text:
             return "skip", "Your account can't read the kernel log"
         bad = [line for line in text.splitlines() if KERNEL_SOURCE.search(line) and KERNEL_ERROR.search(line)]
-        return ("warn", f"{len(bad)} since startup. Latest: {redact(bad[-1])[:200]}") if bad else ("pass", "None since startup")
+        if not bad:
+            return "pass", "None since startup"
+        count = "1 log line" if len(bad) == 1 else f"{len(bad)} log lines"
+        return "warn", f"{count} since startup. Latest: {redact(bad[-1])[:200]}"
 
     def checks(self) -> list[dict[str, Any]]:
         models = self.models
@@ -157,7 +160,8 @@ class Diagnostics:
         else:
             add("model_api", "skip", "Model answers", "No model is running")
         add("draft_loaded", *self._draft(ready, engine["selected"]))
-        add("kernel_gpu_errors", *(lambda s, text: (s, "Graphics driver errors", text))(*self._kernel_errors()))
+        status, detail = self._kernel_errors()
+        add("kernel_gpu_errors", status, "Graphics driver errors (all GPUs)", detail)
 
         port = models.state.upstream_parsed.port or 80
         if state in ("stopped", "failed") and listening(port):
