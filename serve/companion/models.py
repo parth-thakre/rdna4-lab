@@ -214,6 +214,7 @@ class Models:
                 "image": config.get("Image"),
                 "live": live,
                 "launch": labels.get(f"{LABEL}.launch"),
+                "launch_mode": labels.get(f"{LABEL}.mode"),
                 "running": bool(st.get("Running")),
                 "exit_code": int(st.get("ExitCode") or 0),
                 "oom": bool(st.get("OOMKilled")),
@@ -1128,6 +1129,9 @@ class Models:
             **env, "CT": engine, "MODELS": str(folder), "PORT": port, "COMPANION_JOB": job.id,
             "NO_TRIAGE": "1", "ALLOW_NOT_STOCK": "1",  # it can't ask: the job's log has no keyboard, and start() asked already
         })
+        # Keep the preset on the container even if loading fails before last_start is written.
+        if subcommand is None and self._starting_mode in MODES:
+            full_env["COMPANION_MODE"] = self._starting_mode
         argv = ["bash", str(self.recipe / "container/run.sh"), *([subcommand] if subcommand else [])]
         proc = subprocess.Popen(
             argv, env=full_env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

@@ -375,7 +375,7 @@ for key in CTX SPLIT EXL3_ABLATION EXL3_DESKTOP BATCH VISION EXL3_CUSTOM EXL3_TU
 done
 cat > "$here/container.json" <<END
 [{"Id": "c$RANDOM$RANDOM$RANDOM", "State": {"Running": true, "ExitCode": 0, "StartedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"},
-  "Config": {"Labels": {"io.exl3.companion": "1", "io.exl3.companion.launch": "$COMPANION_JOB"}, "Env": ["MODEL=$MODEL"$settings]}}]
+  "Config": {"Labels": {"io.exl3.companion": "1", "io.exl3.companion.launch": "$COMPANION_JOB", "io.exl3.companion.mode": "$COMPANION_MODE"}, "Env": ["MODEL=$MODEL"$settings]}}]
 END
 echo "starting exl3-rdna4 ($CT, $MODEL, ${CTX:-default} context)"
 echo "ready: $MODEL on http://127.0.0.1:$PORT/v1 (OpenAI-compatible, no API key; local only)"

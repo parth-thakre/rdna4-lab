@@ -298,6 +298,7 @@ export function subscribe(path, handlers) {
         active = {state:'ready',id:m.id,mode:job.mode,context:recipe.context,slots:recipe.slots};
         if (m.backend === 'tabby') {
           active.exl3 = {gpu_optimizations:system.gpu_optimizations,hip_memory_caching:system.hip_memory_caching,
+            desktop_limit_requested:recipe.env.EXL3_DESKTOP === '1',
             speculative_decoding:system.speculative_decoding || ['inkling-128k','qwen38-96k','qwen4-1m'].includes(m.id)};
           if (system.limit_context_64k && m.id !== 'qwen4-1m') active.context = Math.min(active.context, 64*1024-256);
         }

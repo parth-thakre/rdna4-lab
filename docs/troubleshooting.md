@@ -98,7 +98,7 @@ with no runtime switch. Radiance is unaffected.
 
 ### Isolate a GPU page fault
 
-Run **Health → Run triage** before changing anything. In **EXL3 troubleshooting**, change one setting at a time, choose **Restart model** and retry the same prompt. Run triage again. The EXL3 section distinguishes saved preferences from the running model, a paused session or the last successful launch. Check the boot and PCI address on each kernel message. A fault on a previous boot may be unrelated to the current request.
+Run **Health → Run triage** before changing anything. In **EXL3 troubleshooting**, change one setting at a time, choose **Restart model** and retry the same prompt. Run triage again. The EXL3 section distinguishes saved preferences from the running model, a paused session or the last successful launch. For a hang or crash during startup, it shows the requested context and launch mode if the container is still available. Check the boot and PCI address on each kernel message. A fault on a previous boot may be unrelated to the current request.
 
 | Setting | What to try |
 |---|---|

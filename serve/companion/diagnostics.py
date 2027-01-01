@@ -222,8 +222,11 @@ class Diagnostics:
                 last = self.models.store.get("last_start") or {}
                 if c.get("launch") and c["launch"] == last.get("job"):
                     active = last
-                elif not active.get("mode"):
-                    active = {"mode": profile.mode_of(c["env"])}
+                elif c.get("launch_mode") in MODE_NAMES:
+                    active = {"mode": c["launch_mode"]}
+                elif not job:
+                    # 64k can be either preset. Older containers have no mode label.
+                    active = {}
                 requested = c["env"].get("CTX", "")
         if not flags and state in ("stopped", "failed", "paused"):
             paused = state == "paused"

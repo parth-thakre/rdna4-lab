@@ -157,13 +157,6 @@ esac
 # Every setting is checked here, before anything is pulled, downloaded or replaced: a typo must never take down a
 # server that is already running
 bad() { echo "run.sh: $*" >&2; exit 2; }
-case ${PYTORCH_NO_HIP_MEMORY_CACHING:-0} in
-    0) ;;
-    1) if $serving && ! $radiance && [ "${EXL3_DESKTOP:-0}" = 1 ]; then
-           echo "HIP memory caching is off. PyTorch cannot enforce the Desktop VRAM limit." >&2
-       fi ;;
-    *) bad "PYTORCH_NO_HIP_MEMORY_CACHING should be 0 or 1" ;;
-esac
 case ${RADIANCE_DESKTOP:-0} in
     0) ;;
     1) $radiance || bad "RADIANCE_DESKTOP requires a Radiance model" ;;
@@ -174,6 +167,13 @@ case ${EXL3_DESKTOP:-0} in
     1) ! $radiance || bad "Use RADIANCE_DESKTOP=1 with a Radiance model"
        [ "$MODEL" != glimmer35 ] || bad "Glimmer 3.5 bpw and its drafter don't fit next to 2 GiB of other apps. Use MODEL=glimmer" ;;
     *) bad "EXL3_DESKTOP should be 0 or 1" ;;
+esac
+case ${PYTORCH_NO_HIP_MEMORY_CACHING:-0} in
+    0) ;;
+    1) if $serving && [ "${EXL3_DESKTOP:-0}" = 1 ]; then
+           echo "HIP memory caching is off. PyTorch cannot enforce the Desktop VRAM limit." >&2
+       fi ;;
+    *) bad "PYTORCH_NO_HIP_MEMORY_CACHING should be 0 or 1" ;;
 esac
 case ${RADIANCE_CONTROL_VECTOR:-0} in
     0) ;;
@@ -659,7 +659,7 @@ if [ "${EXL3_DESKTOP:-0}" = 1 ]; then
     model_args+=(-e RDNA4_VRAM_RESERVE_MIB=$((margin + (held > 2048 ? held : 2048))))
 fi
 server_id=$("$CT" run -d --name "$NAME" --label io.exl3.companion=1 ${COMPANION_JOB:+--label "io.exl3.companion.launch=$COMPANION_JOB"} \
-    "${gpu_args[@]}" "${user_args[@]}" --shm-size 8g \
+    ${COMPANION_MODE:+--label "io.exl3.companion.mode=$COMPANION_MODE"} "${gpu_args[@]}" "${user_args[@]}" --shm-size 8g \
     -e MODEL="$MODEL" ${CTX:+-e CTX="$CTX"} ${BATCH:+-e BATCH="$BATCH"} ${DRAFT:+-e DRAFT="$DRAFT"} \
     "${model_args[@]}" "${env_args[@]}" -p "127.0.0.1:$PORT:8096" "$IMAGE" "${server_cmd[@]}") ||
     die "the container didn't start"
