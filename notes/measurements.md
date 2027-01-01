@@ -631,7 +631,8 @@ the server started. Each run did code, prose, a tool call, an image, a 26k promp
 | 3.0 bpw, 128k | 1,024 | 963 MiB | passed, 0 failed allocations; 873 tok/s prefill, 145 tok/s code |
 | 3.5 bpw, 64k | 1,024 | 963 MiB | passed; 1,673 tok/s prefill, 134 tok/s code |
 
-`EXL3_INT8_SLICE_N=2048` or `1024` on 3.0 bpw failed to load next to 691 or 963 MiB.
+`EXL3_INT8_SLICE_N=2048` or `1024` on 3.0 bpw failed to load next to 691 or 963 MiB with the December 19 weights.
+On January 1, 2027, the [128k Desktop preset](../docs/glimmer.md#full-gpu-or-headroom) with ExLlamaV3 1.7.6 and the current 3.0 bpw weights loaded with `2048` and answered a 7,869-token prompt after a 164-token prompt on the RX 9070 XT.
 
 The December 24 weights, both at `chunk_size` 1,024 with 963 MiB in use before, had 0 failed allocations:
 

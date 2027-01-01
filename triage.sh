@@ -91,8 +91,10 @@ kernel_log() {
     fi
     # AMDGPU can log the process and fault details on separate lines from "page fault".
     out=$(grep -iE 'amdgpu|kfd|\[drm' <<<"$out" |
-        grep -iE '\b(error|fail\w*|fault|reset|hang|timeout|timed out|wedged|lost|corrupt\w*)\b|in process .* pid [0-9]+|VM_L2_PROTECTION_FAULT_STATUS|Faulty UTCL2 client ID|PERMISSION_FAULTS|MAPPING_ERROR' |
-        tail -n 40)
+        grep -iE -e '\b(error|fail\w*|fault|reset|hang|timeout|timed out|wedged|lost|corrupt\w*)\b' \
+            -e '\bprocess .* pid [0-9]+|page starting at address|VM_L2_PROTECTION_FAULT_STATUS|Faulty UTCL2 client ID' \
+            -e 'PERMISSION_FAULTS|MAPPING_ERROR|WALKER_ERROR' |
+        tail -n 120)
     echo "${out:-no amdgpu errors}"
 }
 
@@ -106,7 +108,11 @@ collect() {
     endsec
     section "GPU"
     # A second GPU may be well past the first 40 devices, even if its driver failed to bind.
-    lspci -Dnn 2>/dev/null | grep -Ei '^[[:xdigit:]:.]+ .*\[03[[:xdigit:]]{2}\]:' || echo "No display controllers found with lspci"
+    if command -v lspci >/dev/null; then
+        lspci -Dnn 2>/dev/null | grep -Ei '^[[:xdigit:]:.]+ .*\[03[[:xdigit:]]{2}\]:' || echo "No display controllers found with lspci"
+    else
+        echo "lspci not available"
+    fi
     [ -d /sys/module/amdgpu ] && echo "amdgpu module: loaded" || echo "amdgpu module: not detected in sysfs"
     ls -l /dev/kfd /dev/dri/renderD* 2>&1
     if [ -e /dev/dxg ]; then

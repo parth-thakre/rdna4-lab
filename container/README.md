@@ -153,14 +153,14 @@ If startup fails, `run.sh` offers to launch `./triage.sh` with Claude Code, Code
 
 ```bash
 docker pull ghcr.io/parth-thakre/exl3-rdna4:latest
-docker run -d --name exl3-rdna4 -e MODEL=glimmer -e CTX=128k --device /dev/kfd --device /dev/dri \
+docker run -d --name exl3-rdna4 -e MODEL=glimmer -e CTX=128k -e EXL3_INT8_SLICE_N=2048 --device /dev/kfd --device /dev/dri \
     --group-add "$(stat -c %g /dev/kfd)" --group-add "$(stat -c %g /dev/dri/renderD128)" --shm-size 8g \
     -p 127.0.0.1:8096:8096 -v ~/.cache/exl3-rdna4/models:/models:ro ghcr.io/parth-thakre/exl3-rdna4:latest
 ```
 
 With Podman, replace the two `--group-add` flags with `--group-add keep-groups --security-opt label=disable`.
 
-The launcher passes the model and context explicitly. To get the same Desktop preset when running the pinned image directly, include `-e MODEL=glimmer -e CTX=128k` as shown above. That image still defaults to Qwen4 when run directly. Images built from this checkout default to Glimmer for both startup and `entrypoint.sh download`.
+The example uses the Desktop preset’s model, context and smaller reconstruction slices. For the 2 GiB desktop memory budget, use `container/run.sh`. It measures current GPU memory use and sets the memory limit before starting the container.
 
 To fetch the weights separately, use `container/run.sh download` or pass a model name to the image, for example `download nemochonk` or `download glimmer`, with a writable mount at `/models`. When running the image directly, use numeric `-e CTX=320k` or `-e CTX=192k` for Glimmer 3.0 bpw and `-e CTX=256k` or `-e CTX=96k` for 3.5 bpw. Only `container/run.sh` translates `full` and `headroom`. With `-e MODEL=glimmer35`, also pass `-e EXL3_INT8_SLICE_N=2048`.
 
