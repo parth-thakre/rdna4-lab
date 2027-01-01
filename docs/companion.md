@@ -4,7 +4,7 @@ You'll need x86-64 Linux, Docker or Podman, and a working AMD GPU driver. We tes
 
 ## Install the app
 
-Choose one package from the [RX 9060 XT preview](https://github.com/parth-thakre/rdna4-lab/releases/tag/companion-v1.2.0-9060xt.1) or the [stable release for RX 9070 and 9070 XT](https://github.com/parth-thakre/rdna4-lab/releases/latest). You can also [run from source](#run-from-source).
+Choose one package from the [RX 9060 XT preview](https://github.com/parth-thakre/rdna4-lab/releases/tag/companion-v1.2.0-9060xt.2) or the [stable release for RX 9070 and 9070 XT](https://github.com/parth-thakre/rdna4-lab/releases/latest). You can also [run from source](#run-from-source).
 
 - **AppImage** works across distributions and includes Python. Save it somewhere permanent, allow execution in the file's properties, then double-click it.
 - **Fedora** users can open the RPM in Software. On **Debian 12+ or Ubuntu 24.04+**, open the DEB in the package installer. Install it, then choose **RDNA4 Lab** from the app menu.

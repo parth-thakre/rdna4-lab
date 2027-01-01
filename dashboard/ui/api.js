@@ -65,7 +65,8 @@ export async function chatBudget(messages, context, signal) {
   if (length > context * 16) throw new Error('Too much text to check at once. Try a smaller file or a new chat.');
   const response = await fetch('/v1/messages/count_tokens', {
     method:'POST', headers:{'Content-Type':'application/json'}, signal,
-    mode:'same-origin', credentials:'omit', redirect:'error', cache:'no-store',
+    // Keep the default fetch mode for Firefox, as in streamChat.
+    credentials:'omit', redirect:'error', cache:'no-store',
     body:JSON.stringify({model:'exl3-local', messages:text})
   });
   const data = response.ok && await response.json().catch(() => null);

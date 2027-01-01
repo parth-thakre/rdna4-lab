@@ -1,6 +1,6 @@
 [package]
 name = "exl3-tray"
-version = "1.2.0-9060xt.1"
+version = "1.2.0-9060xt.2"
 edition = "2024"
 rust-version = "1.89"
 description = "System tray for RDNA4 Lab"
