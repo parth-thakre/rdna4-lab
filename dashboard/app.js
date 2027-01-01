@@ -1555,7 +1555,8 @@ export function createTools(host, {demo, standalone, phone, baseURL, openModel})
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream',
           ...(local ? {'X-Client': 'RDNA4 Lab'} : authHeaders(key)) },
-        ...(local && {redirect:'error', credentials:'omit', mode:'same-origin'}),
+        // Use fetch's default mode. With no-referrer, Firefox sends Origin: null in same-origin mode.
+        ...(local && {redirect:'error', credentials:'omit'}),
         body: JSON.stringify({ ...body, stream: true, stream_options: { include_usage: true } }),
         signal,
         cache: 'no-store',

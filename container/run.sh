@@ -44,7 +44,7 @@
 # CT=docker|podman (default: whichever works, Docker first), NO_TRIAGE=1 (don't offer ./triage.sh on failure),
 # ALLOW_NOT_STOCK=1 (don't ask before serving on an undervolted or power-limited card),
 # EXL3_QC_STAGING=0 (~0.2 GB less VRAM at 128k for 17-28% slower long-prompt prefill; notes/measurements.md).
-# Glimmer also accepts CTX=full|headroom above. For glimmer35, EXL3_INT8_SLICE_N defaults to 2048.
+# Glimmer also accepts CTX=full|headroom above. EXL3_INT8_SLICE_N defaults to 2048 for glimmer35 and 3.0 bpw Desktop at 128k.
 # For nemochonk, EXL3_EMBED_STREAM defaults to 1 (token table on disk, 1.5 GB less RAM; 0 keeps it in RAM).
 # Every other EXL3_* variable (EXL3_TUNING=0 and the rest of setup/env.sh) and the ROCm debug variables AMD_LOG_LEVEL,
 # AMD_LOG_MASK, AMD_SERIALIZE_KERNEL, AMD_SERIALIZE_COPY and HIP_LAUNCH_BLOCKING are passed into the container too
@@ -241,9 +241,9 @@ case $MODEL:$CTX in
     glimmer35:full)     CTX=256k ;;
     glimmer35:headroom) CTX=96k ;;
 esac
-# The 8-bit head leaves less room for DFlash2 prefill after vision and concurrent requests. Limit
-# reconstruction to 2,048 columns per slice to avoid a 256 MiB temporary allocation.
-if [ "$MODEL" = glimmer35 ]; then
+# Avoid a 256 MiB temporary allocation during DFlash2 prefill. It can fail with the
+# 3.5 bpw head or under the 3.0 bpw Desktop memory limit after a short chat.
+if [[ $MODEL == glimmer35 || ( $MODEL == glimmer && $CTX == 128[kK] && ${EXL3_DESKTOP:-0} == 1 ) ]]; then
     export EXL3_INT8_SLICE_N=${EXL3_INT8_SLICE_N:-2048}
 fi
 # NemoChonk with image input only fits in 32 GB of RAM if its 1.5 GB token table stays on disk. Same speed.

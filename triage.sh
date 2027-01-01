@@ -89,7 +89,12 @@ kernel_log() {
     else
         echo "(not readable as you; with sudo: sudo journalctl -k -b $1 | grep -iE 'amdgpu|kfd|drm')"; return
     fi
-    out=$(grep -iE 'amdgpu|kfd|\[drm' <<<"$out" | grep -iE '\b(error|fail\w*|fault|reset|hang|timeout|timed out|wedged|lost|corrupt\w*)\b' | tail -n 40)
+    # AMDGPU can log the process and fault details on separate lines from "page fault".
+    out=$(grep -iE 'amdgpu|kfd|\[drm' <<<"$out" |
+        grep -iE -e '\b(error|fail\w*|fault|reset|hang|timeout|timed out|wedged|lost|corrupt\w*)\b' \
+            -e '\bprocess .* pid [0-9]+|page starting at address|VM_L2_PROTECTION_FAULT_STATUS|Faulty UTCL2 client ID' \
+            -e 'PERMISSION_FAULTS|MAPPING_ERROR|WALKER_ERROR' |
+        tail -n 120)
     echo "${out:-no amdgpu errors}"
 }
 
@@ -102,8 +107,13 @@ collect() {
     echo "disk: $(df -h . 2>/dev/null | awk 'NR==2{print $4 " free here"}')"
     endsec
     section "GPU"
-    run lspci -nn 2>/dev/null | grep -iE 'vga|display|3d' || echo "lspci not available"
-    lsmod 2>/dev/null | grep -q '^amdgpu' && echo "amdgpu module: loaded" || echo "amdgpu module: NOT loaded"
+    # A second GPU may be well past the first 40 devices, even if its driver failed to bind.
+    if command -v lspci >/dev/null; then
+        lspci -Dnn 2>/dev/null | grep -Ei '^[[:xdigit:]:.]+ .*\[03[[:xdigit:]]{2}\]:' || echo "No display controllers found with lspci"
+    else
+        echo "lspci not available"
+    fi
+    [ -d /sys/module/amdgpu ] && echo "amdgpu module: loaded" || echo "amdgpu module: not detected in sysfs"
     ls -l /dev/kfd /dev/dri/renderD* 2>&1
     if [ -e /dev/dxg ]; then
         ls -l /dev/dxg /usr/lib/wsl/lib/libdxcore.so 2>&1
