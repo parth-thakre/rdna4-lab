@@ -369,10 +369,13 @@ FAKE_RUN_SH = """\
 #!/bin/bash
 here=$(cat "$(dirname "$0")/bin"); env > "$here/env"
 [ "$MODEL" = qwen38 ] && MODEL=qwen
+settings=
+for key in CTX SPLIT EXL3_ABLATION EXL3_DESKTOP BATCH VISION EXL3_CUSTOM EXL3_TUNING DRAFT PYTORCH_NO_HIP_MEMORY_CACHING; do
+    if [ -n "${!key}" ]; then settings+=", \\"$key=${!key}\\""; fi
+done
 cat > "$here/container.json" <<END
 [{"Id": "c$RANDOM$RANDOM$RANDOM", "State": {"Running": true, "ExitCode": 0, "StartedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"},
-  "Config": {"Labels": {"io.exl3.companion": "1", "io.exl3.companion.launch": "$COMPANION_JOB"}, "Env": ["MODEL=$MODEL", "CTX=$CTX", "SPLIT=$SPLIT", "EXL3_ABLATION=$EXL3_ABLATION", "EXL3_DESKTOP=$EXL3_DESKTOP",
-    "BATCH=$BATCH", "VISION=$VISION", "EXL3_CUSTOM=$EXL3_CUSTOM", "EXL3_TUNING=$EXL3_TUNING"]}}]
+  "Config": {"Labels": {"io.exl3.companion": "1", "io.exl3.companion.launch": "$COMPANION_JOB", "io.exl3.companion.mode": "$COMPANION_MODE"}, "Env": ["MODEL=$MODEL"$settings]}}]
 END
 echo "starting exl3-rdna4 ($CT, $MODEL, ${CTX:-default} context)"
 echo "ready: $MODEL on http://127.0.0.1:$PORT/v1 (OpenAI-compatible, no API key; local only)"
@@ -612,7 +615,7 @@ class DesktopTest(ServerCase):
 class SecurityTest(ServerCase):
     CHANGES = ("/api/system/storage/move", "/api/models/qwen4-256k/delete", "/api/system/desktop", "/api/system/updates", "/api/models/glimmer-256k/ablation", "/api/system/onboarding", "/api/models/qwen4-256k/start", "/api/models/stop",
                "/api/models/pause", "/api/models/resume", "/api/game/start", "/api/apps/open-webui/install", "/api/system/launch-code",
-               "/api/protection", "/api/system/gpu-optimizations", "/api/requests/req-0123456789ab/stop")
+               "/api/protection", "/api/system/gpu-optimizations", "/api/system/exl3-settings", "/api/requests/req-0123456789ab/stop")
 
     def assert_refused(self, want: int, code: str, *args: Any, **kw: Any) -> None:
         status_, headers, raw = self.request(*args, **kw)
@@ -1067,6 +1070,52 @@ class PauseTest(ServerCase):
         self.assertEqual(self.run_env()["EXL3_TUNING"], "0")
         self.start_model("qwen4-256k", restart=True, confirm=["replace_running"])
         self.assertNotIn("EXL3_TUNING", self.run_env())
+
+    def test_capped_full_gpu_survives_pause(self):
+        # At 64k both Glimmer 3.5 bpw presets have identical container settings.
+        self.installed("glimmer-128k")
+        self.post("/api/system/exl3-settings", {"limit_context_64k": True}, 200)
+        self.start_model("glimmer-128k", mode="full_gpu")
+        self.assertEqual(self.run_env()["CTX"], "64k")
+        self.assertEqual(self.pause()["state"], "succeeded")
+        self.post("/api/system/exl3-settings", {"limit_context_64k": False}, 200)
+        self.assertEqual(self.wait_job(self.post("/api/models/resume")["job_id"])["state"], "succeeded")
+        self.start_model("glimmer-128k", restart=True, confirm=["replace_running"])
+        self.assertEqual(self.run_env()["CTX"], "128k")
+
+    def test_exl3_troubleshooting_restart_resume_and_report(self):
+        path = "/api/system/exl3-settings"
+        self.installed("glimmer-256k")
+        defaults = self.state.store.exl3_settings()
+        for bad in ({"hip_memory_caching": "0"}, {"engine": True}, {}):
+            self.post(path, bad, 400)
+        prefs = {key: not value for key, value in defaults.items()}
+        self.assertEqual(self.post(path, prefs, 200), prefs)
+        self.assertEqual(Store(self.state.store.root).exl3_settings(), prefs)
+        catalog = {m["id"]: m for m in self.get("/api/models")["models"]}
+        desktop = catalog["glimmer-256k"]["modes"]["desktop"]
+        self.assertEqual((desktop["context"], desktop["draft"]), (64 * 1024 - 256, "none"))
+        self.assertEqual(catalog["inkling-128k"]["modes"]["desktop"]["env"]["CTX"], "32k")
+        self.assertEqual(catalog["qwen38-96k"]["modes"]["desktop"]["draft"], "dflash2")
+        self.assertEqual(catalog["qwen4-1m"]["modes"]["full_gpu"]["env"]["CTX"], "1m")
+        self.assertNotIn("PYTORCH_NO_HIP_MEMORY_CACHING", catalog["glimmer-radiance-256k"]["advanced"])
+        question = self.post("/api/models/glimmer-256k/start", {"mode": "desktop"}, 409)
+        self.assertEqual(question["error"]["confirm_code"], "uncached_hip")
+        self.start_model("glimmer-256k", mode="desktop", confirm=["uncached_hip"])
+        self.assertEqual(self.pause()["state"], "succeeded")
+        self.post(path, defaults, 200)
+        self.assertEqual(self.wait_job(self.post("/api/models/resume")["job_id"])["state"], "succeeded")
+        env = self.run_env()
+        self.assertEqual([env[k] for k in ("CTX", "DRAFT", "EXL3_TUNING", "PYTORCH_NO_HIP_MEMORY_CACHING")],
+                         ["64k", "none", "0", "1"])
+        report = self.post("/api/diagnostics/run", {"deep": False}, 200)
+        text = self.request("GET", f"/api/diagnostics/{report['report_id']}")[2].decode()
+        self.assertIn("Next start: GPU optimizations on, HIP memory caching on, speculative decoding on", text)
+        self.assertIn("Running (glimmer-256k): GPU optimizations off, HIP memory caching off, speculative decoding off", text)
+        self.start_model("glimmer-256k", restart=True, confirm=["replace_running"])
+        self.assertEqual(self.run_env()["CTX"], "128k")
+        for key in ("DRAFT", "EXL3_TUNING", "PYTORCH_NO_HIP_MEMORY_CACHING"):
+            self.assertNotIn(key, self.run_env())
 
     def idle(self):
         self.state.models.check_idle()

@@ -77,7 +77,7 @@ Keep the model and prompt fixed, then repeat the request after each change.
 
 1. **Restore stock clocks and voltage** in LACT or CoreCtrl. Check for startup profiles that reapply the undervolt.
    `ALLOW_NOT_STOCK=1` only skips the launch warning.
-2. **Try turning off GPU optimizations.** In RDNA4 Lab, open **Health → Diagnostics**, turn off
+2. **Try turning off GPU optimizations.** In RDNA4 Lab, open **Health → EXL3 troubleshooting**, turn off
    **GPU optimizations for EXL3**, then stop and start the model. Resume keeps the paused settings.
    For a command-line launch, stop the server with `serve/stop_tabby.sh` or `container/run.sh stop`,
    then restart with `EXL3_TUNING=0` using the matching command below.
@@ -95,6 +95,21 @@ row limits. The app and `container/run.sh` also disable optional GPU paths for f
 recurrent checkpoints and expert routing, caching and prefill. These settings override individual flags.
 The GPU stays in use. The patched build keeps its correctness fixes, fixed-order routing and optimizations
 with no runtime switch. Radiance is unaffected.
+
+### Isolate a GPU page fault
+
+Run **Health → Run triage** before changing anything. In **EXL3 troubleshooting**, change one setting at a time, choose **Restart model** and retry the same prompt. Run triage again. The EXL3 section distinguishes saved preferences from the running model, a paused session or the last successful launch. For a hang or crash during startup, it shows the requested context and launch mode if the container is still available. Check the boot and PCI address on each kernel message. A fault on a previous boot may be unrelated to the current request.
+
+| Setting | What to try |
+|---|---|
+| GPU optimizations for EXL3 | Turn off the optional optimizations described above. |
+| Speculative decoding | Turn off to run Glimmer, Qwen4 256k or NemoChonk without a drafter (`DRAFT=none`). |
+| Limit context to 64k | Turn on to reduce the cache size (`CTX=64k`). Smaller presets and Qwen4 1M keep their context. |
+| HIP memory caching | Turn off to test the PyTorch allocator (`PYTORCH_NO_HIP_MEMORY_CACHING=1`). This can slow replies considerably and bypasses the 2 GiB Desktop VRAM limit. Close other GPU apps first. |
+
+Settings persist across launches. **Restore defaults** and restart after testing. Resume restores the paused settings. These switches do not affect Radiance.
+
+![The four switches in Health and the running Glimmer settings after a restart.](images/exl3-troubleshooting.webp)
 
 ### Identify a hanging shader
 

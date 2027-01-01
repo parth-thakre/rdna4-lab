@@ -44,11 +44,12 @@
 # CT=docker|podman (default: whichever works, Docker first), NO_TRIAGE=1 (don't offer ./triage.sh on failure),
 # ALLOW_NOT_STOCK=1 (don't ask before serving on an undervolted or power-limited card),
 # EXL3_QC_STAGING=0 (~0.2 GB less VRAM at 128k for 17-28% slower long-prompt prefill; notes/measurements.md).
-# Glimmer also accepts CTX=full|headroom above. EXL3_INT8_SLICE_N defaults to 2048 for glimmer35 and 3.0 bpw Desktop at 128k.
+# Glimmer also accepts CTX=full|headroom above. EXL3_INT8_SLICE_N defaults to 2048 for glimmer35 and 3.0 bpw Desktop at 64k or 128k.
 # For nemochonk, EXL3_EMBED_STREAM defaults to 1 (token table on disk, 1.5 GB less RAM; 0 keeps it in RAM).
 # Every other EXL3_* variable (EXL3_TUNING=0 and the rest of setup/env.sh) and the ROCm debug variables AMD_LOG_LEVEL,
 # AMD_LOG_MASK, AMD_SERIALIZE_KERNEL, AMD_SERIALIZE_COPY and HIP_LAUNCH_BLOCKING are passed into the container too
 # (README, "GPU hangs and wrong output").
+# PYTORCH_NO_HIP_MEMORY_CACHING=1 disables allocator caching and bypasses the Desktop VRAM limit.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 source "$ROOT/container/image.sh"
@@ -167,6 +168,13 @@ case ${EXL3_DESKTOP:-0} in
        [ "$MODEL" != glimmer35 ] || bad "Glimmer 3.5 bpw and its drafter don't fit next to 2 GiB of other apps. Use MODEL=glimmer" ;;
     *) bad "EXL3_DESKTOP should be 0 or 1" ;;
 esac
+case ${PYTORCH_NO_HIP_MEMORY_CACHING:-0} in
+    0) ;;
+    1) if $serving && [ "${EXL3_DESKTOP:-0}" = 1 ]; then
+           echo "HIP memory caching is off. PyTorch cannot enforce the Desktop VRAM limit." >&2
+       fi ;;
+    *) bad "PYTORCH_NO_HIP_MEMORY_CACHING should be 0 or 1" ;;
+esac
 case ${RADIANCE_CONTROL_VECTOR:-0} in
     0) ;;
     1) [[ $MODEL == radiance-iq4r || $MODEL == radiance-iq3r ]] ||
@@ -243,7 +251,7 @@ case $MODEL:$CTX in
 esac
 # Avoid a 256 MiB temporary allocation during DFlash2 prefill. It can fail with the
 # 3.5 bpw head or under the 3.0 bpw Desktop memory limit after a short chat.
-if [[ $MODEL == glimmer35 || ( $MODEL == glimmer && $CTX == 128[kK] && ${EXL3_DESKTOP:-0} == 1 ) ]]; then
+if [[ $MODEL == glimmer35 || ( $MODEL == glimmer && $CTX =~ ^(64|128)[kK]$ && ${EXL3_DESKTOP:-0} == 1 ) ]]; then
     export EXL3_INT8_SLICE_N=${EXL3_INT8_SLICE_N:-2048}
 fi
 # NemoChonk with image input only fits in 32 GB of RAM if its 1.5 GB token table stays on disk. Same speed.
@@ -611,7 +619,7 @@ if ! $radiance; then
         export EXL3_MOE_STREAM_FUSED_ALL=0 EXL3_MOE_RESIDENT_FUSED_ALL=0
     fi
     while read -r v; do
-        [[ $v =~ ^(EXL3_.+|AMD_LOG_LEVEL|AMD_LOG_MASK|AMD_SERIALIZE_KERNEL|AMD_SERIALIZE_COPY|HIP_LAUNCH_BLOCKING)$ ]] || continue
+        [[ $v =~ ^(EXL3_.+|PYTORCH_NO_HIP_MEMORY_CACHING|AMD_LOG_LEVEL|AMD_LOG_MASK|AMD_SERIALIZE_KERNEL|AMD_SERIALIZE_COPY|HIP_LAUNCH_BLOCKING)$ ]] || continue
         [[ $v = EXL3_MODELS || $v = EXL3_TREE ]] && continue
         env_args+=(-e "$v=${!v}") passed+=("$v=${!v}")
     done < <(compgen -e)
@@ -651,7 +659,7 @@ if [ "${EXL3_DESKTOP:-0}" = 1 ]; then
     model_args+=(-e RDNA4_VRAM_RESERVE_MIB=$((margin + (held > 2048 ? held : 2048))))
 fi
 server_id=$("$CT" run -d --name "$NAME" --label io.exl3.companion=1 ${COMPANION_JOB:+--label "io.exl3.companion.launch=$COMPANION_JOB"} \
-    "${gpu_args[@]}" "${user_args[@]}" --shm-size 8g \
+    ${COMPANION_MODE:+--label "io.exl3.companion.mode=$COMPANION_MODE"} "${gpu_args[@]}" "${user_args[@]}" --shm-size 8g \
     -e MODEL="$MODEL" ${CTX:+-e CTX="$CTX"} ${BATCH:+-e BATCH="$BATCH"} ${DRAFT:+-e DRAFT="$DRAFT"} \
     "${model_args[@]}" "${env_args[@]}" -p "127.0.0.1:$PORT:8096" "$IMAGE" "${server_cmd[@]}") ||
     die "the container didn't start"

@@ -147,7 +147,7 @@ else:
     from loop_protection import Stopped
 
 
-VERSION = "1.2.0-9060xt.2"
+VERSION = "1.2.0-9060xt.3"
 DEFAULT_LISTEN = "127.0.0.1:8097"
 DEFAULT_UPSTREAM = "http://127.0.0.1:8096"
 DEFAULT_LOG_DIR = os.path.expanduser("~/.local/state/exl3-rdna4")

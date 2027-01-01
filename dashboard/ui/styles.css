@@ -319,7 +319,10 @@ main:has(#tools:not([hidden])) #triage {max-width:1060px}
 #update small {margin-top:3px}
 .protection .field {flex:none;width:76px}
 .protection .end {padding:8px}
-.health.protection .row {flex-wrap:nowrap}
+.health.protection .row,.health.exl3-settings .row {flex-wrap:nowrap}
+.exl3-settings input {flex:none}
+.exl3-settings .storage {margin-top:12px;flex-wrap:wrap}
+.exl3-settings .storage strong {color:var(--ink)}
 .logs p {color:var(--muted);margin:8px;font-size:12px}
 
 /* Live activity stays mounted as samples arrive, including while the panel is closed. */

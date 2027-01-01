@@ -78,7 +78,7 @@ Both Linux recipes keep DFlash2, vision and two slots sharing the Q4 cache. Choo
 | 3.5 bpw | Full GPU | `MODEL=glimmer35 CTX=full container/run.sh` | `QUANT=3.5 CTX=256k EXL3_INT8_SLICE_N=2048 serve/glimmer.sh` |
 | 3.5 bpw | Headroom | `MODEL=glimmer35 CTX=headroom container/run.sh` | `QUANT=3.5 CTX=96k EXL3_INT8_SLICE_N=2048 serve/glimmer.sh` |
 
-`container/run.sh` defaults to `EXL3_INT8_SLICE_N=2048` for 3.5 bpw and for **3.0 bpw with Desktop headroom at 128k**. Smaller slices avoid a 256 MiB allocation that failed on a 120k prompt after code and image requests at 3.5 bpw and on a long prompt after a short reply at 3.0 bpw. Keep this setting local to those presets. At 3.0 bpw, 288k and 320k failed to load with it.
+`container/run.sh` defaults to `EXL3_INT8_SLICE_N=2048` for 3.5 bpw and for **3.0 bpw with Desktop headroom at 64k or 128k**. Smaller slices avoid a 256 MiB allocation that failed on a 120k prompt after code and image requests at 3.5 bpw and on a long prompt after a short reply at 3.0 bpw. Keep this setting local to those presets. At 3.0 bpw, 288k and 320k failed to load with it.
 
 ### December 24 weights on the RX 9070 XT
 
@@ -116,7 +116,7 @@ For more than 256k tokens, use the 3.0 bpw full GPU recipe. For higher precision
 | Variable | Behavior |
 |:---|:---|
 | `QUANT` | `3.0` (default, 128k, `chunk_size: 1024`) or `3.5` (128k, `chunk_size: 1024`). Container uses `MODEL=glimmer35`. |
-| `EXL3_INT8_SLICE_N` | Set to `2048` for 3.5 bpw on the host. The container launcher defaults to `2048` for `glimmer35` and for `glimmer` with `CTX=128k EXL3_DESKTOP=1`. |
+| `EXL3_INT8_SLICE_N` | Set to `2048` for 3.5 bpw on the host. The container launcher defaults to `2048` for `glimmer35` and for `glimmer` with `EXL3_DESKTOP=1` at 64k or 128k. |
 | `CTX` | `4k`–`1024k`. See the [tested context sizes](#full-gpu-or-headroom) before increasing it. |
 | `BATCH` | Concurrent slots (default `2`). |
 | `DRAFT` | `dflash2` (default) or `none` (drops code throughput ~3×, frees drafter VRAM). |

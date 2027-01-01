@@ -18,6 +18,7 @@ import tabby_telemetry
 from . import CONTAINER, ApiError
 from .apps import listening
 from .jobs import Job, JobFailed
+from .models import MODE_NAMES, RUN_JOBS, exl3_flags
 from .proc import redact, run
 
 if TYPE_CHECKING:
@@ -115,7 +116,8 @@ class Diagnostics:
         profile = models.catalog.get(d["recommendation"]["profile_id"])
         free = storage["free_gb"]
         left = 0.0
-        env = profile.settings(d["recommendation"]["mode"]) if profile else {}
+        mode = d["recommendation"]["mode"]
+        env = profile.settings(mode, profile.troubleshooting(mode, d)) if profile else {}
         if profile and not profile.downloaded(models.models_dir, env):
             left = max(0, profile.total_bytes(env) - profile.disk_bytes(models.models_dir, env)) / 1e9
         if free is None or not storage["writable"]:
@@ -192,14 +194,70 @@ class Diagnostics:
     def run_basic(self) -> dict[str, Any]:
         return self._store(self.checks())
 
+    def _exl3_report(self) -> list[str]:
+        """Record the preferences and the actual launch separately, even after a stop."""
+        def settings(flags: dict[str, bool]) -> str:
+            return ", ".join(f"{label} {'on' if flags[key] else 'off'}" for key, label in (
+                ("gpu_optimizations", "GPU optimizations"), ("hip_memory_caching", "HIP memory caching"),
+                ("speculative_decoding", "speculative decoding")))
+
+        prefs = self.models.store.exl3_settings()
+        cap = "64k" if prefs["limit_context_64k"] else "preset"
+        lines = ["", "### EXL3 troubleshooting", f"Next start: {settings(prefs)}, context limit {cap} (supported presets only)"]
+        active = self.models.active()
+        state = active["state"]
+        requested = None
+        flags = active.get("exl3")
+        profile_id = active.get("id")
+        source = "Running"
+        if state in ("starting", "failed"):
+            # A hung load has no model card. Match the actual container, not a previous job's.
+            c = self.models.container(max_age=0)
+            job = self.models.jobs.active(RUN_JOBS)
+            profile = self.models.catalog.get(profile_id)
+            if (c and c["running"] == (state == "starting") and (not job or c["launch"] == job.id)
+                    and profile and profile.backend == "tabby" and profile.matches(c["env"])):
+                source = "Starting" if c["running"] else "Exited container"
+                flags = exl3_flags(c["env"])
+                last = self.models.store.get("last_start") or {}
+                if c.get("launch") and c["launch"] == last.get("job"):
+                    active = last
+                elif c.get("launch_mode") in MODE_NAMES:
+                    active = {"mode": c["launch_mode"]}
+                elif not job:
+                    # 64k can be either preset. Older containers have no mode label.
+                    active = {}
+                requested = c["env"].get("CTX", "")
+        if not flags and state in ("stopped", "failed", "paused"):
+            paused = state == "paused"
+            source = "Paused" if paused else "Last successful start"
+            active = self.models.store.get("paused" if paused else "last_start") or {}
+            profile_id = active.get("profile_id")
+            profile = self.models.catalog.get(profile_id)
+            if profile and profile.backend == "tabby" and active.get("env"):
+                flags = exl3_flags(active["env"])
+        if flags:
+            context = active.get("context")
+            size = f"{round(context / 1024)}k ({context} tokens)" if context else "unknown"
+            if not context and requested and re.fullmatch(r"[0-9]{1,6}[kKmM]", requested):
+                size = f"{requested} requested"
+            mode = MODE_NAMES.get(active.get("mode"), "custom or unknown mode")
+            lines.append(f"{source} ({profile_id}): {settings(flags)}, context {size}, {mode}")
+            if flags["desktop_limit_requested"] and not flags["hip_memory_caching"]:
+                lines.append("PyTorch's Desktop VRAM limit is bypassed with HIP memory caching off.")
+        else:
+            lines.append("No managed EXL3 launch settings available.")
+        return lines
+
     def _store(self, checks: list[dict[str, Any]]) -> dict[str, Any]:
         statuses = {c["status"] for c in checks}
         report = {
             "overall": next((s for s in ("fail", "warn") if s in statuses), "pass"),
             "checks": checks, "report_id": secrets.token_hex(16), "created_at": tabby_telemetry.utc_now_iso(),
         }
+        exl3 = self._exl3_report()
         with self._lock:
-            self._reports[report["report_id"]] = {**report, "text": None}
+            self._reports[report["report_id"]] = {**report, "text": None, "exl3": exl3}
             while len(self._reports) > KEEP_REPORTS:
                 self._reports.popitem(last=False)
         return report
@@ -245,7 +303,7 @@ class Diagnostics:
                 lines = [f"RDNA4 Lab {tabby_telemetry.VERSION} health report", f"Created {report['created_at']}", ""]
                 for c in report["checks"]:
                     lines.append(f"[{c['status']}] {c['title']}" + (f": {c['detail']}" if c["detail"] else ""))
-                report["text"] = anonymous(redact("\n".join(lines + ["", self._triage()]), self.models.state._secret_values()))
+                report["text"] = anonymous(redact("\n".join(lines + report["exl3"] + ["", self._triage()]), self.models.state._secret_values()))
             return report["text"]
 
     def _triage(self) -> str:
