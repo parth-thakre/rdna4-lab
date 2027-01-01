@@ -11,7 +11,7 @@ export async function consumeLaunchKey() {
   const fragment = location.hash.slice(1).split(/[&#?]/);
   const params = new URLSearchParams(fragment.join('&'));
   if (!params.has('c') && !params.has('k')) return false;
-  const route = fragment.find(part => ['models','chat','activity','benchmarks','apps','settings','setup','picker','leaderboard','troubleshoot','live'].includes(part));
+  const route = fragment.find(part => ['models','embeddings','chat','activity','benchmarks','apps','settings','setup','picker','leaderboard','troubleshoot','live'].includes(part));
   history.replaceState(history.state, '', location.pathname + location.search + (route ? '#' + route : ''));
 
   const current = ++launch;
