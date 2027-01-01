@@ -45,7 +45,7 @@ MAX_ETA_S = 24 * 3600
 # What container/run.sh was told, as far as the container's environment shows it
 RUN_SETTINGS = re.compile(
     r"MODEL|CTX|BATCH|SPLIT|CHUNK|VISION|DRAFT|PINNED|BALANCE|NOSWAP|NGRAM_RAM|EXL3_(?!MODELS$|TREE$).+|AMD_LOG_LEVEL|AMD_LOG_MASK"
-    r"|AMD_SERIALIZE_KERNEL|AMD_SERIALIZE_COPY|HIP_LAUNCH_BLOCKING"
+    r"|AMD_SERIALIZE_KERNEL|AMD_SERIALIZE_COPY|HIP_LAUNCH_BLOCKING|PYTORCH_NO_HIP_MEMORY_CACHING"
 )
 RADIANCE_SETTINGS = re.compile(r"MODEL|RADIANCE_CONTROL_VECTOR|RADIANCE_DESKTOP")
 MODE_NAMES = {DESKTOP: "Desktop headroom", FULL_GPU: "Full GPU"}
@@ -69,6 +69,15 @@ def require_confirmed(needed: list[tuple[str, str, str]], confirmed: list[str]) 
 
 def count_requests(n: int) -> str:
     return "1 request is" if n == 1 else f"{n} requests are"
+
+
+def exl3_flags(env: dict[str, str]) -> dict[str, bool]:
+    """Only expose the troubleshooting switches, never the entire container environment."""
+    return {
+        "gpu_optimizations": env.get("EXL3_TUNING") != "0",
+        "hip_memory_caching": env.get("PYTORCH_NO_HIP_MEMORY_CACHING") != "1",
+        "speculative_decoding": env.get("DRAFT") != "none",
+    }
 
 
 def boot_ms() -> int:
@@ -314,6 +323,8 @@ class Models:
             container = self.container()
             if profile and container and container["running"]:
                 env = container["env"]
+                if profile.backend == "tabby":
+                    out["exl3"] = exl3_flags(env)
                 if "EXL3_ABLATION" in profile["overrides"]:
                     out["live_ablation"] = container.get("live", False)
                     value = env.get("EXL3_ABLATION", "0")
@@ -450,7 +461,7 @@ class Models:
             "recommendation": recommendation,
             "blockers": blockers,
             "onboarding_complete": bool(self.store.get("onboarding_complete")),
-            "gpu_optimizations": bool(self.store.get("gpu_optimizations")),
+            **self.store.exl3_settings(),
         }
 
     def list(self) -> dict[str, Any]:
@@ -459,19 +470,28 @@ class Models:
         default, best = recommendation["mode"], recommendation["profile_id"]
         folder = self.models_dir
         rows = []
+        prefs = self.store.exl3_settings()
         for p in self.catalog.profiles:
             modes = {}
             for mode in MODES:
                 recipe, fit = p.recipe(mode), p.fit(m, self.catalog.card_mib, mode)
+                options = p.troubleshooting(mode, prefs)
+                env = p.settings(mode, options)
                 modes[mode] = {
                     "supported": recipe["fit"] != "none", "fit": fit["fit"], "fit_reason": fit["reason"],
                     **{k: recipe[k] for k in ("context", "slots", "speed_tps", "env", "note")},
                     "direct_tps": recipe.get("direct_tps"), "prefill_tps": recipe.get("prefill_tps"),
-                    "vision": p.expected(mode, p.settings(mode))["vision"],
-                    "free_ram_gib": p.free_ram_gib(mode), "max_held_mib": recipe.get("max_held_mib"),
-                    "draft": p.settings(mode).get("DRAFT", "mtp" if p["container_model"] in ("nemochonk", "radiance-breadchonk", "radiance-breadchonk-wave3") else "dflash2"),
+                    "vision": p.expected(mode, env)["vision"],
+                    "free_ram_gib": p.free_ram_gib(mode, env), "max_held_mib": recipe.get("max_held_mib"),
+                    "draft": env.get("DRAFT", "mtp" if p["container_model"] in ("nemochonk", "radiance-breadchonk", "radiance-breadchonk-wave3") else "dflash2"),
                 }
-            env = p.settings(default)
+                if options and recipe["fit"] != "none":
+                    modes[mode].update(context=p.expected(mode, env)["context"], env={**recipe["env"], **options},
+                                       speed_tps=None, direct_tps=None, prefill_tps=None)
+                    if fit["reason"] == recipe["note"]:
+                        modes[mode]["fit_reason"] = None
+                    modes[mode]["note"] = "EXL3 troubleshooting settings apply. See Health for details."
+            env = p.settings(default, p.troubleshooting(default, prefs))
             on_disk = p.disk_bytes(folder, env)
             keys = ("served_model", "tagline", "tools", "min_ram_gb", "download_gb", "presets", "overrides")
             family = p.data.get("ablation_profile")
@@ -549,6 +569,9 @@ class Models:
             mode, usual = last["mode"], profile.settings(last["mode"])
             env = profile.updated(mode, last.get("env") or {})
             saved = {k: v for k, v in env.items() if k in profile["overrides"] and usual.get(k) != v}
+            # Reapply today's preferences instead of pinning yesterday's diagnostic overrides.
+            for key in last.get("diagnostic_keys", []):
+                saved.pop(key, None)
             overrides = {**saved, **overrides}
         # Preserve an idle switch across recovery and preset changes. A crashed
         # server cannot answer, so fall back to its last confirmed or launch mode.
@@ -582,12 +605,18 @@ class Models:
         # With settings of their own, users may know better than the table. A card that can't run it is still a no, and so is
         # a mode that the profile doesn't have.
         changes_fit = overrides.keys() - {"EXL3_ABLATION", "EXL3_LIVE_ABLATION", "RADIANCE_CONTROL_VECTOR"}
+        if saved:
+            changes_fit.difference_update(saved.get("diagnostic_keys", []))
         if fit["fit"] == "none" and (not changes_fit or not m["gpu_ok"] or profile.recipe(mode)["fit"] == "none"):
             raise ApiError("conflict", f"{profile.name} won't fit: {fit['reason']}")
-        env = dict(saved["env"]) if saved else profile.settings(mode, overrides)
-        # Resume restores the paused container's exact settings, even if the preference changed.
-        if not saved and profile.backend == "tabby" and not self.store.get("gpu_optimizations"):
-            env["EXL3_TUNING"] = "0"
+        # Resume restores the exact paused settings. On a fresh start explicit API overrides win.
+        if saved:
+            env = dict(saved["env"])
+            diagnostic_keys = saved.get("diagnostic_keys", [])
+        else:
+            options = profile.troubleshooting(mode, self.store.exl3_settings())
+            diagnostic_keys = sorted(options.keys() - overrides.keys())
+            env = profile.settings(mode, {**options, **overrides})
         to_download = self._require_space(profile, env)
         exclusive = (*RUN_JOBS, "storage_model") if profile.downloaded(self.models_dir, env) else STORAGE_JOBS
         other = self.jobs.active(exclusive)
@@ -595,6 +624,9 @@ class Models:
             raise ApiError("busy", "Another model task is still running. Wait for it or cancel it first.", job_id=other.id)
 
         questions = []
+        if not saved and env.get("PYTORCH_NO_HIP_MEMORY_CACHING") == "1" and env.get("EXL3_DESKTOP") == "1":
+            questions.append(("uncached_hip", "With HIP memory caching off, PyTorch cannot reserve 2 GiB for your desktop. "
+                              "Close other GPU apps first. This test can be much slower.", "Start without caching"))
         # Don't ask again what the user agreed to when they started what was paused
         agreed_before = (saved or {}).get("agreed") or {}
         shared_before = agreed_before.get("held_mib")
@@ -672,7 +704,7 @@ class Models:
             self.last_activity = time.monotonic()
             self.store.set(
                 engine=engine, paused=None, restore_allowed=True, last_start={"profile_id": profile.id, "mode": launch_mode, "env": {k: v for k, v in env.items() if k != "IMAGE"}, **able, "at": tabby_telemetry.utc_now_iso(),
-                            "job": job.id, "agreed": accepted},
+                            "job": job.id, "agreed": accepted, "diagnostic_keys": diagnostic_keys},
             )
             try:
                 self.on_ready(job)
@@ -684,7 +716,7 @@ class Models:
 
     def download(self, profile_id: str) -> Job:
         profile = self.catalog.require(profile_id)
-        env = profile.settings(FULL_GPU)  # with its drafter
+        env = profile.settings(FULL_GPU, profile.troubleshooting(FULL_GPU, self.store.exl3_settings()))
         engine = self._require_engine(gpu=False)
         if not self._require_space(profile, env) and profile.downloaded(self.models_dir, env):
             raise ApiError("conflict", f"{profile.name} is already downloaded")
@@ -985,6 +1017,7 @@ class Models:
         ]
         return {
             "profile_id": profile.id, "name": profile.name, "mode": mode, "env": env, "context": k, "slots": live.get("slots"),
+            "diagnostic_keys": last.get("diagnostic_keys", []) if c["launch"] and c["launch"] == last.get("job") else [],
             "summary": " · ".join(filter(None, parts)), "vision": live.get("vision"),
             "agreed": last.get("agreed") if c["launch"] and c["launch"] == last.get("job") else None, "at": tabby_telemetry.utc_now_iso(),
         }

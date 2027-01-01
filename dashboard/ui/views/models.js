@@ -76,8 +76,9 @@ function recipeDetails(m, selected, running, active) {
   const specs = [
     ['Context', context], ['Slots', r => r.slots],
     ['Free RAM needed', r => r.free_ram_gib == null ? null : r.free_ram_gib + ' GiB'],
-    ['VRAM for other apps', r => r.max_held_mib == null ? null : number(r.max_held_mib,0) + ' MiB'],
-    ['Drafting', r => ({mtp:'MTP',dflash2:'DFlash2','dflash2-tlwu':'DFlash2'})[r.draft] || r.draft],
+    ['VRAM for other apps', r => r.env?.PYTORCH_NO_HIP_MEMORY_CACHING === '1' && r.env.EXL3_DESKTOP === '1'
+      ? 'Limit bypassed' : r.max_held_mib == null ? null : number(r.max_held_mib,0) + ' MiB'],
+    ['Drafting', r => ({none:'Off',mtp:'MTP',dflash2:'DFlash2','dflash2-tlwu':'DFlash2'})[r.draft] || r.draft],
     ['Code, low effort', r => measured(r.speed_tps)],
     ['Code, direct answer', r => measured(r.direct_tps)],
     ['Short prefill', r => measured(r.prefill_tps)]
@@ -129,7 +130,8 @@ function row(s, m, featured) {
   const running = s.active?.state === 'ready' && s.active.id === m.id;
   const selected = featured === m && m.fit !== 'none' && !['ready', 'paused'].includes(s.active?.state);
   const subtitle = (running
-    ? [context(s.active), slotCount(s.active.slots), modes[s.active.mode] || 'Preset unknown', s.active.ablation && 'Ablation on', s.active.control_vector && 'Vector loaded']
+    ? [context(s.active), slotCount(s.active.slots),
+       s.active.exl3?.hip_memory_caching === false && s.active.mode === 'desktop' ? 'HIP cache off' : modes[s.active.mode] || 'Preset unknown', s.active.ablation && 'Ablation on', s.active.control_vector && 'Vector loaded']
     : [uses(s, m), context(m), slotCount(m.slots), m.fit !== 'none' && m.speed_tps && measured(m.speed_tps) + ' decode',
        m.fit !== 'none' && m.prefill_tps && measured(m.prefill_tps) + ' prefill']).filter(Boolean);
   const status = running ? '' : [selected && 'Recommended', canUseFullGpu(m) ? 'Full GPU only' : m.fit !== 'good' && fitLabels[m.fit]].filter(Boolean).join(' · ');

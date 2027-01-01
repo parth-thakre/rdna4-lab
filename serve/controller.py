@@ -11,7 +11,7 @@ and the routes behind it:
   /  and /ui/*       RDNA4 Lab (dashboard/)
   /advanced/         legacy links to the same app
   GET /v1/models     one stable model name, exl3-local, so switching models never breaks an app that uses it
-  /api/system/*      auth, launch-code, redeem, detect, onboarding, folders, storage, gpu-optimizations
+  /api/system/*      auth, launch-code, redeem, detect, onboarding, folders, storage, gpu-optimizations, exl3-settings
   POST /api/chat/pdf extract text from an in-memory PDF for desktop chat (token and application/pdf)
   /api/models        list, {id}/start (mode: desktop or full_gpu), {id}/download, stop
                      pause (when: finish or now), resume: free the card and bring back exactly what ran
@@ -71,7 +71,7 @@ from companion.models import MODEL_JOBS, Models  # noqa: E402
 from companion.pause import GameHook  # noqa: E402
 from companion.phone import PhoneAccess, root_peer  # noqa: E402
 from companion.profiles import Catalog  # noqa: E402
-from companion.state import Sessions, Store  # noqa: E402
+from companion.state import EXL3_DEFAULTS, Sessions, Store  # noqa: E402
 from companion.storage import Library  # noqa: E402
 from companion.usage import usage_bar  # noqa: E402
 
@@ -636,6 +636,12 @@ class CompanionHandler(tabby_telemetry.TelemetryProxyHandler):
         self.state.store.set(gpu_optimizations=body["enabled"])
         return {"gpu_optimizations": body["enabled"]}
 
+    def post_exl3_settings(self, body, query):
+        if not body or body.keys() - EXL3_DEFAULTS.keys() or not all(isinstance(v, bool) for v in body.values()):
+            raise ApiError("bad_request", "Choose an EXL3 setting and set it to true or false.")
+        self.state.store.set(**body)
+        return self.state.store.exl3_settings()
+
     def post_storage(self, body: dict[str, Any], query: dict[str, list[str]]) -> Any:
         with self.state.models.transition:
             self.state.models.set_models_dir(choose_models_dir(body.get("models_dir")))
@@ -789,6 +795,7 @@ ROUTES: list[Route] = [
         ("POST", r"/api/system/phone", H.post_phone),
         ("POST", r"/api/system/onboarding", H.post_onboarding),
         ("POST", r"/api/system/gpu-optimizations", H.post_gpu_optimizations),
+        ("POST", r"/api/system/exl3-settings", H.post_exl3_settings),
         ("POST", r"/api/system/storage", H.post_storage),
         ("POST", r"/api/system/storage/move", H.post_manage),
         ("POST", r"/api/models/([\w.-]+)/delete", H.post_manage),

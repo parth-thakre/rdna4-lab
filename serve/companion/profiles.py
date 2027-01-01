@@ -53,6 +53,23 @@ class Profile:
         """The environment for container/run.sh."""
         return {**self["env"], **self["modes"][mode]["env"], **overrides}
 
+    def troubleshooting(self, mode: str, prefs: Mapping[str, bool]) -> dict[str, str]:
+        """Only change settings the preset supports. Never enlarge a smaller Desktop context."""
+        if self.backend != "tabby":
+            return {}
+        env = {}
+        rules = self["overrides"]
+        if not prefs["gpu_optimizations"]:
+            env["EXL3_TUNING"] = "0"
+        if not prefs["hip_memory_caching"]:
+            env["PYTORCH_NO_HIP_MEMORY_CACHING"] = "1"
+        if not prefs["speculative_decoding"] and "none" in rules.get("DRAFT", {}).get("values", []):
+            env["DRAFT"] = "none"
+        if (prefs["limit_context_64k"] and "64k" in rules.get("CTX", {}).get("values", [])
+                and self.recipe(mode)["context"] > 64 * 1024):
+            env["CTX"] = "64k"
+        return env
+
     def expected(self, mode: str, env: Mapping[str, str]) -> dict[str, Any]:
         """Context size and vision with these settings, for when the model server can't be asked."""
         k = re.fullmatch(r"(\d+)k", env.get("CTX") or self.data.get("container_defaults", {}).get("CTX", ""))

@@ -1,3 +1,4 @@
+import { modelName } from './models.js';
 import { esc, plain, gb, number, button, mutate, dot, badge, icon } from '../elements.js';
 
 const results = {
@@ -72,25 +73,53 @@ function downloads(s, storage) {
       : !storage.move_bytes ? 'Moving requires verified downloads for every model.' : 'Shared files stay until the last model using them is deleted.'}</small>
     ${stopped && storage.move_bytes ? mutate('move','Move downloads…') : ''}</div>`;
 }
+export const exl3Defaults = {
+  gpu_optimizations:true, hip_memory_caching:true, speculative_decoding:true, limit_context_64k:false
+};
+function exl3Settings(s) {
+  if (!s.models.some(m => m.backend === 'tabby')) return '';
+  const changed = Object.keys(exl3Defaults).some(key => s.system[key] !== exl3Defaults[key]);
+  const active = s.active;
+  const running = active?.state === 'ready' && active.exl3;
+  const model = s.models.find(m => m.id === active?.id);
+  const toggle = (key, title, help) => {
+    const id = key.replaceAll('_', '-');
+    return `<label class="line row" for="${id}">
+      <span>${title}<small id="${id}-help">${help}</small></span>
+      <input id="${id}" type="checkbox" role="switch" data-action="exl3-setting" data-id="${key}" data-write disabled
+        aria-label="${title}" aria-describedby="${id}-help" ${s.system[key] ? 'checked' : ''}>
+    </label>`;
+  };
+  const on = value => value ? 'on' : 'off';
+  return `<section class="health exl3-settings">
+    <div class="line"><h2>EXL3 troubleshooting</h2>
+      ${changed ? mutate('exl3-reset','Restore defaults') : ''}</div>
+    <p class="diagnostic-help">Change one setting at a time, restart and retry the same prompt. Resume keeps the paused settings.</p>
+    ${toggle('gpu_optimizations','GPU optimizations for EXL3','Turn off optional GPU optimizations to check for freezes or wrong answers.')}
+    ${toggle('speculative_decoding','Speculative decoding','Turn off to test without a drafter on Glimmer, Qwen4 256k and NemoChonk.')}
+    ${toggle('limit_context_64k','Limit context to 64k','Reduces memory use on larger presets. Smaller contexts and Qwen4 1M stay unchanged.')}
+    ${toggle('hip_memory_caching','HIP memory caching','Turning this off bypasses the Desktop VRAM limit and can slow replies considerably.')}
+    <div class="line storage">
+      <small role="status">${running ? `<strong>Running · ${esc(modelName(model))}</strong><br>${active.context ? Math.round(active.context / 1024) + 'k · ' : ''}Optimizations ${on(running.gpu_optimizations)} · Drafting ${on(running.speculative_decoding)} · HIP cache ${on(running.hip_memory_caching)}`
+          : 'Saved settings apply on the next EXL3 start. Radiance is unaffected.'}</small>
+      ${running && active.mode && !active.draining ? mutate('restart','Restart model',active.id) : ''}
+    </div>
+  </section>`;
+}
+
 export function settings(s) {
   const {storage, blockers = [], gpu, cpu} = s.system;
   const rows = s.report?.checks || [];
   const issues = blockers.filter(b => !rows.some(row => row.id === b.code));
   const overall = results[s.report?.overall];
-  return `<section class="health">
+  return `${exl3Settings(s)}
+    <section class="health">
       <h2>Storage</h2>
       <div class="line row storage"><div class="identity">${icon('folder')}<code>${esc(storage.models_dir)}</code></div>
         <div class="actions"><span>${esc(storage.kind?.toUpperCase())} · ${gb(storage.free_gb)} free${storage.writable ? '' : ' · Read only'}</span>
         ${mutate('folder', 'Change…')}</div></div>
       ${downloads(s, storage)}
     </section>
-    ${s.models.some(m => m.backend === 'tabby') ? `<section class="health">
-      <h2><label class="line" for="gpu-optimizations">GPU optimizations for EXL3
-        <input id="gpu-optimizations" type="checkbox" role="switch" data-action="gpu-optimizations" data-write disabled
-          aria-describedby="gpu-help" ${s.system.gpu_optimizations ? 'checked' : ''}></label></h2>
-      <p class="diagnostic-help" id="gpu-help">Turn off if a model freezes or gives strange answers. It still uses the GPU and may run slower.
-        Applies on the next start or restart. Resume keeps the previous settings. Radiance is unaffected.</p>
-    </section>` : ''}
     ${s.demo || !s.writable ? '' : `<section class="health">
       <h2>Phone access</h2>
       <p class="diagnostic-help">Devices signed in to your Tailscale account can see activity and control models until you turn this off or quit RDNA4 Lab.</p>

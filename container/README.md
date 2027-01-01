@@ -141,6 +141,8 @@ The TabbyAPI container is OpenAI-compatible with no key. It binds to `127.0.0.1`
 
 If startup fails, `run.sh` offers to launch `./triage.sh` with Claude Code, Codex, or OpenCode. For GPU hangs or garbled output, follow the [troubleshooting guide](../docs/troubleshooting.md#gpu-hangs-and-wrong-output).
 
+For an EXL3 allocator test, `PYTORCH_NO_HIP_MEMORY_CACHING=1` disables HIP memory caching. This bypasses the Desktop VRAM limit and can slow generation. [Troubleshooting](../docs/troubleshooting.md#isolate-a-gpu-page-fault) covers the other controls.
+
 `run.sh` forwards `EXL3_*` variables (`EXL3_TUNING=0`, `EXL3_QC_STAGING=0`, and the rest from `setup/env.sh`, excluding `EXL3_MODELS` and `EXL3_TREE`) and ROCm debug variables (`AMD_LOG_LEVEL`, `AMD_LOG_MASK`, `AMD_SERIALIZE_KERNEL`, `AMD_SERIALIZE_COPY`, `HIP_LAUNCH_BLOCKING`) into the container.
 
 **Omarchy.** Docker is preinstalled, so `container/run.sh` is enough. If Docker reports permission denied, add your user to the `docker` group (`sudo usermod -aG docker $USER`) and log back in.

@@ -16,10 +16,17 @@ from typing import Any, Callable
 
 import tabby_telemetry
 
+EXL3_DEFAULTS = {
+    "gpu_optimizations": True,
+    "hip_memory_caching": True,
+    "speculative_decoding": True,
+    "limit_context_64k": False,
+}
+
 DEFAULTS: dict[str, Any] = {
     "version": 1,
     "onboarding_complete": False,
-    "gpu_optimizations": True,
+    **EXL3_DEFAULTS,
     "models_dir": None,
     "engine": None,  # docker or podman, once a model has started with it
     "web_search": "off",  # nothing leaves the machine until the user turns it on
@@ -126,6 +133,10 @@ class Store:
     def get(self, key: str) -> Any:
         with self._lock:
             return self._settings.get(key)
+
+    def exl3_settings(self) -> dict[str, bool]:
+        with self._lock:
+            return {key: bool(self._settings[key]) for key in EXL3_DEFAULTS}
 
     def set(self, **values: Any) -> None:
         with self._lock:

@@ -4,7 +4,7 @@ import { $, esc, dialog, feedback, button, icon, commandBlock } from './elements
 import { models, modelTools, modelName, canUseFullGpu } from './views/models.js';
 import { createChat } from './views/chat.js';
 import { apps, defaults, connecting, preview, appName } from './views/apps.js';
-import { settings, folderList, healthTools, updateNotice } from './views/settings.js';
+import { settings, folderList, healthTools, updateNotice, exl3Defaults } from './views/settings.js';
 import { usage, jobs, finished, shortcuts } from './views/usage.js';
 
 const s = {
@@ -69,7 +69,7 @@ const jobPath = id => 'jobs/' + segment(id);
 const getApp = id => s.apps.find(app => app.id === id);
 // Which tasks each button has to wait for. An app can install, and a model download, while another model starts or stops.
 const appJobs = ['_app'], modelJobs = ['_model'], runJobs = ['storage_model', 'start_model', 'stop_model', 'pause_model'];
-const waits = {triage:[], report:[], preference:[], updates:[], pause:runJobs, resume:runJobs, 'pause-now':[], ablation:modelJobs, start:runJobs, restart:runJobs, stop:runJobs, download:modelJobs, folder:modelJobs, move:modelJobs, delete:modelJobs, configure:appJobs, connect:appJobs, saved:appJobs, 'gpu-optimizations':[], protection:[], 'stop-request':[]};
+const waits = {triage:[], report:[], preference:[], updates:[], pause:runJobs, resume:runJobs, 'pause-now':[], ablation:modelJobs, start:runJobs, restart:runJobs, stop:runJobs, download:modelJobs, folder:modelJobs, move:modelJobs, delete:modelJobs, configure:appJobs, connect:appJobs, saved:appJobs, 'exl3-setting':runJobs, 'exl3-reset':runJobs, protection:[], 'stop-request':[]};
 const hasActiveJob = (kinds = ['']) => [...s.jobs.values()].some(j => !finished(j) && (!j.kind || kinds.some(k => j.kind.endsWith(k))));
 const canWrite = () => s.writable && !s.offline;
 const media = matchMedia('(prefers-color-scheme: dark)');
@@ -350,7 +350,7 @@ async function complete(job) {
 
 const confirmations = {
   desktop_vram_held: 'Desktop is using GPU memory', remote_installer: 'Run external installer?',
-  gpu_not_stock: 'Review GPU settings', requests_in_flight: 'Interrupt active requests?',
+  uncached_hip: 'Start without the Desktop VRAM limit?', gpu_not_stock: 'Review GPU settings', requests_in_flight: 'Interrupt active requests?',
   low_ram: 'Memory is low', large_download: 'Start a large download?',
   replace_running: 'Switch the running model?', apply_changes: 'Apply changes?',
   lan_http_warning: 'Share Open WebUI over plain HTTP on your local network?'
@@ -538,7 +538,8 @@ async function handle(action, id) {
     case 'pause': return send('models/pause');
     case 'pause-now': return send('models/pause', {when:'now'});
     case 'resume': return send('models/resume', {confirm:[]});
-    case 'gpu-optimizations': return send('system/gpu-optimizations', {enabled:!s.system.gpu_optimizations});
+    case 'exl3-setting': return send('system/exl3-settings', {[id]:!s.system[id]});
+    case 'exl3-reset': return send('system/exl3-settings', exl3Defaults);
     case 'stop-request':
       try { await post('requests/' + segment(id) + '/stop'); }
       catch (e) { if (e.status !== 404) throw e; }
@@ -678,8 +679,8 @@ document.addEventListener('input', ({target}) => {
   if (id) s.connecting.set(id, {...(s.connecting.get(id) || connecting(getApp(id))), [target.name]: target.value});
 });
 document.addEventListener('change', ({target}) => {
-  if (target.dataset.action === 'gpu-optimizations') {
-    return act(target, true).finally(() => { target.checked = s.system.gpu_optimizations; });
+  if (target.dataset.action === 'exl3-setting') {
+    return act(target, true).finally(() => { target.checked = s.system[target.dataset.id]; });
   }
   const id = target.closest('[data-config]')?.dataset.config;
   if (id) {

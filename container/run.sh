@@ -49,6 +49,7 @@
 # Every other EXL3_* variable (EXL3_TUNING=0 and the rest of setup/env.sh) and the ROCm debug variables AMD_LOG_LEVEL,
 # AMD_LOG_MASK, AMD_SERIALIZE_KERNEL, AMD_SERIALIZE_COPY and HIP_LAUNCH_BLOCKING are passed into the container too
 # (README, "GPU hangs and wrong output").
+# PYTORCH_NO_HIP_MEMORY_CACHING=1 disables allocator caching and bypasses the Desktop VRAM limit.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 source "$ROOT/container/image.sh"
@@ -156,6 +157,11 @@ esac
 # Every setting is checked here, before anything is pulled, downloaded or replaced: a typo must never take down a
 # server that is already running
 bad() { echo "run.sh: $*" >&2; exit 2; }
+case ${PYTORCH_NO_HIP_MEMORY_CACHING:-0} in
+    0) ;;
+    1) $radiance || echo "HIP memory caching is off. PyTorch cannot enforce the Desktop VRAM limit." >&2 ;;
+    *) bad "PYTORCH_NO_HIP_MEMORY_CACHING should be 0 or 1" ;;
+esac
 case ${RADIANCE_DESKTOP:-0} in
     0) ;;
     1) $radiance || bad "RADIANCE_DESKTOP requires a Radiance model" ;;
@@ -611,7 +617,7 @@ if ! $radiance; then
         export EXL3_MOE_STREAM_FUSED_ALL=0 EXL3_MOE_RESIDENT_FUSED_ALL=0
     fi
     while read -r v; do
-        [[ $v =~ ^(EXL3_.+|AMD_LOG_LEVEL|AMD_LOG_MASK|AMD_SERIALIZE_KERNEL|AMD_SERIALIZE_COPY|HIP_LAUNCH_BLOCKING)$ ]] || continue
+        [[ $v =~ ^(EXL3_.+|PYTORCH_NO_HIP_MEMORY_CACHING|AMD_LOG_LEVEL|AMD_LOG_MASK|AMD_SERIALIZE_KERNEL|AMD_SERIALIZE_COPY|HIP_LAUNCH_BLOCKING)$ ]] || continue
         [[ $v = EXL3_MODELS || $v = EXL3_TREE ]] && continue
         env_args+=(-e "$v=${!v}") passed+=("$v=${!v}")
     done < <(compgen -e)

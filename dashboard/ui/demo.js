@@ -1,7 +1,7 @@
 // Loaded exclusively by ?demo=1. All changes live in memory until reload.
 const system = {
   onboarding_complete: false,
-  gpu_optimizations: true,
+  gpu_optimizations:true, hip_memory_caching:true, speculative_decoding:true, limit_context_64k:false,
   gpu: {found:true, supported:true, name:'Radeon RX 9070 XT', gfx:'gfx1201', vram_total_mib:16304, vram_free_mib:16247, held_mib:57},
   ram: {class_gb:32, total_gib:30.2}, cpu: {name:'Ryzen 7 9700X', simd:'avx512-vbmi'},
   storage: {models_dir:'/home/demo/Models', kind:'ssd', writable:true, free_gb:412},
@@ -139,14 +139,20 @@ export async function request(path, body) {
       return {path:folder,parent:folder === '/' ? null : folder.slice(0,folder.lastIndexOf('/')) || '/', free_gb:412,kind:'ssd',writable:folder !== '/',
         entries:['Models','Downloads'].map(name => ({name,path:folder.replace(/\/$/,'') + '/' + name}))};
     }
-    if (area === 'diagnostics') return 'EXL3 demo · GPU ready · Container engine ready · Kernel logs skipped';
+    if (area === 'diagnostics') {
+      const flags = flags => ['gpu_optimizations','hip_memory_caching','speculative_decoding']
+        .map(key => key.replaceAll('_',' ') + (flags[key] ? ' on' : ' off')).join(', ');
+      return 'EXL3 demo · GPU ready · Container engine ready · Kernel logs skipped\n' +
+        'Next start: ' + flags(system) + ', context limit ' + (system.limit_context_64k ? '64k' : 'preset') +
+        (active.exl3 ? '\n' + active.state + ': ' + flags(active.exl3) + ', context ' + Math.round(active.context/1024) + 'k' : '');
+    }
     if (action === 'logs') return {lines:['Checking requirements','Running in demo mode']};
     return structuredClone({'system/auth':{writable:true}, 'system/detect':system, models:{active,models,default_mode}, apps:{apps},
       jobs:{jobs:tasks}, 'usage/bar':usage(), protection}[path.split('?')[0]]);
   }
   if (area === 'system') {
     if (id === 'storage') system.storage.models_dir = body.models_dir;
-    else if (id === 'gpu-optimizations') system.gpu_optimizations = body.enabled;
+    else if (id === 'exl3-settings') Object.assign(system, body);
     else system.onboarding_complete = true;
   }
   if (area === 'diagnostics') return report;
@@ -224,11 +230,15 @@ export async function request(path, body) {
       return {job_id};
     } else if (id === 'resume') {
       const job_id = String(tasks.length + 1);
-      tasks.push({id:job_id,target:active.id,kind:'start_model',mode:active.mode,state:'queued'});
+      tasks.push({id:job_id,target:active.id,kind:'start_model',mode:active.mode,state:'queued',resume:true});
       return {job_id};
     }
     else {
       const m = models.find(m => m.id === id);
+      if (action === 'start' && !system.hip_memory_caching && m.modes[body.mode].env.EXL3_DESKTOP === '1' && !body.confirm.includes('uncached_hip')) {
+        throw Object.assign(new Error('PyTorch cannot reserve 2 GiB for your desktop with HIP memory caching off.'),
+          {status:409,code:'needs_confirm',confirm_code:'uncached_hip',action:{label:'Start without caching'}});
+      }
       const confirmation = !m.downloaded ? 'large_download' : active.state === 'ready' ? 'replace_running' : null;
       if (action === 'start' && confirmation && !body.confirm.includes(confirmation)) {
         const current = models.find(item => item.id === active.id);
@@ -282,7 +292,16 @@ export function subscribe(path, handlers) {
       ['breadchonk-radiance-256k', 'breadchonk-radiance-wave3-512k']].find(group => group.includes(m.id));
     if (shared) models.filter(item => shared.includes(item.id)).forEach(item => item.downloaded = true);
     if (job.kind === 'start_model') {
-      active = {state:'ready',id:m.id,mode:job.mode,context:m.modes[job.mode].context,slots:m.modes[job.mode].slots};
+      if (job.resume) active.state = 'ready';
+      else {
+        const recipe = m.modes[job.mode];
+        active = {state:'ready',id:m.id,mode:job.mode,context:recipe.context,slots:recipe.slots};
+        if (m.backend === 'tabby') {
+          active.exl3 = {gpu_optimizations:system.gpu_optimizations,hip_memory_caching:system.hip_memory_caching,
+            speculative_decoding:system.speculative_decoding || ['inkling-128k','qwen38-96k','qwen4-1m'].includes(m.id)};
+          if (system.limit_context_64k && m.id !== 'qwen4-1m') active.context = Math.min(active.context, 64*1024-256);
+        }
+      }
       tick = 0;
     }
     handlers.done({...job});
