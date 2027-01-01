@@ -378,7 +378,7 @@ async function send(path, body = {}) {
     }
     const accept = code === 'remote_installer' ? 'Run installer' : e.action?.label || 'Continue';
     const target = code === 'replace_running' && s.models.find(m => modelPath(m.id) + '/start' === path);
-    const title = target && target.id !== s.active?.id ? 'Switch to ' + modelName(target) + '?' : confirmations[code];
+    const title = target ? (target.id === s.active?.id ? 'Restart ' : 'Switch to ') + modelName(target) + '?' : confirmations[code];
     if (!await dialog(title || (code.startsWith('storage_') ? accept + '?' : 'Confirm action'), message, accept)) return;
     return send(path, {...body, confirm:[...(body.confirm || []), code]});
   }

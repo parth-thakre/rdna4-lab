@@ -18,7 +18,7 @@ import tabby_telemetry
 from . import CONTAINER, ApiError
 from .apps import listening
 from .jobs import Job, JobFailed
-from .models import exl3_flags
+from .models import MODE_NAMES, RUN_JOBS, exl3_flags
 from .proc import redact, run
 
 if TYPE_CHECKING:
@@ -205,22 +205,42 @@ class Diagnostics:
         cap = "64k" if prefs["limit_context_64k"] else "preset"
         lines = ["", "### EXL3 troubleshooting", f"Next start: {settings(prefs)}, context limit {cap} (supported presets only)"]
         active = self.models.active()
+        state = active["state"]
+        requested = None
         flags = active.get("exl3")
         profile_id = active.get("id")
         source = "Running"
-        if not flags and active["state"] in ("stopped", "failed", "paused"):
-            paused = active["state"] == "paused"
+        if state in ("starting", "failed"):
+            # A hung load has no model card. Match the actual container, not a previous job's.
+            c = self.models.container(max_age=0)
+            job = self.models.jobs.active(RUN_JOBS)
+            profile = self.models.catalog.get(profile_id)
+            if (c and c["running"] == (state == "starting") and (not job or c["launch"] == job.id)
+                    and profile and profile.backend == "tabby" and profile.matches(c["env"])):
+                source = "Starting" if c["running"] else "Exited container"
+                flags = exl3_flags(c["env"])
+                last = self.models.store.get("last_start") or {}
+                if c.get("launch") and c["launch"] == last.get("job"):
+                    active = last
+                elif not active.get("mode"):
+                    active = {"mode": profile.mode_of(c["env"])}
+                requested = c["env"].get("CTX", "")
+        if not flags and state in ("stopped", "failed", "paused"):
+            paused = state == "paused"
             source = "Paused" if paused else "Last successful start"
             active = self.models.store.get("paused" if paused else "last_start") or {}
             profile_id = active.get("profile_id")
             profile = self.models.catalog.get(profile_id)
-            if profile and profile.backend == "tabby":
+            if profile and profile.backend == "tabby" and active.get("env"):
                 flags = exl3_flags(active["env"])
         if flags:
             context = active.get("context")
             size = f"{round(context / 1024)}k ({context} tokens)" if context else "unknown"
-            lines.append(f"{source} ({profile_id}): {settings(flags)}, context {size}")
-            if not flags["hip_memory_caching"]:
+            if not context and requested and re.fullmatch(r"[0-9]{1,6}[kKmM]", requested):
+                size = f"{requested} requested"
+            mode = MODE_NAMES.get(active.get("mode"), "custom or unknown mode")
+            lines.append(f"{source} ({profile_id}): {settings(flags)}, context {size}, {mode}")
+            if flags["desktop_limit_requested"] and not flags["hip_memory_caching"]:
                 lines.append("PyTorch's Desktop VRAM limit is bypassed with HIP memory caching off.")
         else:
             lines.append("No managed EXL3 launch settings available.")

@@ -76,6 +76,7 @@ def exl3_flags(env: dict[str, str]) -> dict[str, bool]:
     return {
         "gpu_optimizations": env.get("EXL3_TUNING") != "0",
         "hip_memory_caching": env.get("PYTORCH_NO_HIP_MEMORY_CACHING") != "1",
+        "desktop_limit_requested": env.get("EXL3_DESKTOP") == "1",
         "speculative_decoding": env.get("DRAFT") != "none",
     }
 
@@ -374,8 +375,11 @@ class Models:
         c = self.container()
         if profile is None or not c or not c["running"]:
             return None
-        mode = profile.mode_of(c["env"])
         last = self.store.get("last_start") or {}
+        # A capped Full GPU launch can look identical to the 64k Desktop preset.
+        if c.get("launch") and c["launch"] == last.get("job") and last.get("profile_id") == profile.id:
+            return last.get("mode")
+        mode = profile.mode_of(c["env"])
         if mode is None and last.get("profile_id") == profile.id:
             # The user changed one of the mode's own settings when starting it here
             changed = any(c["env"].get(k) != v for k, v in (last.get("env") or {}).items() if k != "MODEL")

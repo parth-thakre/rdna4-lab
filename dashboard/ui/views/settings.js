@@ -1,4 +1,4 @@
-import { modelName } from './models.js';
+import { context, modelName } from './models.js';
 import { esc, plain, gb, number, button, mutate, dot, badge, icon } from '../elements.js';
 
 const results = {
@@ -100,7 +100,7 @@ function exl3Settings(s) {
     ${toggle('limit_context_64k','Limit context to 64k','Reduces memory use on larger presets. Smaller contexts and Qwen4 1M stay unchanged.')}
     ${toggle('hip_memory_caching','HIP memory caching','Turning this off bypasses the Desktop VRAM limit and can slow replies considerably.')}
     <div class="line storage">
-      <small role="status">${running ? `<strong>Running · ${esc(modelName(model))}</strong><br>${active.context ? Math.round(active.context / 1024) + 'k · ' : ''}Optimizations ${on(running.gpu_optimizations)} · Drafting ${on(running.speculative_decoding)} · HIP cache ${on(running.hip_memory_caching)}`
+      <small role="status">${running ? `<strong>Running · ${esc(modelName(model))}</strong><br>${active.context ? esc(context(active)) + ' · ' : ''}Optimizations ${on(running.gpu_optimizations)} · Drafting ${on(running.speculative_decoding)} · HIP cache ${on(running.hip_memory_caching)}`
           : 'Saved settings apply on the next EXL3 start. Radiance is unaffected.'}</small>
       ${running && active.mode && !active.draining ? mutate('restart','Restart model',active.id) : ''}
     </div>

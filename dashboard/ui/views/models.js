@@ -11,7 +11,7 @@ const modes = {desktop:'Desktop headroom', full_gpu:'Full GPU'};
 const pick = s => s.models.find(m => m.id === s.system.recommendation?.profile_id) || s.models.find(m => m.recommended);
 const welcome = s => !s.phone && !s.system.onboarding_complete && !s.browse && !['ready', 'paused'].includes(s.active?.state);
 
-function context(m) {
+export function context(m) {
   return m.context >= 1048000 ? '1M'
     : typeof m.context === 'string' && /[km]$/i.test(m.context) ? m.context
     : m.context ? Math.round(m.context / 1024) + 'k' : m.advanced?.CTX;
@@ -131,7 +131,7 @@ function row(s, m, featured) {
   const selected = featured === m && m.fit !== 'none' && !['ready', 'paused'].includes(s.active?.state);
   const subtitle = (running
     ? [context(s.active), slotCount(s.active.slots),
-       s.active.exl3?.hip_memory_caching === false && s.active.mode === 'desktop' ? 'HIP cache off' : modes[s.active.mode] || 'Preset unknown', s.active.ablation && 'Ablation on', s.active.control_vector && 'Vector loaded']
+       s.active.exl3?.hip_memory_caching === false && s.active.exl3.desktop_limit_requested ? 'HIP cache off' : modes[s.active.mode] || 'Preset unknown', s.active.ablation && 'Ablation on', s.active.control_vector && 'Vector loaded']
     : [uses(s, m), context(m), slotCount(m.slots), m.fit !== 'none' && m.speed_tps && measured(m.speed_tps) + ' decode',
        m.fit !== 'none' && m.prefill_tps && measured(m.prefill_tps) + ' prefill']).filter(Boolean);
   const status = running ? '' : [selected && 'Recommended', canUseFullGpu(m) ? 'Full GPU only' : m.fit !== 'good' && fitLabels[m.fit]].filter(Boolean).join(' · ');

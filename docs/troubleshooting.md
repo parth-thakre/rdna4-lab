@@ -109,6 +109,8 @@ Run **Health → Run triage** before changing anything. In **EXL3 troubleshootin
 
 Settings persist across launches. **Restore defaults** and restart after testing. Resume restores the paused settings. These switches do not affect Radiance.
 
+![The four switches in Health and the running Glimmer settings after a restart.](images/exl3-troubleshooting.webp)
+
 ### Identify a hanging shader
 
 If the hang persists, run the failing prompt once with kernel serialization enabled. The decimal mask below logs each

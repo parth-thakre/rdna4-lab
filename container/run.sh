@@ -44,7 +44,7 @@
 # CT=docker|podman (default: whichever works, Docker first), NO_TRIAGE=1 (don't offer ./triage.sh on failure),
 # ALLOW_NOT_STOCK=1 (don't ask before serving on an undervolted or power-limited card),
 # EXL3_QC_STAGING=0 (~0.2 GB less VRAM at 128k for 17-28% slower long-prompt prefill; notes/measurements.md).
-# Glimmer also accepts CTX=full|headroom above. EXL3_INT8_SLICE_N defaults to 2048 for glimmer35 and 3.0 bpw Desktop at 128k.
+# Glimmer also accepts CTX=full|headroom above. EXL3_INT8_SLICE_N defaults to 2048 for glimmer35 and 3.0 bpw Desktop at 64k or 128k.
 # For nemochonk, EXL3_EMBED_STREAM defaults to 1 (token table on disk, 1.5 GB less RAM; 0 keeps it in RAM).
 # Every other EXL3_* variable (EXL3_TUNING=0 and the rest of setup/env.sh) and the ROCm debug variables AMD_LOG_LEVEL,
 # AMD_LOG_MASK, AMD_SERIALIZE_KERNEL, AMD_SERIALIZE_COPY and HIP_LAUNCH_BLOCKING are passed into the container too
@@ -159,7 +159,9 @@ esac
 bad() { echo "run.sh: $*" >&2; exit 2; }
 case ${PYTORCH_NO_HIP_MEMORY_CACHING:-0} in
     0) ;;
-    1) $radiance || echo "HIP memory caching is off. PyTorch cannot enforce the Desktop VRAM limit." >&2 ;;
+    1) if $serving && ! $radiance && [ "${EXL3_DESKTOP:-0}" = 1 ]; then
+           echo "HIP memory caching is off. PyTorch cannot enforce the Desktop VRAM limit." >&2
+       fi ;;
     *) bad "PYTORCH_NO_HIP_MEMORY_CACHING should be 0 or 1" ;;
 esac
 case ${RADIANCE_DESKTOP:-0} in
@@ -249,7 +251,7 @@ case $MODEL:$CTX in
 esac
 # Avoid a 256 MiB temporary allocation during DFlash2 prefill. It can fail with the
 # 3.5 bpw head or under the 3.0 bpw Desktop memory limit after a short chat.
-if [[ $MODEL == glimmer35 || ( $MODEL == glimmer && $CTX == 128[kK] && ${EXL3_DESKTOP:-0} == 1 ) ]]; then
+if [[ $MODEL == glimmer35 || ( $MODEL == glimmer && $CTX =~ ^(64|128)[kK]$ && ${EXL3_DESKTOP:-0} == 1 ) ]]; then
     export EXL3_INT8_SLICE_N=${EXL3_INT8_SLICE_N:-2048}
 fi
 # NemoChonk with image input only fits in 32 GB of RAM if its 1.5 GB token table stays on disk. Same speed.

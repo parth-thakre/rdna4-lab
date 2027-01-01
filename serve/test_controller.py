@@ -369,11 +369,13 @@ FAKE_RUN_SH = """\
 #!/bin/bash
 here=$(cat "$(dirname "$0")/bin"); env > "$here/env"
 [ "$MODEL" = qwen38 ] && MODEL=qwen
+settings=
+for key in CTX SPLIT EXL3_ABLATION EXL3_DESKTOP BATCH VISION EXL3_CUSTOM EXL3_TUNING DRAFT PYTORCH_NO_HIP_MEMORY_CACHING; do
+    if [ -n "${!key}" ]; then settings+=", \\"$key=${!key}\\""; fi
+done
 cat > "$here/container.json" <<END
 [{"Id": "c$RANDOM$RANDOM$RANDOM", "State": {"Running": true, "ExitCode": 0, "StartedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"},
-  "Config": {"Labels": {"io.exl3.companion": "1", "io.exl3.companion.launch": "$COMPANION_JOB"}, "Env": ["MODEL=$MODEL", "CTX=$CTX", "SPLIT=$SPLIT", "EXL3_ABLATION=$EXL3_ABLATION", "EXL3_DESKTOP=$EXL3_DESKTOP",
-    "BATCH=$BATCH", "VISION=$VISION", "EXL3_CUSTOM=$EXL3_CUSTOM", "EXL3_TUNING=$EXL3_TUNING",
-    "DRAFT=$DRAFT", "PYTORCH_NO_HIP_MEMORY_CACHING=$PYTORCH_NO_HIP_MEMORY_CACHING"]}}]
+  "Config": {"Labels": {"io.exl3.companion": "1", "io.exl3.companion.launch": "$COMPANION_JOB"}, "Env": ["MODEL=$MODEL"$settings]}}]
 END
 echo "starting exl3-rdna4 ($CT, $MODEL, ${CTX:-default} context)"
 echo "ready: $MODEL on http://127.0.0.1:$PORT/v1 (OpenAI-compatible, no API key; local only)"
@@ -1068,6 +1070,18 @@ class PauseTest(ServerCase):
         self.assertEqual(self.run_env()["EXL3_TUNING"], "0")
         self.start_model("qwen4-256k", restart=True, confirm=["replace_running"])
         self.assertNotIn("EXL3_TUNING", self.run_env())
+
+    def test_capped_full_gpu_survives_pause(self):
+        # At 64k both Glimmer 3.5 bpw presets have identical container settings.
+        self.installed("glimmer-128k")
+        self.post("/api/system/exl3-settings", {"limit_context_64k": True}, 200)
+        self.start_model("glimmer-128k", mode="full_gpu")
+        self.assertEqual(self.run_env()["CTX"], "64k")
+        self.assertEqual(self.pause()["state"], "succeeded")
+        self.post("/api/system/exl3-settings", {"limit_context_64k": False}, 200)
+        self.assertEqual(self.wait_job(self.post("/api/models/resume")["job_id"])["state"], "succeeded")
+        self.start_model("glimmer-128k", restart=True, confirm=["replace_running"])
+        self.assertEqual(self.run_env()["CTX"], "128k")
 
     def test_exl3_troubleshooting_restart_resume_and_report(self):
         path = "/api/system/exl3-settings"
