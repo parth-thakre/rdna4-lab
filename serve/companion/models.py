@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, Callable
 import tabby_telemetry
 
 from . import CONTAINER, LABEL, MODEL_ALIAS, ApiError
-from .detect import System, choose_models_dir
+from .detect import System, choose_models_dir, within
 from .jobs import Cancelled, Job, JobFailed, Jobs
 from .pause import Gate
 from .proc import clean_env, kill_group, run
@@ -36,6 +36,8 @@ STOPPED_ON_PURPOSE = (0, 130, 143)
 KILLED = 137  # our own stop deletes the container, so something else killed it: mostly Linux, when RAM runs out
 OUT_OF_RAM = "The model was stopped, most likely because the computer ran out of RAM. Close other apps or browser tabs, then start it again."
 IDLE_S = 15 * 60
+BOOT_WAIT_S = 300.0  # for a drive or a container engine that comes up late
+BOOT_POLL_S = 3.0
 CONTAINER_TTL_S = 5.0
 SILENT_S = 20.0  # how long a model server may fail to say whether it is busy before a pause gives up
 LONG_PROMPT_S = 900.0  # the same if it was last seen at work: a 1M-token prompt takes over 9 minutes to read
@@ -105,6 +107,7 @@ class Models:
         self.transition = threading.RLock()
         self._automatic: Job | None = None
         self._holding = False
+        self._boot_wait = False
         self.last_activity = time.monotonic()
         self._counters = {}
         self.on_ready: Callable[[Job], None] = lambda job: None  # set by Apps: tells agents the new context size
@@ -349,6 +352,9 @@ class Models:
         if c and c["running"]:
             profile = self.running_profile()
             return {**out, "id": profile.id if profile else None, "state": "starting", "mode": self.running_mode(profile)}
+        left = self._left_running() if self._boot_wait else None
+        if left:
+            return {**out, "id": left[0].id, "state": "starting", "mode": left[1].get("mode")}
         saved = self.paused()
         if saved and c and not c["launch"] and (c["started_ms"] or 0) > (tabby_telemetry.parse_timestamp_ms(saved["at"]) or 0):
             self.store.set(paused=None)  # container/run.sh started another model since, and that one has ended
@@ -660,7 +666,8 @@ class Models:
             ))
         need = profile["requires"]
         if m["ram_gib"] < need["ram_gib"]:
-            questions.append(("low_ram", f"{profile.name} needs {profile['min_ram_gb']} GB of RAM.", "Start anyway"))
+            if not agreed_before.get("low_ram"):
+                questions.append(("low_ram", f"{profile.name} needs {profile['min_ram_gb']} GB of RAM.", "Start anyway"))
         elif m["available_gib"] is not None and m["available_gib"] < profile.free_ram_gib(mode, env):
             questions.append((
                 "low_ram",
@@ -670,7 +677,10 @@ class Models:
         if to_download:
             questions.append(("large_download", f"This downloads {to_download / 1e9:.1f} GB to {self.models_dir}.", "Download and start"))
         require_confirmed(questions, confirmed)
-        accepted = {"not_stock": not_stock, "held_mib": shared_before if same_room else m["held_mib"] if shared else None}
+        accepted = {
+            "low_ram": "low_ram" in confirmed or bool(agreed_before.get("low_ram")), "not_stock": not_stock,
+            "held_mib": shared_before if same_room else m["held_mib"] if shared else None,
+        }
         agreed = self._requests() if "requests_in_flight" in confirmed else None
 
         def work(job: Job) -> dict[str, Any]:
@@ -760,6 +770,10 @@ class Models:
 
     def _begin_hold(self, body: dict, stop: bool, interrupted: bool) -> Job:
         saved = self.paused()
+        left = self._left_running()
+        if self._boot_wait and left and not saved:  # it still waits for the card or a drive
+            saved = {**self._as_paused(*left), "idle": True}
+        self._boot_wait = False
         if saved and (stop or interrupted or saved.get("idle")) and not self._is_up(max_age=0):
             return self._manual_hold(saved, stop)
         return self._stop(body) if stop else self._pause(body)
@@ -875,6 +889,8 @@ class Models:
                     saved = self.paused()
                     if not inference or not self.sleeping(saved) or self.jobs.active(RUN_JOBS):
                         return self._ticket()
+                    if self._boot_wait:
+                        return None, f"{saved['name']} starts once the computer is ready. Try again in a few minutes."
                     if not self.catalog.require(saved["profile_id"]).downloaded(self.models_dir, saved["env"]):
                         return None, "The model files are missing. Check the models folder in RDNA4 Lab."
                     try:
@@ -1043,27 +1059,118 @@ class Models:
         if job:
             job.done.wait()
 
-    def _restore(self) -> Job | None:
-        """Login never replaces a server, downloads weights or answers a confirmation."""
+    def restore_at_boot(self) -> None:
+        """The card, the container engine and the drive with the weights can all be ready later than we are."""
+        self._boot_wait = True
+        try:
+            self._wait_and_restore(time.monotonic() + BOOT_WAIT_S)
+        finally:
+            self._boot_wait = False
+
+    def _wait_and_restore(self, deadline: float) -> None:
+        told = None
+        while True:
+            with self.transition:
+                if not self._boot_wait or self.jobs.active(RUN_JOBS):
+                    return
+                left = self._left_running()
+                if not left:
+                    print("No model was left running, so none starts", flush=True)
+                    return
+            profile, last = left
+            missing, pause = self._not_ready(profile, last), BOOT_POLL_S
+            if not missing:
+                with self.transition:
+                    if not self._boot_wait or self.jobs.active(RUN_JOBS):
+                        return
+                    saved, job = self.store.get("paused"), self._restore()
+                if not job:
+                    return
+                print(f"Starting {profile.name}, which was running before", flush=True)
+                job.done.wait()
+                print(job.message, flush=True)
+                if job.state != "failed" or not job.message.startswith("Couldn't pull "):
+                    return
+                # An update can need a new runtime, and the network can be late too
+                with self.transition:
+                    if not self._boot_wait or self._holding or self.jobs.active(RUN_JOBS):
+                        return
+                    self.store.set(paused=saved, restore_allowed=True)
+                missing, pause = "Its runtime couldn't be downloaded", 10 * BOOT_POLL_S
+            if time.monotonic() > deadline:
+                message = f"{profile.name} didn't start with the computer. {missing}."
+                self._not_restored(profile, message)
+                return
+            if missing != told:
+                told = missing
+                print(f"Waiting to start {profile.name}. {missing}.", flush=True)
+            if self.state.stop_event.wait(pause):
+                return
+
+    def _not_restored(self, profile: Profile, message: str) -> None:
+        self._error = {"code": "restore_failed", "message": message, "action": None, "profile_id": profile.id}
+        print(message, flush=True)
+
+    def _not_ready(self, profile: Profile, last: dict[str, Any]) -> str | None:
+        """What a start still needs, for someone who reads it in the journal."""
+        engine, usual = self.engine(refresh=True), self.store.get("engine")
+        if engine["selected"] and usual and engine["selected"] != usual:
+            return f"{usual.capitalize()} isn't running"
+        if not engine["ready"]:
+            return engine["issue"]
+        if self._replaced(last):
+            return None  # _restore says so
+        gpu = self.system.gpu()
+        if not gpu["supported"] or not gpu["vram_total_mib"]:
+            return "The graphics card isn't ready"
+        try:
+            here = within(5.0, lambda: profile.downloaded(self.models_dir, last["env"]), "")
+        except ApiError:  # a network drive that hangs
+            here = False
+        return None if here else f"Its files aren't in {self.models_dir}"
+
+    def _left_running(self) -> tuple[Profile, dict[str, Any]] | None:
+        """The model to bring back and its settings. None if it was stopped or paused."""
         saved = self.store.get("paused")
         last = saved or self.store.get("last_start")
         if self._holding or not last or not self.store.get("restore_allowed") or (saved and not self.sleeping(saved)):
-            return
+            return None
         profile = self.catalog.get(last["profile_id"])
-        if not profile or not profile.downloaded(self.models_dir, last["env"]):
-            return
+        return (profile, last) if profile else None
+
+    def _replaced(self, last: dict[str, Any]) -> bool:
+        """Whether container/run.sh stopped or replaced it. Shutting down leaves its container, an idle unload doesn't."""
+        c = self.container(max_age=0)
+        return not self.store.get("paused") and (not c or c["launch"] != last.get("job"))
+
+    @staticmethod
+    def _as_paused(profile: Profile, last: dict[str, Any]) -> dict[str, Any]:
+        return {"name": profile.name, "summary": "Last launch settings", "slots": None, **last, "idle": False}
+
+    def _restore(self) -> Job | None:
+        """This never replaces a server, downloads weights or answers a confirmation."""
+        left = self._left_running()
         self.state.poll_status_once()
-        if not self._is_up(max_age=0):
-            try:
-                # A cancelled login restore must also leave Stop and Pause a way back.
-                hold = {"name": profile.name, "summary": "Last launch settings", "slots": None, **last, "idle": False}
-                self.store.set(paused=hold, restore_allowed=False)
-                self._automatic = self._launch(profile, last["mode"], {}, [], last)
-                return self._automatic
-            except ApiError as exc:
-                if not saved:  # preflight refused the launch, so there is nothing to resume
-                    self.store.set(paused=None)
-                self.state.games.tell(f"Couldn't restore {profile.name}", str(exc))
+        if not left or self._is_up(max_age=0):
+            return None
+        profile, last = left
+        saved = self.store.get("paused")
+        try:
+            self._require_engine()
+            if self._replaced(last):
+                print(f"{profile.name} was stopped or replaced outside RDNA4 Lab, so it stays off", flush=True)
+                return None
+            if not profile.downloaded(self.models_dir, last["env"]):
+                return None
+            # A cancelled restore must also leave Stop and Pause a way back.
+            self.store.set(paused=self._as_paused(profile, last), restore_allowed=False)
+            self._automatic = self._launch(profile, last["mode"], {}, [], last)
+            return self._automatic
+        except ApiError as exc:  # nothing was started, so the next login or boot may try again
+            self.store.set(paused=saved, restore_allowed=True)
+            self._not_restored(profile, f"Couldn't restore {profile.name}. {exc}")
+            self.state.games.tell(f"Couldn't restore {profile.name}", str(exc))
+            return None
 
     def resume(self, body: dict[str, Any]) -> Job:
         with self.transition:
@@ -1234,7 +1341,7 @@ class Models:
             return JobFailed("There isn't enough free graphics memory. Close apps that use the GPU, or choose a smaller model.", "insufficient_vram")
         if "EXL3_HOST_MEM_RESERVE_MB" in log:  # ExLlamaV3 stops before the computer runs out
             return JobFailed("There isn't enough free RAM. Close other apps or browser tabs, or choose a smaller model.", "insufficient_ram")
-        if "No space left on device" in log:
+        if "no space left on device" in log.lower():
             return JobFailed("The disk is full", "disk_full", "Free some space or choose another folder")
         damaged = re.search(r".*(Required tensor .* not found|No such file.*safetensors|extends past end of file|Truncated safetensors|too small to be a safetensors|"
             r"Invalid safetensors header|Size mismatch for).*", log)

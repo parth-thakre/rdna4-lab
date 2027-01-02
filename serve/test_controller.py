@@ -383,13 +383,13 @@ echo "ready: $MODEL on http://127.0.0.1:$PORT/v1 (OpenAI-compatible, no API key;
 
 
 class MockServer(mock_tabby.MockState):
-    """Loaded exactly while the fake container exists."""
+    """Loaded exactly while the fake container runs."""
 
     container: Path
 
     @property
     def loaded(self) -> bool:  # type: ignore[override]
-        return self.container.exists()
+        return self.container.exists() and '"Running": true' in self.container.read_text()
 
     @loaded.setter
     def loaded(self, value: bool) -> None:
@@ -1197,9 +1197,99 @@ class PauseTest(ServerCase):
             self.assertNotEqual(self.request("POST", "/v1/chat/completions", self.CHAT, token=False)[0], 200)
             self.assertFalse(self.tabby.loaded)
 
+    def shut_down(self):
+        """The container stays, as after a reboot."""
+        write(self.tabby.container, self.tabby.container.read_text().replace('"Running": true', '"Running": false'))
+        self.state.poll_status_once()
+        self.state.models.container(max_age=0)
+
+    def test_restore_at_boot(self):
+        models, offline = self.state.models, self.tmp / "offline"
+        self.enterContext(mock.patch("companion.models.BOOT_POLL_S", 0.02))
+        said = self.enterContext(mock.patch("builtins.print"))
+        self.start_model("qwen4-256k", overrides={"SPLIT": "170"})
+        self.shut_down()
+        kfd = self.machine.root / "dev/kfd"
+        kfd.unlink()
+        self.models_dir.rename(offline)
+
+        def wait_for(text):
+            deadline = time.monotonic() + 10
+            while text not in str(said.call_args_list):
+                self.assertLess(time.monotonic(), deadline, said.call_args_list)
+                time.sleep(0.02)
+
+        boot = threading.Thread(target=models.restore_at_boot)
+        boot.start()
+        wait_for("/dev/kfd is missing")
+        write(kfd, "")
+        wait_for("files aren't in")
+        self.assertFalse(self.tabby.loaded)
+        offline.rename(self.models_dir)
+        boot.join(10)
+        self.assertTrue(self.tabby.loaded)
+        self.assertEqual(self.settings()["SPLIT"], "170")
+
+        self.shut_down()
+        self.models_dir.rename(offline)
+        with mock.patch("companion.models.BOOT_WAIT_S", 0.0):
+            models.restore_at_boot()
+        active = self.get("/api/models")["active"]
+        self.assertEqual((active["state"], (active["error"] or {}).get("code")), ("failed", "restore_failed"))
+        self.assertTrue(self.state.store.get("restore_allowed"), "the next boot tries again")
+
+        for action, state in (("pause", "paused"), ("stop", "stopped")):  # while it still waits, such as for a game
+            said.reset_mock()
+            boot = threading.Thread(target=models.restore_at_boot)
+            boot.start()
+            wait_for("files aren't in")
+            self.assertEqual(self.get("/api/models")["active"]["state"], "starting")
+            self.assertEqual(self.wait_job(self.post("/api/models/" + action)["job_id"])["state"], "succeeded")
+            offline.rename(self.models_dir)
+            boot.join(10)
+            self.assertFalse(boot.is_alive() or self.tabby.loaded or self.state.store.get("restore_allowed"))
+            self.assertEqual(self.get("/api/models")["active"]["state"], state)
+            self.start_model("qwen4-256k")
+            self.shut_down()
+            self.models_dir.rename(offline)
+        offline.rename(self.models_dir)
+
+        run_script, tries = models._run_script, []
+
+        def no_network_yet(job, *args):
+            tries.append(job)
+            if len(tries) == 1:
+                raise JobFailed("Couldn't pull the image")
+            run_script(job, *args)
+
+        with mock.patch.object(models, "_run_script", side_effect=no_network_yet):
+            models.restore_at_boot()
+        self.assertEqual((len(tries), self.tabby.loaded), (2, True))
+        self.shut_down()
+
+        self.state.store.set(idle=True, paused={**self.state.store.get("last_start"), "name": "Qwen4", "idle": True})
+        said.reset_mock()
+        kfd.unlink()
+        boot = threading.Thread(target=models.restore_at_boot)
+        boot.start()
+        wait_for("/dev/kfd is missing")
+        self.models_dir.rename(offline)
+        code, _, raw = self.request("POST", "/v1/chat/completions", self.CHAT, token=False)
+        self.assertEqual((code, b"once the computer is ready" in raw), (503, True))
+        offline.rename(self.models_dir)
+        write(kfd, "")
+        boot.join(10)
+        self.assertTrue(self.tabby.loaded, "a request while it waited changed nothing")
+        self.state.store.set(idle=False)
+        self.shut_down()
+
+        self.tabby.container.unlink()  # container/run.sh stop
+        models.restore_at_boot()
+        self.assertFalse(self.tabby.loaded)
+
     def test_login_restore_needs_a_download_and_respects_stop(self):
         self.start_model("qwen4-256k", mode="desktop", overrides={"SPLIT": "170"})
-        self.tabby.container.unlink()
+        self.shut_down()
         self.models_dir.rename(self.tmp / "offline")
         self.state.models.restore()
         self.assertFalse(self.tabby.loaded)
@@ -1210,11 +1300,14 @@ class PauseTest(ServerCase):
         self.wait_job(self.post("/api/models/stop")["job_id"])
         self.state.models.restore()
         self.assertFalse(self.tabby.loaded)
-        self.state.store.set(restore_allowed=True)
+        self.start_model("qwen4-256k")
+        self.shut_down()
         with mock.patch.object(self.state.models, "_require_engine", side_effect=ApiError("unavailable", "offline")):
             self.state.models.restore()
         self.assertIsNone(self.state.models.paused())
-        self.assertFalse(self.state.store.get("restore_allowed"))
+        self.assertEqual(self.get("/api/models")["active"]["error"]["message"], "Couldn't restore Qwen4 35B. offline")
+        self.state.models.restore()
+        self.assertTrue(self.tabby.loaded, "a refusal isn't the last word")
 
     def test_resume_brings_back_the_same_settings(self) -> None:
         self.start_model("qwen4-256k", mode="desktop", overrides={"SPLIT": "170", "CTX": "128k", "BATCH": "2", "VISION": "0"})

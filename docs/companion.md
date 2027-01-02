@@ -70,7 +70,7 @@ Under **Health → Storage**, **Change** selects a folder without moving files. 
 The options under **Desktop** are off by default.
 
 - **Free memory after 15 minutes of inactivity** unloads a model started here. The next request through port 8097 waits for it to reload. A client with a short timeout may need to retry. Port 8096 goes directly to the model and cannot wake it.
-- **Start at login** runs the launcher in the background. Turn on **Restore the last model at login** to load a model you left running. Stop and Pause for gaming prevent both automatic starts.
+- **Start at login** runs the launcher in the background. Turn on **Restore the last model at login** to load a model you left running. Stop and Pause for gaming prevent both automatic starts. For a machine where nobody logs in, use [start at boot](../packaging/README.md#start-at-boot).
 
 Linux packages check GitHub for stable releases at startup and daily. **Update** opens the matching official download. Install it yourself and reopen RDNA4 Lab. For an AppImage, keep the same path for login startup. The app uses `notify-send` for updates, completed downloads, ready models and failed starts.
 

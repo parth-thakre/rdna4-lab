@@ -17,7 +17,7 @@ Open `http://127.0.0.1:3080` and create the admin account.
 
 To reach Open WebUI from other devices on a tailnet, set `HOST` to the machine's Tailscale IP (`tailscale ip -4`). If you also bind TabbyAPI to that IP (`network.host` in `tabbyAPI/config.yml` or `serve/config.inkling.yml`), update `OPENAI_API_BASE_URL` to match because TabbyAPI will stop listening on `127.0.0.1`.
 
-`--restart unless-stopped` only restarts the container while Podman is running. Neither TabbyAPI nor Open WebUI starts on boot in our setup. Use a systemd user unit or `podman generate systemd` if you want autostart.
+`--restart unless-stopped` only restarts the container while Podman is running. Neither TabbyAPI nor Open WebUI starts on boot in our setup. RDNA4 Lab can [start its model at boot](../packaging/README.md#start-at-boot). For this container, use a systemd user unit or `podman generate systemd`.
 
 ## Suggested chat settings (Qwen3.8-27B)
 

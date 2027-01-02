@@ -111,6 +111,8 @@ class System:
 
     def gpu(self) -> dict[str, Any]:
         r = self.gpu_reader
+        if not r.vram_total_mib or self._gfx(Path(r.device_dir)) != SUPPORTED_GFX:
+            r._discover()  # at boot we can be earlier than the driver
         if not r.available or not r.device_dir:
             return {
                 "found": False, "name": None, "gfx": None, "supported": False, "vram_total_mib": None,
